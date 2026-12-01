@@ -550,7 +550,7 @@ const S={
   step:0, tab:'sites', chatOpen:false, busy:'', theme:null,
   reqs:{list:[],loaded:false,loading:false,tried:false,error:'',q:'',idx:0},
   levelCheck:{busy:false,levels:[],summary:'',err:'',sig:'',at:''},
-  topWrap:false, ccGroup:false, groupSource:'both', claudeTree:true, claudeExtras:true, manyGroups:{}, skipped:{}, siteFromTeams:false, moveUsers:false, siteChanges:[], allowRestructure:false, info:null, catNotes:{}, treeOpen:{}, desc:{sites:{},groups:{},asked:{},busy:false,err:'',triedSig:''},
+  topWrap:true, ccGroup:false, groupSource:'both', claudeTree:true, claudeExtras:true, manyGroups:{}, skipped:{}, mqueue:[], reTouched:false, pedit:'', siteFromTeams:false, moveUsers:false, siteChanges:[], allowRestructure:false, info:null, catNotes:{}, treeOpen:{}, desc:{sites:{},groups:{},asked:{},busy:false,err:'',triedSig:''},
   ctx:{url:'',sel:null,manual:'',raw:{},summary:null,status:[],dec:{sites:'',groups:'',roles:'',users:''}},
   api:{base:'https://api.mitti.com',token:'',transport:'',connected:false,status:''},
   account:null, mode:'new', modeOverride:'',
@@ -781,7 +781,7 @@ function buildPlan(){
       canon[dim][key]=map;
       for(const i of iss){
         const ov=over[dim+'|'+i.from];
-        issues.push({id:uid(),type:'merge',dim,from:i.from,to:i.to,fromPath:dim==='site'?sitePathOf.get(key+'|'+i.from):null,toPath:dim==='site'?sitePathOf.get(key+'|'+i.to):null,sim:i.sim,kind:i.kind,accepted:ov===undefined?(i.sim>=0.85):!!ov,key:dim+'|'+i.from,sev:i.kind==='duplicate'?'info':'warn'});
+        issues.push({id:uid(),type:'merge',dim,from:i.from,to:i.to,fromPath:dim==='site'?sitePathOf.get(key+'|'+i.from):null,toPath:dim==='site'?(sitePathOf.get(key+'|'+i.to)||sitePathOf.get('*|'+i.to)||null):null,sim:i.sim,kind:i.kind,accepted:ov===undefined?(i.sim>=0.85):!!ov,key:dim+'|'+i.from,sev:i.kind==='duplicate'?'info':'warn'});
         if(ov===false||(ov===undefined&&i.sim<0.85)) map[i.from]=i.from;
       }
     }
@@ -902,16 +902,28 @@ function buildPlan(){
   for(const g of gmap.values()) if(!g.description) g.description='People in the '+g.name+' function. Used for shared access, assignments and reporting.';
   /* one top site named after the organisation, when a level is free above everything (new trees only: existing top sites would have to move) */
   const hgt=(n)=>1+Math.max(0,...n.children.map(hgt)); const accRoots=S.account?S.account.sites.filter(x=>x.path.length===1):[];
-  const orgN=(S.account&&S.account.orgName)||(S.ctx.sel&&S.ctx.sel.team)||(S.ctx.summary&&S.ctx.summary.customer)||''; let wrapNote='';
+  const orgN=(S.account&&S.account.orgName)||(S.ctx.sel&&S.ctx.sel.team)||(S.ctx.summary&&S.ctx.summary.customer)||''; let wrapNote=''; S.topWrapName='';
   if(orgN&&root.length>=1&&!accRoots.length&&Math.max(...root.map(hgt))<=4&&!root.some(n=>keyOf(n.name)===keyOf(orgN))){
     if(S.topSiteOff) wrapNote='A top site named "'+orgN+'" could group the '+root.length+' top-level sites (you turned it off).';
     else { const kids=root.splice(0,root.length); const wn=cleanName(orgN).name||orgN; root.push({id:uid(),name:wn,description:'',children:kids,src:'file',open:true,wrapper:true}); for(const u of users.values()) u.sites=u.sites.map(x=>wn+' > '+x); /* the people's paths go through the new top site too, or they would match no site at upload */ wrapNote='I added one top site named "'+orgN+'" above the '+kids.length+' top-level sites, because a level is free.'; }
   } else if(orgN&&root.length>=1&&!accRoots.length&&Math.max(...root.map(hgt))>4&&!root.some(n=>keyOf(n.name)===keyOf(orgN))){
     wrapNote='A top site named "'+orgN+'" could not be added: the tree already uses all 5 levels.';
-  } else if(orgN&&accRoots.length>1&&new Set(accRoots.map(x=>levelNum(x.label)||5)).size===1&&(levelNum(accRoots[0].label)||5)>1&&!root.some(n=>keyOf(n.name)===keyOf(orgN))&&!S.account.sites.some(x=>keyOf(x.name)===keyOf(orgN))){
-    const L=levelNum(accRoots[0].label)||5; S.topWrapName=cleanName(orgN).name||orgN; S.topWrapLevel=L-1;
-    if(S.topWrap){ root.push({id:uid(),name:S.topWrapName,description:'',children:[],src:'file',open:true,wrapper:true,fixedLevel:L-1}); wrapNote='A new top site "'+S.topWrapName+'" (level '+(L-1)+') will hold the '+accRoots.length+' existing top-level sites. They are moved in the rename and move step.'; }
-    else wrapNote='A level is free above the '+accRoots.length+' existing top-level sites: one site named "'+orgN+'" could group them. Existing sites are moved in a separate step with its own dry run.';
+  } else if(orgN&&accRoots.length>=1&&!root.some(n=>keyOf(n.name)===keyOf(orgN))&&!S.account.sites.some(x=>keyOf(x.name)===keyOf(orgN))){
+    const lv=new Set(accRoots.map(x=>levelNum(x.label)||5)); const L=levelNum(accRoots[0].label)||5;
+    if(lv.size!==1||L<=1){ wrapNote='A top site named "'+orgN+'" could not go above the existing top-level sites: they are not all at the same level, or they are already at level 1. A site\'s level cannot be changed.'; }
+    else {
+      S.topWrapName=cleanName(orgN).name||orgN; S.topWrapLevel=L-1;
+      if(S.topWrap){
+        const fits=(n)=>hgt(n)<=6-L; const accNames=new Set(accRoots.map(x=>keyOf(x.name)));
+        const kids=root.filter(n=>!accNames.has(keyOf(n.name))&&fits(n)); const left=root.filter(n=>!kids.includes(n)); // new top-level sites from the file go under it too; sites that match an existing one are moved by the restructure step
+        root.splice(0,root.length,...left); const moved=new Set(kids.map(n=>keyOf(n.name)));
+        for(const u of users.values()) u.sites=u.sites.map(x=>moved.has(keyOf(x.split(' > ')[0]))?S.topWrapName+' > '+x:x); // people's paths go through the new top site too
+        root.push({id:uid(),name:S.topWrapName,description:'',children:kids,src:'file',open:true,wrapper:true,fixedLevel:L-1});
+        if(!S.reTouched) S.allowRestructure=true; // the move is in the plan by default; it has its own dry run and the Apply gate
+        wrapNote='The top site "'+S.topWrapName+'" (level '+(L-1)+') sits above all sites: the '+accRoots.length+' existing top-level site'+(accRoots.length>1?'s are':' is')+' moved under it in the rename and move step'+(kids.length?', and the '+kids.length+' new top-level site'+(kids.length>1?'s from the file go':' from the file goes')+' under it':'')+'.';
+      }
+      else wrapNote='A level is free above the '+accRoots.length+' existing top-level site'+(accRoots.length>1?'s':'')+': one site named "'+orgN+'" could sit above all of them. Existing sites are moved in a separate step with its own dry run.';
+    }
   }
   S.plan={sites:root,groups:[...gmap.values()],roles:[...rmap.values()],users:[...users.values()]};
   /* people marked "all sites" get every top-level site (new ones and the account's own) */
@@ -922,7 +934,7 @@ function buildPlan(){
   if(allU.length) S.scan.push({id:'allsites',title:'All-sites access',n:allU.length,line:allU.length+' people are marked "all sites" (a column, or the value ALL / TOUS). Resolution: I give them the top-level site'+(tops.length>1?'s':'')+': '+(tops.slice(0,3).join(', ')||'none yet')+(tops.length>3?' and '+(tops.length-3)+' more':'')+'.'});
   if(S.groupRule){ const g=S.groupRule; S.scan.push(g.off?{id:'groups',title:'Many groups',n:g.before,line:'The file has '+g.before+' distinct groups and you kept them all. Grouping by '+g.kind+' would give '+g.after+'.',act:'regroup',actLabel:'Group them'}:{id:'groups',title:'Many groups',n:g.before,line:'The file has '+g.before+' distinct groups. Resolution: I group by '+g.kind+', which gives '+g.after+' (for example '+g.example+').',act:'ungroup',actLabel:'Keep all '+g.before}); }
   else { const ng=gmap.size; if(ng>GROUP_MAX) S.scan.push({id:'groups',title:'Many groups',n:ng,line:ng+' groups and no repeated pattern found in the names. Resolution: ask Claude to propose a grouping in the next step.'}); }
-  if(wrapNote){ const mig=!!(S.account&&accRoots.length>1&&S.topWrapName); S.scan.push({id:'top',title:'Top-level site',n:1,line:wrapNote,act:mig?'topwrap':(S.topSiteOff?'toptoggle':(wrapNote.startsWith('I added')?'toptoggle':'')),actLabel:mig?(S.topWrap?'Do not group them':'Group them (uses the move step)'):(S.topSiteOff?'Add it':'Do not add it')}); }
+  if(wrapNote){ const mig=!!(S.account&&accRoots.length>=1&&S.topWrapName); S.scan.push({id:'top',title:'Top-level site',n:1,line:wrapNote,act:mig?'topwrap':(S.topSiteOff?'toptoggle':(wrapNote.startsWith('I added')?'toptoggle':'')),actLabel:mig?(S.topWrap?'Do not group them':'Group them (uses the move step)'):(S.topSiteOff?'Add it':'Do not add it')}); }
   { const gc=S.groupCap||{}; const mg=S.manyGroups||{};
     if(gc.jobs>GROUP_MAX) S.scan.push({id:'jobcap',title:'Job titles as groups',n:gc.jobs,line:gc.dropJob?gc.jobs+' distinct job titles is above the limit of '+GROUP_MAX+' groups, so none of them became a group. They stay as hints on the People page.':'You chose to make a group of each of the '+gc.jobs+' job titles (the limit is '+GROUP_MAX+').',act:'manytitles',actLabel:gc.dropJob?'Make all '+gc.jobs+' groups anyway':'Do not make groups from job titles'});
     if(gc.cols>GROUP_MAX) S.scan.push({id:'colcap',title:'Team columns as groups',n:gc.cols,line:gc.dropCol?gc.cols+' distinct team values is above the limit of '+GROUP_MAX+' groups and no repeated pattern was found, so none became a group.':'You chose to make a group of each of the '+gc.cols+' team values (the limit is '+GROUP_MAX+').',act:'manycols',actLabel:gc.dropCol?'Make all '+gc.cols+' groups anyway':'Do not make these groups'}); }
@@ -935,7 +947,7 @@ function buildPlan(){
   { const gs=sheetGroups().filter(g=>g.idx.length>1); if(gs.length) S.scan.push({id:'sheets',title:'Sheets with the same columns',n:gs.reduce((a,g)=>a+g.idx.length,0),line:gs.map(g=>g.idx.length+' sheets ('+g.idx.map(i=>S.sheets[i].name).slice(0,3).join(', ')+(g.idx.length>3?'…':'')+')').join('; ')+' share one column map. Resolution: change a column once and it applies to all of them.'}); }
   for(const u of S.plan.users){ if(!u.seat) u.seat=S.defaultSeat; }
   S.issues=issues; S.dirty=false;
-  annotateMigration();
+  annotateMigration(); replayDecisions();
 }
 const GROUP_MAX=30; // above this many distinct groups the wizard looks for a repeated pattern
 const GENERIC_SITE_TOKENS=new Set(['depot','store','site','warehouse','office','plant','facility','branch','centre','center','location','area','zone','unit','building','floor','room','team','group','north','south','east','west']);
@@ -1131,7 +1143,7 @@ function requestCard(){
    (R.loaded?'<p class="small muted" style="margin-top:6px">'+R.list.length+' active onboarding requests (status not Closed, Complete or Won\'t Complete).</p>':''));
 }
 async function gatherContext(){
-  S.busy='ctx'; S.ctx.status=[]; S.ctx.raw={}; render();
+  S.ctx.linkOk=false; S.busy='ctx'; S.ctx.status=[]; S.ctx.raw={}; render();
   const st=(name,ok,note)=>{ S.ctx.status.push({name,ok,note}); render(); };
   let account='',alt='';
   const sel=S.ctx.sel;
@@ -1161,7 +1173,7 @@ async function gatherContext(){
         account=cleanName((parts.Account&&parts.Account.Name)||parts.AccountName||compact.Account_Name__c||reqName||compact.Name||'').name;
         if(reqName&&account&&normKey(reqName)!==normKey(account)) { alt=cleanName(reqName).name; S.ctx.raw.salesforce+='\nCustomer name on the request: '+alt; }
         if(sel&&sel.team){ const prev=account; account=cleanName(sel.team).name; if(prev&&normKey(prev)!==normKey(account)&&!alt) alt=prev; } // the team name is what Gong and Confluence know the customer by
-        st('Salesforce',true,(sel?sel.ac+' ':'')+obj+(account?': '+account:''));
+        st('Salesforce',true,(sel?sel.ac+' ':'')+obj+(account?': '+account:'')); S.ctx.linkOk=true;
       }
     }catch(e){ st('Salesforce',false,e.message||e.code||'failed'); }
   } else st('Salesforce',false,'No record id found in the link');
@@ -1228,8 +1240,8 @@ async function inferWithClaude(){
   clearInterval(INFER_CLOCK); S.busy=''; render();
 }
 /* ---- side chat ---- */
-function applyOps(ops){
-  const res=[]; snapshot();
+function applyOps(ops,quiet){
+  const res=[]; if(!quiet) snapshot();
   const findSite=(path)=>{ let arr=S.plan.sites,n=null; for(const nm of path){ n=arr.find(x=>normKey(x.name)===normKey(nm)); if(!n) return null; arr=n.children; } return n; };
   const parentArr=(path)=>path.length>1?(findSite(path.slice(0,-1))||{}).children:S.plan.sites;
   for(const op of ops||[]){
@@ -1255,7 +1267,7 @@ function applyOps(ops){
       }
     }catch(e){ res.push('FAILED '+op.op+': '+e.message); }
   }
-  annotateMigration(); render(); return res.join('\n');
+  annotateMigration(); if(!quiet) render(); return res.join('\n');
 }
 function chatTools(){
   const j=(x)=>JSON.stringify(x).slice(0,14000);
@@ -1342,9 +1354,9 @@ function nav(prev,next,nextLabel,disabled,reason){ return '<div class="row" styl
 
 function stepContext(){
   const c=S.ctx;
-  const SFID=/[a-zA-Z0-9]{15}(?:[a-zA-Z0-9]{3})?(?=[\/?#]|$)/; const reqOk=!!c.sel||SFID.test(c.url.trim()); // a picked request, or a link with a Salesforce id
+  const SFID=/[a-zA-Z0-9]{15}(?:[a-zA-Z0-9]{3})?(?=[\/?#]|$)/; const reqOk=!!c.sel||(!!c.linkOk&&SFID.test(c.url.trim())); // a picked request, or a link with a Salesforce id
   return '<h2>Customer context</h2><p class="muted">One decision per area. Pick the onboarding request to get a recommendation from Salesforce, Gong calls and the GTM Atlas, then confirm or rewrite each one. Claude follows them when it shapes the structure.</p>'+
-  '<div class="card '+(reqOk?'done':'ask')+'" id="reqcard">'+(reqOk?'':'<p class="askhint">Needs your input: an onboarding request</p>')+requestCard()+'<div class="row" style="margin-top:10px"><button class="btn" data-act="ctx" '+(S.busy==='ctx'||!MCP||(!c.sel&&!c.url.trim())?'disabled':'')+'>'+(S.busy==='ctx'?'Reading sources…':'Gather context')+'</button></div>'+why(!MCP?'Connectors are not available in this view.':S.busy==='ctx'?busyText():(!c.sel&&!c.url.trim())?'Choose an onboarding request above first.':'')+
+  '<div class="card '+(reqOk?'done':'ask')+'" id="reqcard">'+(reqOk?'':'<p class="askhint">'+(SFID.test(c.url.trim())?'Needs your input: press Gather context to check the link':'Needs your input: an onboarding request')+'</p>')+requestCard()+'<div class="row" style="margin-top:10px"><button class="btn" data-act="ctx" '+(S.busy==='ctx'||!MCP||(!c.sel&&!c.url.trim())?'disabled':'')+'>'+(S.busy==='ctx'?'Reading sources…':'Gather context')+'</button></div>'+why(!MCP?'Connectors are not available in this view.':S.busy==='ctx'?busyText():(!c.sel&&!c.url.trim())?'Choose an onboarding request above first.':'')+
   '<details class="sec" style="margin-top:10px" '+(c.url?'open':'')+'><summary class="small muted">Use a Salesforce link instead</summary><label class="f" for="sfurl" style="margin-top:8px">Salesforce link</label><input type="url" id="sfurl" placeholder="https://…lightning.force.com/lightning/r/…/view" value="'+esc(c.url)+'"></details>'+
   (!MCP?'<p class="small muted" style="margin-top:8px">Connectors are not available here. Write the decisions below, or add notes.</p>':'')+
   '<div style="margin-top:10px" class="chips">'+c.status.map(s=>'<span class="pill '+(s.ok?'ok':'warn')+'" title="'+esc(s.note)+'">'+esc(s.name)+(s.ok?'':' · '+esc(trunc(s.note,40)))+'</span>').join('')+'</div></div>'+
@@ -1649,7 +1661,7 @@ function bandsHtml(){ return '<div class="hbands" aria-hidden="true">'+[1,2,3,4,
 function treeHtml(mode){ const view=siteView(); return '<div class="htree">'+bandsHtml()+'<div class="hroot bands">'+(view.length?hview(view,mode,true):'<span class="muted">No sites in the file or the account.</span>')+'</div></div>'; }
 /* ---- Migration: match the file's bottom-level sites with the account first.
    Only level-5 (bottom) sites carry data, so they are kept; the levels above can be reorganised freely. ---- */
-function siteMatchFindings(){
+function allMatchFindings(){
   const A=S.account; if(S.mode!=='migration'||!A||!S.plan) return []; const view=flatAll(); const usedAcct=new Set(view.filter(v=>v.node&&v.acct).map(v=>v.acct.id));
   const free=A.sites.filter(x=>!usedAcct.has(x.id)); const out=[];
   let peopleAt=null; if(A.users.some(u=>Array.isArray(u.sites)&&u.sites.length)){ peopleAt=new Map(); for(const u of A.users) for(const sn of (u.sites||[])){ const k=normKey(sn); if(!peopleAt.has(k)) peopleAt.set(k,new Set()); peopleAt.get(k).add((u.username||u.email||'').toLowerCase()); } } // only when the account was read with each person's sites (an export); the API read gives counts only
@@ -1661,6 +1673,9 @@ function siteMatchFindings(){
     if(hit) out.push({v,acct:hit,kind}); }
   return out;
 }
+const matchKey=(f)=>normKey(f.v.path.join(' > '));
+const isDecided=(f)=>(S.mqueue||[]).some(d=>d.fk===matchKey(f)&&d.ak===f.acct.id);
+function siteMatchFindings(){ return allMatchFindings().filter(f=>!isDecided(f)); } // what still waits for a decision
 function matchFixOps(f){ const have=new Set(flatAll().filter(x=>x.node).map(x=>normKey(x.path.join(' > '))));
   const anc=f.acct.path.slice(0,-1); const ops=[]; for(let i=1;i<=anc.length;i++){ if(!have.has(normKey(anc.slice(0,i).join(' > ')))) ops.push({op:'add_site',name:anc[i-1],parentPath:anc.slice(0,i-1)}); }
   let path=f.v.path; if(f.kind==='similar'||normKey(f.v.name)!==normKey(f.acct.name)){ ops.push({op:'rename_site',path,newName:f.acct.name}); path=[...path.slice(0,-1),f.acct.name]; }
@@ -1668,24 +1683,33 @@ function matchFixOps(f){ const have=new Set(flatAll().filter(x=>x.node).map(x=>n
 function topWrapMoves(){ if(!S.topWrap||!S.topWrapName||!S.account) return []; return S.account.sites.filter(x=>x.path.length===1).map(x=>({type:'move',id:x.id,name:x.name,newParentPath:[S.topWrapName]})); }
 function acctChange(c){ const cur=S.siteChanges||[]; S.siteChanges=[...cur.filter(x=>!(x.id===c.id&&x.type===c.type)),c]; S.allowRestructure=true; }
 const MKIND={elsewhere:['Same name, other place','The file site and an account site have the same name but sit in different places.'],similar:['Similar name','The names are close (a typo, a translation, an abbreviation).'],people:['Same people','Most of the file site\'s people are already at that account site.']};
+const ACT_TXT={use:'Use the account\'s site',rename:'Rename the account\'s site',move:'Move the account\'s site here',both:'Keep both'};
+/* Every choice is put in a queue (S.mqueue) and applied at once. The queue is replayed after the plan is rebuilt, so no decision is lost. */
+function runDecision(f,act){
+  if(act==='use'){ const ops=matchFixOps(f); if(ops.length) applyOps(ops,true); }
+  else if(act==='rename'){ if(!(S.siteChanges||[]).some(c=>c.id===f.acct.id&&c.type==='rename')) S.siteChanges=[...(S.siteChanges||[]),{type:'rename',id:f.acct.id,from:f.acct.name,name:f.v.name}]; }
+  else if(act==='move'){ const pp=f.v.path.slice(0,-1); if(!pp.length) return; const pa=S.account.sites.find(x=>normKey(x.path.join(' > '))===normKey(pp.join(' > '))); acctChange(pa?{type:'move',id:f.acct.id,name:f.acct.name,newParentId:pa.id,newParentName:pp.join(' › ')}:{type:'move',id:f.acct.id,name:f.acct.name,newParentPath:pp,newParentName:pp.join(' › ')}); }
+  // "both": the file site and the account site stay as two sites; nothing changes
+}
+function decide(f,act){ if(isDecided(f)) return; S.mqueue.push({fk:matchKey(f),ak:f.acct.id,act,fpath:f.v.path.slice(),apath:f.acct.path.slice(),kind:f.kind}); runDecision(f,act); }
+function replayDecisions(){ for(const d of (S.mqueue||[])){ if(d.act!=='use') continue; const f=allMatchFindings().find(x=>matchKey(x)===d.fk&&x.acct.id===d.ak); if(f){ const ops=matchFixOps(f); if(ops.length) applyOps(ops,true); } } }
+function undoDecision(i){ const d=S.mqueue[i]; if(!d) return; S.mqueue.splice(i,1);
+  if(d.act==='rename') S.siteChanges=(S.siteChanges||[]).filter(c=>!(c.id===d.ak&&c.type==='rename'));
+  if(d.act==='move') S.siteChanges=(S.siteChanges||[]).filter(c=>!(c.id===d.ak&&c.type==='move'));
+  if(!(S.siteChanges||[]).length&&!S.topWrap) S.allowRestructure=false;
+  if(d.act==='use') buildPlan(); }
+function matchAll(kind,what){ const all=siteMatchFindings().filter(f=>f.kind===kind&&(what!=='move'||f.v.path.length>1)); for(const f of all) decide(f,what); annotateMigration(); }
 function matchCard(){
-  const list=siteMatchFindings(); const ch=S.siteChanges||[]; const wrap=S.topWrap&&S.topWrapName; if(!list.length&&!ch.length&&!wrap) return '';
-  const row=(f,i)=>'<div class="simrow"><span><b>'+esc(f.v.path.join(' › '))+'</b> in the file</span><span>→</span><span><b>'+esc(f.acct.path.join(' › '))+'</b> in the account</span><button class="btn sm" data-act="smatchuse" data-i="'+i+'">Use the account\'s site</button>'+(f.kind!=='elsewhere'?'<button class="btn sec sm" data-act="smatchrename" data-i="'+i+'">Rename the account\'s site</button>':(f.v.path.length>1?'<button class="btn sec sm" data-act="smatchmove" data-i="'+i+'">Move the account\'s site here</button>':''))+'</div>';
+  const list=siteMatchFindings(); const ch=S.siteChanges||[]; const wrap=S.topWrap&&S.topWrapName; const dec=S.mqueue||[]; if(!list.length&&!ch.length&&!wrap&&!dec.length) return '';
+  const row=(f,i)=>'<div class="simrow"><span><b>'+esc(f.v.path.join(' › '))+'</b> in the file</span><span>→</span><span><b>'+esc(f.acct.path.join(' › '))+'</b> in the account</span><button class="btn sm" data-act="smatch" data-w="use" data-i="'+i+'">'+ACT_TXT.use+'</button>'+(f.kind!=='elsewhere'?'<button class="btn sec sm" data-act="smatch" data-w="rename" data-i="'+i+'">'+ACT_TXT.rename+'</button>':(f.v.path.length>1?'<button class="btn sec sm" data-act="smatch" data-w="move" data-i="'+i+'">'+ACT_TXT.move+'</button>':''))+'<button class="btn sec sm" data-act="smatch" data-w="both" data-i="'+i+'">'+ACT_TXT.both+'</button></div>';
   const groups=['elsewhere','similar','people'].map(k=>({k,items:list.map((f,i)=>({f,i})).filter(x=>x.f.kind===k)})).filter(g=>g.items.length);
   const gHtml=groups.map(g=>{ const movable=g.items.filter(x=>x.f.v.path.length>1).length;
     return '<details class="card flat" '+(S.mkOpen&&S.mkOpen[g.k]?'open':'')+' data-mk="'+g.k+'"><summary><b>'+esc(MKIND[g.k][0])+'</b> <span class="pill warn">'+g.items.length+'</span> <span class="small muted">'+esc(MKIND[g.k][1])+'</span></summary>'+
-      '<div class="row" style="margin:8px 0"><span class="small"><b>For all '+g.items.length+':</b></span><button class="btn sm" data-act="smatchuseall" data-k="'+g.k+'">Use the account\'s sites</button>'+(g.k!=='elsewhere'?'<button class="btn sec sm" data-act="smatchrenameall" data-k="'+g.k+'">Rename the account\'s sites</button>':(movable?'<button class="btn sec sm" data-act="smatchmoveall" data-k="'+g.k+'">Move the account\'s sites here</button>':''))+'</div>'+
+      '<div class="row" style="margin:8px 0"><span class="small"><b>For all '+g.items.length+':</b></span><button class="btn sm" data-act="smatchall" data-w="use" data-k="'+g.k+'">Use the account\'s sites</button>'+(g.k!=='elsewhere'?'<button class="btn sec sm" data-act="smatchall" data-w="rename" data-k="'+g.k+'">Rename the account\'s sites</button>':(movable?'<button class="btn sec sm" data-act="smatchall" data-w="move" data-k="'+g.k+'">Move the account\'s sites here</button>':''))+'<button class="btn sec sm" data-act="smatchall" data-w="both" data-k="'+g.k+'">Keep both for all</button></div>'+
       g.items.slice(0,40).map(x=>row(x.f,x.i)).join('')+(g.items.length>40?'<div class="small muted">and '+(g.items.length-40)+' more: the buttons above apply to all of them</div>':'')+'</details>'; }).join('');
-  return '<div class="card ask"><p class="askhint">Needs your decision</p><h3>Match with the account <span class="pill warn">'+list.length+'</span></h3><p class="small">Only the bottom-level sites carry data, so they are kept and matched to the account first. Levels above can be reorganised freely. These file sites look like sites that already exist. Choose once for a whole group, or open it to decide one by one.</p>'+gHtml+
+  const decHtml=dec.length?'<details class="card flat" data-mk="decided" '+(S.mkOpen&&S.mkOpen.decided?'open':'')+'><summary><b>Decided</b> <span class="pill ok">'+dec.length+'</span> <span class="small muted">in the order you chose them, each can be undone</span></summary><ul class="clean small" style="margin-top:6px">'+dec.slice(0,80).map((d,i)=>'<li><b>'+esc(d.fpath.join(' › '))+'</b> → <b>'+esc(d.apath.join(' › '))+'</b>: '+esc(ACT_TXT[d.act])+' <button class="btn sec sm" data-act="mundo" data-i="'+i+'">Undo</button></li>').join('')+(dec.length>80?'<li class="muted">and '+(dec.length-80)+' more</li>':'')+'</ul></details>':'';
+  return '<div class="card'+(list.length?' ask':'')+'">'+(list.length?'<p class="askhint">Needs your decision</p>':'')+'<h3>Match with the account <span class="pill '+(list.length?'warn':'ok')+'">'+list.length+'</span></h3><p class="small">Only the bottom-level sites carry data, so they are kept and matched to the account first. Levels above can be reorganised freely. '+(list.length?'These file sites look like sites that already exist. Choose once for a whole group, or open it to decide one by one. Every choice is applied at once and listed under Decided.':'Every match has a decision.')+'</p>'+gHtml+decHtml+
    ((ch.length||wrap)?'<div class="small" style="margin-top:8px"><b>Changes to existing sites</b> (only applied if you allow them):<ul class="clean">'+(wrap?'<li>Move the '+S.account.sites.filter(x=>x.path.length===1).length+' top-level sites under the new top site “'+esc(S.topWrapName)+'” <button class="btn sec sm" data-act="topwrap">Remove</button></li>':'')+ch.map((c,i)=>'<li>'+(c.type==='rename'?'Rename “'+esc(c.from)+'” to “'+esc(c.name)+'”':'Move “'+esc(c.name)+'”'+(c.newParentName?' under “'+esc(c.newParentName)+'”':''))+' <button class="btn sec sm" data-act="schgdel" data-i="'+i+'">Remove</button></li>').join('')+'</ul><label><input type="checkbox" id="allowre" '+(S.allowRestructure?'checked':'')+'> Also rename and move existing sites in Mitti (separate step with its own dry run; people and roles stay on the site)</label></div>':'')+'</div>';
-}
-/* one choice for a whole group of matches: the same action as the single buttons, for every item of that type */
-function matchAll(kind,what){
-  const all=siteMatchFindings().filter(f=>f.kind===kind); if(!all.length) return;
-  if(what==='use'){ const seen=new Set(); const ops=[]; for(const f of all) for(const o of matchFixOps(f)){ const k=JSON.stringify(o); if(!seen.has(k)){ seen.add(k); ops.push(o); } }
-    if(ops.length){ S.chat.pending={ops:[...((S.chat.pending&&S.chat.pending.ops)||[]),...ops]}; S.chatOpen=true; S.chat.msgs.push({r:'a',t:'To use the account\'s sites for the '+all.length+' "'+MKIND[kind][0].toLowerCase()+'" matches, I prepared '+ops.length+' change'+(ops.length>1?'s':'')+' below. Apply or reject them.'}); } }
-  else if(what==='rename'){ for(const f of all) if(!(S.siteChanges||[]).some(c=>c.id===f.acct.id)) S.siteChanges=[...(S.siteChanges||[]),{type:'rename',id:f.acct.id,from:f.acct.name,name:f.v.name}]; }
-  else if(what==='move'){ for(const f of all){ const pp=f.v.path.slice(0,-1); if(!pp.length) continue; const pa=S.account.sites.find(x=>normKey(x.path.join(' > '))===normKey(pp.join(' > '))); acctChange(pa?{type:'move',id:f.acct.id,name:f.acct.name,newParentId:pa.id,newParentName:pp.join(' › ')}:{type:'move',id:f.acct.id,name:f.acct.name,newParentPath:pp,newParentName:pp.join(' › ')}); } }
 }
 function tabSites(){
   setTimeout(ensureDescriptions,0);
@@ -1719,9 +1743,23 @@ function tabRoles(){
 function hintHtml(u){ const parts=[]; const rh=(u.jobs||[]).map(roleHint).find(Boolean); if(rh) parts.push('<b>'+esc(rh.role)+'</b>: '+esc(rh.text));
   if(u.seatHint) parts.push('Seat named in the file: '+esc((SEATS[u.seatHint]||{}).label||'')+(u.seatHint==='SUBSCRIPTION_SEAT_TYPE_PREMIUM'?' (paid seat)':'')+'. Not applied.');
   return parts.length?'<div class="small muted">'+parts.join('<br>')+'</div>':''; }
+function personPane(){
+  const u=S.plan.users.find(x=>x.email===S.pedit); if(!u) return '';
+  const chips=(f,arr)=>'<div class="chips">'+(arr.map(v=>'<span class="pill'+(f==='roles'?' info':'')+'">'+esc(String(v).split(' > ').join(' › '))+' <button class="btn sec sm" style="padding:0 5px" data-act="peremove" data-f="'+f+'" data-v="'+esc(v)+'" aria-label="Remove '+esc(v)+'">×</button></span>').join('')||'<span class="small muted">none</span>')+'</div>';
+  const opt=(vals,have)=>'<option value="">Add…</option>'+vals.filter(v=>!have.some(x=>normKey(x)===normKey(v))).map(v=>'<option value="'+esc(v)+'">'+esc(String(v).split(' > ').join(' › '))+'</option>').join('');
+  const sel=(f,vals,have)=>'<select data-peadd="'+f+'" style="width:auto;max-width:100%;margin-top:4px" aria-label="Add '+f+'">'+opt(vals,have)+'</select>';
+  return '<div class="card ask" id="peditpane"><div class="row"><h3 class="grow">'+esc((u.first+' '+u.last).trim()||u.email)+'</h3><button class="btn sec sm" data-act="peclose">Close</button></div><div class="small muted">'+esc(u.email)+(u.existing?' · already in the account (the upload only adds memberships)':'')+'</div>'+
+   '<div class="grid2" style="margin-top:8px"><div><label class="f" for="pe-first">First name</label><input type="text" id="pe-first" data-pe="first" value="'+esc(u.first)+'"></div><div><label class="f" for="pe-last">Last name</label><input type="text" id="pe-last" data-pe="last" value="'+esc(u.last)+'"></div>'+
+   '<div><label class="f" for="pe-seat">Seat</label><select id="pe-seat" data-pe="seat">'+Object.entries(SEATS).map(([k,v])=>'<option value="'+k+'" '+(u.seat===k?'selected':'')+'>'+v.label+(k==='SUBSCRIPTION_SEAT_TYPE_PREMIUM'?' (paid)':'')+'</option>').join('')+'</select></div></div>'+
+   '<div style="margin-top:8px"><label class="f">Sites</label>'+chips('sites',u.sites)+sel('sites',flatSites().map(f=>f.key),u.sites)+'</div>'+
+   '<div style="margin-top:8px"><label class="f">Groups</label>'+chips('groups',u.groups)+sel('groups',S.plan.groups.map(g=>g.name),u.groups)+'</div>'+
+   '<div style="margin-top:8px"><label class="f">Roles</label>'+chips('roles',u.roles)+sel('roles',S.plan.roles.map(r=>r.name),u.roles)+'</div></div>';
+}
 function tabPeople(){
   const P=S.plan,q=normKey(S.userFilter); const list=P.users.filter(u=>!q||normKey(u.email+' '+u.first+' '+u.last+' '+u.groups.join(' ')+' '+u.sites.join(' ')).includes(q)); const pg=S.userPage,size=40; const rows=list.slice(pg*size,pg*size+size);
-  return '<div class="row" style="margin-bottom:8px"><input class="grow" type="text" id="ufilter" placeholder="Search people, groups, sites" value="'+esc(S.userFilter)+'"><span class="muted small">'+list.length+' people</span></div><div class="tbl"><table><thead><tr><th>Person</th><th>Seat</th><th>Sites</th><th>Groups</th><th>Roles</th><th>Hint</th></tr></thead><tbody>'+rows.map(u=>'<tr><td><b>'+esc((u.first+' '+u.last).trim()||'(no name)')+'</b>'+(u.emailless?'<div class="small"><span class="pill warn">no email</span> ID '+esc(u.email)+'</div>':'<div class="small muted">'+esc(u.email)+'</div>')+'</td><td>'+seatPill(u.seat,u)+(u.existing?'<div class="small muted">existing</div>':'')+'</td><td>'+u.sites.map(s=>'<div class="small">'+esc(s.split(' > ').slice(-2).join(' › '))+'</div>').join('')+'</td><td><div class="chips">'+u.groups.map(g=>'<span class="pill">'+esc(g)+'</span>').join('')+'</div></td><td><div class="chips">'+u.roles.map(g=>'<span class="pill info">'+esc(g)+'</span>').join('')+'</div></td><td>'+hintHtml(u)+'</td></tr>').join('')+'</tbody></table></div>'+
+  return '<div class="row" style="margin-bottom:8px"><input class="grow" type="text" id="ufilter" placeholder="Search people, groups, sites" value="'+esc(S.userFilter)+'"><span class="muted small">'+list.length+' people</span></div>'+
+  '<div class="row" style="margin-bottom:8px"><span class="small"><b>Seat for the '+list.length+' people shown</b></span><select id="bulkseat" style="width:auto" aria-label="Seat for the people shown">'+Object.entries(SEATS).map(([k,v])=>'<option value="'+k+'">'+v.label+(k==='SUBSCRIPTION_SEAT_TYPE_PREMIUM'?' (paid)':'')+'</option>').join('')+'</select><button class="btn sec sm" data-act="bulkseat" '+(list.length?'':'disabled')+'>Apply</button><span class="small muted">Click Edit on a row to change one person.</span></div>'+personPane()+
+  '<div class="tbl"><table><thead><tr><th>Person</th><th>Seat</th><th>Sites</th><th>Groups</th><th>Roles</th><th>Hint</th><th></th></tr></thead><tbody>'+rows.map(u=>'<tr><td><b>'+esc((u.first+' '+u.last).trim()||'(no name)')+'</b>'+(u.emailless?'<div class="small"><span class="pill warn">no email</span> ID '+esc(u.email)+'</div>':'<div class="small muted">'+esc(u.email)+'</div>')+'</td><td>'+seatPill(u.seat,u)+(u.existing?'<div class="small muted">existing</div>':'')+'</td><td>'+u.sites.map(s=>'<div class="small">'+esc(s.split(' > ').join(' › '))+'</div>').join('')+'</td><td><div class="chips">'+u.groups.map(g=>'<span class="pill">'+esc(g)+'</span>').join('')+'</div></td><td><div class="chips">'+u.roles.map(g=>'<span class="pill info">'+esc(g)+'</span>').join('')+'</div></td><td>'+hintHtml(u)+'</td><td><button class="btn sec sm" data-act="peedit" data-e="'+esc(u.email)+'">Edit</button></td></tr>').join('')+'</tbody></table></div>'+
   '<div class="row" style="margin-top:8px"><button class="btn sec sm" data-act="pgprev" '+(pg?'':'disabled')+'>Previous</button><button class="btn sec sm" data-act="pgnext" '+((pg+1)*size<list.length?'':'disabled')+'>Next</button><span class="muted small">Page '+(pg+1)+' of '+Math.max(1,Math.ceil(list.length/size))+'</span></div>';
 }
 const CATL={site:'Sites',group:'Groups',role:'Roles'};
@@ -1739,8 +1777,8 @@ function cleanSections(){
   const I=S.issues; const cats=cleanCats();
   const autoM=I.filter(i=>(i.type==='merge'||i.type==='near-existing')&&i.sim>=0.85);
   const cleaned=I.filter(i=>i.type==='clean'); const other=I.filter(i=>!['merge','near-existing','clean'].includes(i.type));
-  const pth=(name,path)=>path&&path.length>1?'<div class="small muted">'+esc(path.join(' › '))+'</div>':''; // the full path, so two sites with one name under different parents are clear
-  const row=(i)=>'<tr><td><b>'+esc(i.from)+'</b>'+pth(i.from,i.fromPath)+'</td><td><b>'+esc(i.to)+'</b>'+pth(i.to,i.toPath)+(i.type==='near-existing'?' <span class="small muted">(already in the account)</span>':'')+'</td><td>'+Math.round(i.sim*100)+'%</td><td><label><input type="checkbox" data-merge="'+esc(i.key)+'" data-cat="'+(i.type==='merge'?'m:':'n:')+i.dim+'" '+(i.accepted?'checked':'')+'> merge</label></td></tr>';
+  const fp=(name,path)=>{ const p=path&&path.length?path:[name]; return (p.length>1?'<span class="muted">'+esc(p.slice(0,-1).join(' › '))+' › </span>':'')+'<b>'+esc(p[p.length-1])+'</b>'; }; // the full path on both sides, so two sites with one name under different parents are clear
+  const row=(i)=>'<tr><td>'+fp(i.from,i.fromPath)+'</td><td>'+fp(i.to,i.toPath)+(i.type==='near-existing'?' <span class="small muted">(already in the account)</span>':'')+'</td><td>'+Math.round(i.sim*100)+'%</td><td><label><input type="checkbox" data-merge="'+esc(i.key)+'" data-cat="'+(i.type==='merge'?'m:':'n:')+i.dim+'" '+(i.accepted?'checked':'')+'> merge</label></td></tr>';
   const tbl=(items)=>'<div class="tbl"><table><thead><tr><th>Found</th><th>Use</th><th>Match</th><th></th></tr></thead><tbody>'+items.slice(0,200).map(row).join('')+'</tbody></table></div>';
   const catCards=Object.values(cats).map(c=>{ const done=!!S.reviewed[c.key]; const acc=c.items.filter(i=>{ const o=S.overrides[i.key]; return o===undefined?i.sim>=0.85:!!o; }).length;
     const verdict=acc===c.items.length?'merged all':acc===0?'kept separate':acc+' merged, '+(c.items.length-acc)+' kept';
@@ -1943,14 +1981,14 @@ function loadSample(){
   S.defaultSeat=LITE; // set before buildPlan: users without a seat in the file take the default
   const guest=((S.account&&S.account.permissionSets)||[]).find(p=>/^guest$/i.test(p.name)&&(!p.seats.length||p.seats.includes(LITE)));
   if(guest) S.psBySeat[LITE]=guest.id;
-  S.cleanOk=false; S.reviewed={}; S.overrides={}; S.groupRuleOff=false; S.topSiteOff=false; S.topWrap=false; S.siteChanges=[]; S.allowRestructure=false; S.moveUsers=false; S.mapping=profileSheets(); buildPlan();
+  S.cleanOk=false; S.reviewed={}; S.overrides={}; S.groupRuleOff=false; S.topSiteOff=false; S.topWrap=true; S.mqueue=[]; S.reTouched=false; S.siteChanges=[]; S.allowRestructure=false; S.moveUsers=false; S.mapping=profileSheets(); buildPlan();
   toast('Loaded a small sample: '+S.plan.users.length+' people'); render();
 }
 async function loadFiles(list){
   S.busy='file'; render();
   try{
     for(const f of list){ const sh=await readFile(f); S.sheets.push(...sh); }
-    S.cleanOk=false; S.reviewed={}; S.overrides={}; S.groupRuleOff=false; S.topSiteOff=false; S.topWrap=false; S.siteChanges=[]; S.allowRestructure=false; S.moveUsers=false; S.mapping=profileSheets(); buildPlan(); toast('Read '+S.sheets.length+' sheets, built a first plan with rules');
+    S.cleanOk=false; S.reviewed={}; S.overrides={}; S.groupRuleOff=false; S.topSiteOff=false; S.topWrap=true; S.mqueue=[]; S.reTouched=false; S.siteChanges=[]; S.allowRestructure=false; S.moveUsers=false; S.mapping=profileSheets(); buildPlan(); toast('Read '+S.sheets.length+' sheets, built a first plan with rules');
   }catch(e){ toast('Could not read file: '+(e.message||e)); }
   S.busy=''; render();
 }
@@ -2241,12 +2279,13 @@ document.addEventListener('click',async(ev)=>{
     case 'chatsend': sendChat(b.dataset.text||''); return;
     case 'chatapply': { const p=S.chat.pending; S.chat.pending=null; if(p&&p.ops.length){ const out=applyOps(p.ops); S.chat.msgs.push({r:'a',t:'Applied '+p.ops.length+' change'+(p.ops.length>1?'s':'')+'.'+(out?'\n'+out:'')}); } break; }
     case 'chatreject': { S.chat.pending=null; S.chat.msgs.push({r:'u',t:'I rejected that proposal. Do not apply it.'}); break; }
-    case 'smatchuse': { const f=siteMatchFindings()[Number(b.dataset.i)]; if(f){ const ops=matchFixOps(f); if(ops.length){ S.chat.pending={ops:[...((S.chat.pending&&S.chat.pending.ops)||[]),...ops]}; S.chatOpen=true; S.chat.msgs.push({r:'a',t:'To use the account\'s site "'+f.acct.path.join(' › ')+'" for "'+f.v.path.join(' › ')+'", I prepared '+ops.length+' change'+(ops.length>1?'s':'')+' below. Apply or reject them.'}); } } break; }
-    case 'smatchmove': { const f=siteMatchFindings()[Number(b.dataset.i)]; if(f){ const pp=f.v.path.slice(0,-1); const pa=S.account.sites.find(x=>normKey(x.path.join(' > '))===normKey(pp.join(' > '))); acctChange(pa?{type:'move',id:f.acct.id,name:f.acct.name,newParentId:pa.id,newParentName:pp.join(' › ')}:{type:'move',id:f.acct.id,name:f.acct.name,newParentPath:pp,newParentName:pp.join(' › ')}); } break; }
-    case 'smatchuseall': matchAll(b.dataset.k,'use'); break;
-    case 'smatchrenameall': matchAll(b.dataset.k,'rename'); break;
-    case 'smatchmoveall': matchAll(b.dataset.k,'move'); break;
-    case 'smatchrename': { const f=siteMatchFindings()[Number(b.dataset.i)]; if(f&&!(S.siteChanges||[]).some(c=>c.id===f.acct.id)){ S.siteChanges=[...(S.siteChanges||[]),{type:'rename',id:f.acct.id,from:f.acct.name,name:f.v.name}]; } break; }
+    case 'smatch': { const f=siteMatchFindings()[Number(b.dataset.i)]; if(f){ decide(f,b.dataset.w); annotateMigration(); } break; }
+    case 'smatchall': matchAll(b.dataset.k,b.dataset.w); break;
+    case 'peedit': S.pedit=b.dataset.e; break;
+    case 'peclose': S.pedit=''; break;
+    case 'peremove': { const u=S.plan.users.find(x=>x.email===S.pedit); const f=b.dataset.f; if(u&&['sites','groups','roles'].includes(f)){ snapshot(); u[f]=u[f].filter(x=>x!==b.dataset.v); annotateMigration(); } break; }
+    case 'bulkseat': { const seat=($('#bulkseat')||{}).value; if(!SEATS[seat]) break; const q=normKey(S.userFilter); const list=S.plan.users.filter(u=>!q||normKey(u.email+' '+u.first+' '+u.last+' '+u.groups.join(' ')+' '+u.sites.join(' ')).includes(q)); snapshot(); list.forEach(u=>{ u.seat=seat; u.seatFromFile=true; }); toast('Seat set for '+list.length+' people'); break; }
+    case 'mundo': undoDecision(Number(b.dataset.i)); break;
     case 'schgdel': { S.siteChanges=(S.siteChanges||[]).filter((_,i)=>i!==Number(b.dataset.i)); if(!S.siteChanges.length) S.allowRestructure=false; break; }
     case 'jumpask': { const el=document.querySelector('.card.ask[data-cat]'); if(el){ el.scrollIntoView({behavior:'smooth',block:'center'}); } return; }
     case 'ungroup': S.groupRuleOff=true; buildPlan(); break;
@@ -2295,9 +2334,10 @@ document.addEventListener('keydown',(ev)=>{
 });
 document.addEventListener('input',(ev)=>{
   const t=ev.target;
-  if(t.dataset.dec) S.ctx.dec[t.dataset.dec]=t.value; else if(t.id==='sfurl'){ S.ctx.url=t.value; S.ctx.sel=null; const gb=document.querySelector('[data-act=ctx]'); if(gb) gb.disabled=!!S.busy||!MCP||!t.value.trim(); }
+  if(t.dataset.dec) S.ctx.dec[t.dataset.dec]=t.value; else if(t.id==='sfurl'){ S.ctx.url=t.value; S.ctx.linkOk=false; S.ctx.sel=null; const gb=document.querySelector('[data-act=ctx]'); if(gb) gb.disabled=!!S.busy||!MCP||!t.value.trim(); }
   else if(t.id==='acq'){ S.reqs.q=t.value; S.reqs.idx=0; const l=$('#reqlist'); if(l) l.innerHTML=reqListHtml(); const ex=t.getAttribute('aria-expanded'); t.setAttribute('aria-expanded',String(S.reqs.q.trim().length>=3)); } else if(t.id==='ctxnotes') S.ctx.manual=t.value; else if(t.id==='tok') S.api.token=t.value; else if(t.id==='rootlabel'){ S.rootLabel=t.value; const w=$('#rlwarn'); if(w) w.hidden=!!t.value.trim(); }
   else if(t.id==='ufilter'){ S.userFilter=t.value; S.userPage=0; render(); }
+  else if(t.dataset.pe==='first'||t.dataset.pe==='last'){ const u=S.plan.users.find(x=>x.email===S.pedit); if(u){ u[t.dataset.pe]=t.value.trim(); S.dirty=true; } }
   else if(t.dataset.gi!==undefined){ const g=S.plan.groups[Number(t.dataset.gi)]; const f=t.dataset.f; if(f==='name'){ const old=g.name; g.name=t.value; S.plan.users.forEach(u=>u.groups=u.groups.map(x=>x===old?g.name:x)); } else g[f]=t.value; S.dirty=true; }
   else if(t.dataset.catnote!==undefined){ S.catNotes[t.dataset.catnote]=t.value; }
   else if(t.dataset.csvseat){ S.csv.seatName[t.dataset.csvseat]=t.value; }
@@ -2325,12 +2365,14 @@ document.addEventListener('change',async(ev)=>{
   else if(t.id==='defseat'){ S.defaultSeat=t.value; render(); }
   else if(t.id==='structonly'){ S.structureOnly=t.checked; render(); }
   else if(t.id==='sendemail'){ S.sendEmail=t.checked; render(); }
-  else if(t.id==='allowre'){ S.allowRestructure=t.checked; render(); }
+  else if(t.id==='allowre'){ S.allowRestructure=t.checked; S.reTouched=true; render(); }
   else if(t.id==='moveusers'){ S.moveUsers=t.checked; render(); }
   else if(t.id==='confirm'){ S.confirm=t.checked; render(); }
   else if(t.id==='cleanok'){ S.cleanOk=t.checked; render(); }
   else if(t.dataset.colmap){ const [si,ci]=t.dataset.colmap.split('|').map(Number); const m=S.mapping.sheets[si],sh=S.sheets[si],h=sh.headers[ci]; const val={as:t.value,rank:siteRank(h),dim:t.value==='flag'?(dimOf(h)||'group'):undefined}; const sig=sheetSig(sh); S.sheets.forEach((s2,i2)=>{ if(sheetSig(s2)===sig){ const h2=s2.headers[ci]; const m2=S.mapping.sheets[i2]; m2.cols[h2]={...val}; reKind(m2,s2); } }); S.cleanOk=false; buildPlan(); render(); }
   else if(t.id==='demou'){ S.demoUser=t.value; render(); }
+  else if(t.dataset.pe==='seat'){ const u=S.plan.users.find(x=>x.email===S.pedit); if(u&&SEATS[t.value]){ snapshot(); u.seat=t.value; u.seatFromFile=true; render(); } }
+  else if(t.dataset.peadd){ const u=S.plan.users.find(x=>x.email===S.pedit); const f=t.dataset.peadd; if(u&&t.value&&['sites','groups','roles'].includes(f)&&!u[f].some(x=>normKey(x)===normKey(t.value))){ snapshot(); u[f].push(t.value); annotateMigration(); } render(); }
   else if(t.id==='psnoemail'){ S.psEmailless=t.value; }
   else if(t.dataset.psseat){ S.psBySeat[t.dataset.psseat]=t.value; }
   else if(t.dataset.merge){ { const el0=t.dataset.cat&&document.getElementById('cat-'+t.dataset.cat); if(el0) S._anc={id:'cat-'+t.dataset.cat,top:el0.getBoundingClientRect().top}; } S.overrides[t.dataset.merge]=t.checked; if(t.dataset.cat) S.reviewed[t.dataset.cat]=true; buildPlan(); render(); }
