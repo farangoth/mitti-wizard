@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 const html = readFileSync('docs/mitti-onboarding-wizard.html', 'utf8');
 const src = html.slice(html.indexOf('function normKey'), html.indexOf('/* ========================================================================\n   State'));
-const { sim, nameRel, cluster } = new Function(src + '\nreturn { sim, nameRel, cluster };')();
+const { sim, nameRel, cluster, siteRel } = new Function(src + '\nreturn { sim, nameRel, cluster, siteRel };')();
 const yes = [['Sales Ops', 'Sales Operations'], ['Sales Manager', 'Sales Managers'], ['Maintenance', 'Maintenence'], ['Qualité', 'Quality'], ['Équipe Nord', 'Team North'], ['Sécurité', 'Safety'], ['Ventes Ops', 'Sales Operations'], ['Mantenimiento', 'Maintenance'], ['Warehouse', 'Entrepôt'], ['Customer Support', 'Clients Support'], ['HR', 'RH'], ['Department of Finance', 'Finance Department']];
 const no = [['Sales Ops', 'Sales Managers'], ['Depot 1', 'Depot 2'], ['Zone A', 'Zone B'], ['Lyon Nord', 'Lyon Sud'], ['Quality', 'Quantity'], ['HR Managers', 'HR Operations'], ['Maintenance Team', 'Maintenance'], ['North', 'South'], ['Finance', 'Financial Controllers'], ['Safety Officers', 'Safety Managers'], ['Region 1', 'Region 11']];
 test('names that are the same concept reach the proposal threshold (0.72)', () => { for (const [a, b] of yes) assert.ok(sim(a, b) >= 0.72, a + ' ~ ' + b + ' = ' + sim(a, b)); });
@@ -15,4 +15,10 @@ test('cluster merges only real variants', () => {
   const { map, issues } = cluster([{ v: 'Sales Operations', count: 5 }, { v: 'Sales Ops', count: 2 }, { v: 'Sales Managers', count: 4 }, { v: 'Sales Manager', count: 1 }], 0.72);
   assert.equal(map['Sales Manager'], 'Sales Managers'); assert.equal(map['Sales Managers'], 'Sales Managers'); assert.equal(issues.length, 2);
   assert.ok(issues.find((i) => i.from === 'Sales Ops' && i.to === 'Sales Operations' && i.sim < 0.85), 'Sales Ops is proposed, not auto-merged'); assert.ok(!issues.some((i) => /Managers?$/.test(i.to) && i.from === 'Sales Ops'));
+});
+test('sites: a generic or legal word at the end of a place name is the same place; a different word is not', () => {
+  for (const [a, b] of [['Pottstown', 'Pottstown, PA'], ['Cardiff', 'Cardiff Plant'], ['Springfield', 'Springfield SC'], ['Acme GmbH', 'Acme']]) assert.ok(siteRel(a, b), a + ' ~ ' + b);
+  for (const [a, b] of [['UK', 'UK Field Rail'], ['Brazil', 'Brazil Fields'], ['Depot', 'Depot North'], ['Leeds', 'Leeds Hull']]) assert.equal(siteRel(a, b), null, a + ' != ' + b);
+  const { issues } = cluster([{ v: 'Pottstown', count: 5 }, { v: 'Pottstown, PA', count: 2 }], 0.72, { generic: true }); assert.equal(issues.length, 1);
+  assert.equal(sim('Pottstown', 'Pottstown, PA'), 0, 'groups and roles are not affected');
 });

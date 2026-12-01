@@ -109,3 +109,5 @@ Mitti's ladder is country, state, region, area, location (level 1 to 5); an acco
 ## Not verified
 
 Role assignment (`/structures/v1/roles/{id}/members`), email-less user write, upsert job endpoints, and a live rejection of a move that breaks a level rule (tested on the mock only).
+
+Salesforce `OpportunityContactRole` read (Role, IsPrimary, Contact.Name) used for the admin hint in the context step: standard object, best effort, not run against a live org.

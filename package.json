@@ -9,6 +9,6 @@
   },
   "scripts": {
     "test": "node --test test/runner.test.mjs test/wizard-engine.test.mjs test/bridge.test.mjs test/header-detect.test.mjs test/matcher.test.mjs test/clean-rules.test.mjs",
-    "test:e2e": "node test/page-bridge.e2e.cjs && node test/page-requests.e2e.cjs && node test/page-structure.e2e.cjs && node test/page-waiting.e2e.cjs && node test/page-headers.e2e.cjs && node test/page-account.e2e.cjs && node test/page-scan.e2e.cjs && node test/page-chat.e2e.cjs && node test/page-review.e2e.cjs && node test/page-sitepane.e2e.cjs && node test/page-match.e2e.cjs && node test/page-clean.e2e.cjs && node test/page-rules2.e2e.cjs"
+    "test:e2e": "node test/page-bridge.e2e.cjs && node test/page-requests.e2e.cjs && node test/page-structure.e2e.cjs && node test/page-waiting.e2e.cjs && node test/page-headers.e2e.cjs && node test/page-account.e2e.cjs && node test/page-scan.e2e.cjs && node test/page-chat.e2e.cjs && node test/page-review.e2e.cjs && node test/page-sitepane.e2e.cjs && node test/page-match.e2e.cjs && node test/page-clean.e2e.cjs && node test/page-rules2.e2e.cjs && node test/page-admins.e2e.cjs && node test/page-sitepaths.e2e.cjs"
   }
 }
