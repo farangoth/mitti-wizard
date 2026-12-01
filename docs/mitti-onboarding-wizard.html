@@ -368,7 +368,7 @@ function isIdLike(p){
   return q.replace(/[^A-Za-z\u00C0-\u024F]/g,'').length<3;
 }
 function cleanName(raw,opts){
-  opts=opts||{}; const changes=[]; const ids=[]; const hints=[];
+  opts=opts||{}; const changes=[]; const ids=[]; const hints=[]; let cc='';
   let s=String(raw==null?'':raw).normalize('NFC');
   const orig=s;
   s=s.replace(/[“”„″]/g,'"').replace(/[‘’]/g,"'").replace(/[ ​]/g,' ');
@@ -383,13 +383,13 @@ function cleanName(raw,opts){
   if(s!==before) changes.push('removed ID-like text');
   s=s.replace(/\s+/g,' ').replace(/^[\s\-–—:,;.\/\\]+|[\s\-–—:,;.\/\\]+$/g,'').replace(/\s+([,.;:])/g,'$1').replace(/\(\s*\)|\[\s*\]/g,'').trim();
   if(/\s*\(\d{1,2}\)\s*$/.test(s)&&s.replace(/\s*\(\d{1,2}\)\s*$/,'').length>=2){ s=s.replace(/\s*\(\d{1,2}\)\s*$/,'').trim(); changes.push('removed duplicate counter'); }
-  if(opts.dim==='site'){ const m=s.match(/^([A-Z]{2})\s*[-\u2013\u2014]\s+(.{3,})$/); if(m){ s=m[2].trim(); changes.push('removed country prefix "'+m[1]+' -"'); } }
+  if(opts.dim==='site'){ const m=s.match(/^([A-Z]{2})\s*[-\u2013\u2014]\s+(.{3,})$/); if(m){ s=m[2].trim(); cc=m[1]; changes.push('removed country prefix "'+m[1]+' -"'); } }
   before=s;
   for(const [re,rep] of TYPOS) s=s.replace(re,rep);
   if(s!==before) changes.push('typo fixed');
   if(s.length>3&&/[A-Za-z]/.test(s)&&(s===s.toUpperCase()||s===s.toLowerCase())){ s=titleCase(s,s===s.toUpperCase()); changes.push('case normalised'); }
   const max=opts.max||250; if(s.length>max){ s=s.slice(0,max).trim(); changes.push('shortened'); }
-  return {name:s,orig,changes,ids,hints};
+  return {name:s,orig,changes,ids,hints,cc};
 }
 function normKey(s){ return String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/&/g,'and').replace(/[^a-z0-9]+/g,' ').trim(); }
 function lev(a,b){ if(a===b) return 0; const m=a.length,n=b.length; if(!m) return n; if(!n) return m; let p=Array.from({length:n+1},(_,i)=>i);
@@ -430,6 +430,16 @@ const NM_LEX=[
  ['store','magasin','tienda','geschaft','loja','shop','boutique'],
  ['plant','usine','planta','werk','fabrica','factory'],
  ['office','bureau','oficina','buro','escritorio','hq','siege'],
+ ['assistant','assistante','adjoint','adjointe','asistente','assistente','assistent'],
+ ['senior','sr'],['junior','jr'],
+ ['operator','operateur','operatrice','operador','operadora','bediener'],
+ ['driver','chauffeur','conducteur','conductor','motorista','fahrer'],
+ ['nurse','infirmier','infirmiere','enfermero','enfermera','enfermeiro','krankenpfleger'],
+ ['cashier','caissier','caissiere','cajero','cajera','caixa','kassierer'],
+ ['electrician','electricien','electricista','eletricista','elektriker'],
+ ['mechanic','mecanicien','mecanico','mechaniker'],
+ ['accountant','comptable','contador','contable','buchhalter'],
+ ['receptionist','receptionniste','recepcionista','empfangsmitarbeiter'],
 ];
 const NM_CLS=(()=>{ const m=new Map(); NM_LEX.forEach((g,i)=>g.forEach(w=>{ if(!m.has(w)) m.set(w,i); })); return m; })();
 const nmSub=(a,b)=>{ let j=0; for(let i=0;i<b.length&&j<a.length;i++) if(b[i]===a[j]) j++; return j===a.length; };
@@ -445,6 +455,8 @@ function wordRel(a,b){
 }
 function nameRel(a,b){ // 'same' | 'typo' | 'translation' | 'abbrev' | null
   const x=normKey(a).split(' ').filter(w=>w&&!NM_STOP.has(w)),y=normKey(b).split(' ').filter(w=>w&&!NM_STOP.has(w));
+  if(x.length&&y.length&&x.length!==y.length){ const [s,l]=x.length<y.length?[x,y]:[y,x]; // initials: "HSE" = "Health Safety Environment", "HR" = "Human Resources" (a proposal, never automatic)
+    return s.length===1&&s[0].length>=2&&s[0].length<=5&&l.length>=2&&s[0]===l.map(w=>w[0]).join('')?'abbrev':null; }
   if(!x.length||x.length!==y.length) return null;
   const left=y.slice(); let kind='same';
   for(const w of x){ let k=-1,best=null; for(let j=0;j<left.length;j++){ const r=wordRel(w,left[j]); if(r==='same'){ k=j; best='same'; break; } if(r&&!best){ k=j; best=r; } }  // any word order
@@ -465,16 +477,69 @@ function detectGroupPattern(names){ // a repeated part of the names (REGION[TEAM
   const br1=cands.find(c=>c.kind==='the part in brackets'&&c.after<=GROUP_MAX); if(br1) return br1;
   const ok=cands.filter(c=>c.after<=GROUP_MAX).sort((a,b)=>b.after-a.after); return ok[0]||cands.sort((a,b)=>a.after-b.after)[0];
 }
-function cluster(values,thr){
+/* Generic words at the end of a site name ("Leeds Office" = "Leeds"). Only offered as a proposal (similarity 0.8), never merged alone.
+   Both names stripped to the same base ("Leeds Depot" / "Leeds Office") is NOT a match: they can be two buildings. */
+const SITE_END=new Set(['site','store','branch','office','location','depot','warehouse','plant','facility','shop','nursery']);
+function dropEnd(k){ const w=k.split(' '); while(w.length>1&&SITE_END.has(w[w.length-1])) w.pop(); return w.join(' '); }
+function cluster(values,thr,opts){
   thr=thr||0.86; const sorted=[...values].sort((a,b)=>b.count-a.count||b.v.length-a.v.length); const canon=[]; const map={}; const issues=[];
   for(const {v} of sorted){
     const k=normKey(v); let hit=null,hs=0;
-    for(const c of canon){ if(c.key!==k&&confusable(c.v,v)) continue; const s=c.key===k?1:(k.length>=5&&c.key.length>=5?sim(c.v,v):0); if(s>hs){hs=s;hit=c;} }
+    for(const c of canon){ if(c.key!==k&&confusable(c.v,v)) continue; let s=c.key===k?1:(k.length>=5&&c.key.length>=5?sim(c.v,v):0);
+      if(opts&&opts.generic&&c.key!==k&&s<0.8){ const a=dropEnd(k),b=dropEnd(c.key); if(((a===c.key&&a!==k)||(b===k&&b!==c.key))&&Math.min(a.length,b.length)>=3) s=0.8; }
+      if(s>hs){hs=s;hit=c;} }
     if(hit&&hs>=thr){ map[v]=hit.v; if(v!==hit.v) issues.push({from:v,to:hit.v,sim:hs,kind:hs===1?'duplicate':'near'}); }
     else { canon.push({v,key:k}); map[v]=v; }
   }
   return {map,issues};
 }
+/* ---- People and email checks (pure) ---- */
+function osa(a,b){ const m=a.length,n=b.length; const d=Array.from({length:m+1},(_,i)=>{ const r=new Array(n+1).fill(0); r[0]=i; return r; }); for(let j=0;j<=n;j++) d[0][j]=j;
+  for(let i=1;i<=m;i++) for(let j=1;j<=n;j++){ d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1)); if(i>1&&j>1&&a[i-1]===b[j-2]&&a[i-2]===b[j-1]) d[i][j]=Math.min(d[i][j],d[i-2][j-2]+1); } return d[m][n]; } // edit distance where swapping two letters counts as one edit ("cmo" for "com")
+function nameLike(a,b){ const x=normKey(a),y=normKey(b); if(!x||!y) return 0; if(x===y) return 1; return 1-lev(x,y)/Math.max(x.length,y.length); }
+const FREE_MAIL=['gmail.com','yahoo.com','outlook.com','hotmail.com','icloud.com','live.com','yahoo.fr','hotmail.fr','orange.fr','free.fr','wanadoo.fr','gmx.de','web.de','protonmail.com'];
+const mailDomain=(e)=>{ const i=String(e).lastIndexOf('@'); return i>0?String(e).slice(i+1).toLowerCase():''; };
+/* emails: valid addresses only. Returns the company domain (3 or more addresses, half of the non-free ones) and, per address, either
+   {fix}: a rare near-copy of the company domain (auto) | {propose}: a bigger near-copy, or a typo of a free provider (shown, never applied). */
+function emailChecks(emails){
+  const list=emails.filter(e=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)); const cnt={}; for(const e of list){ const d=mailDomain(e); cnt[d]=(cnt[d]||0)+1; }
+  const corp=Object.entries(cnt).filter(([d])=>!FREE_MAIL.includes(d)).sort((a,b)=>b[1]-a[1]); const tot=corp.reduce((a,[,n])=>a+n,0);
+  const dom=corp[0]&&corp[0][1]>=3&&corp[0][1]>=tot*0.5?corp[0][0]:null; const items={};
+  for(const e of new Set(list)){ const d=mailDomain(e); if(d===dom||FREE_MAIL.includes(d)) continue; const pre=e.slice(0,e.lastIndexOf('@')+1);
+    if(dom&&d.length>=5){ const s=1-osa(d,dom)/Math.max(d.length,dom.length); if(s>=0.85){ items[e]=cnt[d]<=Math.max(1,list.length*0.02)?{fix:pre+dom,from:d,to:dom}:{propose:pre+dom,from:d,to:dom}; continue; } }
+    for(const f of FREE_MAIL){ if(Math.abs(f.length-d.length)>2) continue; if(1-osa(d,f)/Math.max(d.length,f.length)>=0.75){ items[e]={propose:pre+f,from:d,to:f}; break; } } }
+  return {dominant:dom,items};
+}
+/* A job title or group value that is only a seat name is a licence, not a team. */
+const SEAT_WORD=/^(basic|full|lite|light|guest|collaborator|premium|seat|licen[cs]e|free|paid)( seat| licen[cs]e| user)?$/;
+const isSeatWord=(v)=>SEAT_WORD.test(normKey(v));
+/* ---- What kind of site is this name? (code, so the level check needs no Claude for the obvious cases) ---- */
+const GEO_CONTINENT=new Set(['africa','asia','europe','oceania','antarctica','north america','south america','latin america','latam','americas','america','emea','apac','mena','anz','middle east','nordics','nordic','benelux','dach','iberia','scandinavia','afrique','asie','amerique du nord','amerique du sud','amerique latine','moyen orient','oceanie','europa','asien','norteamerica','sudamerica','latinoamerica','nordamerika','sudamerika','europe de l ouest','western europe','eastern europe','southeast asia']);
+const GEO_COUNTRY=new Set(('afghanistan,albania,algeria,argentina,armenia,australia,austria,azerbaijan,bahrain,bangladesh,belarus,belgium,bolivia,bosnia and herzegovina,brazil,bulgaria,cambodia,cameroon,canada,chile,china,colombia,costa rica,croatia,cuba,cyprus,czech republic,czechia,denmark,dominican republic,ecuador,egypt,el salvador,estonia,ethiopia,finland,france,germany,ghana,greece,guatemala,honduras,hong kong,hungary,iceland,india,indonesia,iran,iraq,ireland,israel,italy,ivory coast,jamaica,japan,jordan,kazakhstan,kenya,kuwait,latvia,lebanon,lithuania,luxembourg,malaysia,malta,mexico,morocco,mozambique,myanmar,nepal,netherlands,new zealand,nigeria,norway,oman,pakistan,panama,paraguay,peru,philippines,poland,portugal,qatar,romania,russia,saudi arabia,senegal,serbia,singapore,slovakia,slovenia,south africa,south korea,korea,spain,sri lanka,sweden,switzerland,taiwan,tanzania,thailand,tunisia,turkey,turkiye,uganda,ukraine,united arab emirates,uae,united kingdom,uk,great britain,england,scotland,wales,northern ireland,united states,united states of america,usa,us,uruguay,uzbekistan,venezuela,vietnam,viet nam,zambia,zimbabwe,'+
+ 'allemagne,espagne,italie,royaume uni,etats unis,pays bas,belgique,suisse,autriche,pologne,roumanie,grece,irlande,suede,norvege,danemark,finlande,tchequie,hongrie,bresil,argentine,mexique,maroc,algerie,tunisie,egypte,afrique du sud,chine,japon,inde,coree du sud,turquie,emirats arabes unis,arabie saoudite,russie,australie,nouvelle zelande,cote d ivoire,cameroun,singapour,thailande,indonesie,malaisie,'+
+ 'espana,alemania,francia,italia,reino unido,estados unidos,brasil,deutschland,osterreich,schweiz,frankreich,spanien,italien,polen,niederlande,belgien,vereinigtes konigreich,vereinigte staaten,franca,alemanha,espanha,suica,belgica').split(','));
+const KIND_TEAM=new Set(['department','team','equipe','service','hse','ehs','finance','logistics','logistique','hr','rh','it','sales','ventes','maintenance','quality','qualite','production','operations','admin','administration','engineering','purchasing','achats','training','formation','security','securite','shift','crew','management','marketing','legal','support']);
+function siteKind(name){ const k=normKey(String(name).replace(/^[A-Za-z]{2}\s*[-\u2013]\s+/,'')); if(!k) return 'place'; const nk=k.replace(/^(the|le|la|les|el|los) /,'');
+  if(GEO_CONTINENT.has(nk)) return 'continent'; if(GEO_COUNTRY.has(nk)) return 'country';
+  const w=k.split(' '); if(w.length<=3&&w.every(x=>KIND_TEAM.has(x)||NM_STOP.has(x))&&w.some(x=>KIND_TEAM.has(x))) return 'team'; return 'place'; }
+/* Per level: the dominant kind and the sites that do not fit it. A level of unknown places is "one type" (only Claude can tell a region from a city). */
+function levelKinds(levels){ // levels: {n:[names]} -> [{level,type,consistent,outliers,note}]
+  const LBL={continent:'continents and macro-regions',country:'countries',team:'teams',place:'places'};
+  return Object.keys(levels).map(Number).sort((a,b)=>a-b).map(n=>{ const names=levels[n]; const by={}; names.forEach(x=>{ const k=siteKind(x); (by[k]=by[k]||[]).push(x); });
+    const top=Object.entries(by).sort((a,b)=>b[1].length-a[1].length)[0]; const share=top[1].length/names.length; const ok=names.length<2||share>=0.7;
+    return {level:n,type:LBL[top[0]],kind:top[0],consistent:ok,outliers:ok?[]:names.filter(x=>siteKind(x)!==top[0]).slice(0,8),note:ok?'':'This level mixes '+Object.keys(by).map(k=>LBL[k]).join(' and ')+'.'}; });
+}
+/* Country-code prefixes ("PL - Ruda"): the code is kept so the sites can be proposed under one country site. */
+const CC_NAME={AT:'Austria',AU:'Australia',BE:'Belgium',BR:'Brazil',CA:'Canada',CH:'Switzerland',CL:'Chile',CN:'China',CO:'Colombia',CZ:'Czechia',DE:'Germany',DK:'Denmark',EG:'Egypt',ES:'Spain',FI:'Finland',FR:'France',GB:'United Kingdom',UK:'United Kingdom',GR:'Greece',HU:'Hungary',ID:'Indonesia',IE:'Ireland',IL:'Israel',IN:'India',IT:'Italy',JP:'Japan',KR:'South Korea',MX:'Mexico',MY:'Malaysia',NL:'Netherlands',NO:'Norway',NZ:'New Zealand',PE:'Peru',PH:'Philippines',PL:'Poland',PT:'Portugal',RO:'Romania',RU:'Russia',SA:'Saudi Arabia',SE:'Sweden',SG:'Singapore',TH:'Thailand',TR:'Turkey',UA:'Ukraine',US:'United States',ZA:'South Africa',AE:'United Arab Emirates',AR:'Argentina',MA:'Morocco',TN:'Tunisia',QA:'Qatar',KW:'Kuwait',BG:'Bulgaria',HR:'Croatia',SK:'Slovakia',SI:'Slovenia',LT:'Lithuania',LV:'Latvia',EE:'Estonia',LU:'Luxembourg',IS:'Iceland',VN:'Vietnam',KE:'Kenya',NG:'Nigeria',PK:'Pakistan',BD:'Bangladesh'};
+/* A hint only (People page): what the job title suggests. Never applied, never changes a seat. Full seats are the paid ones. */
+const RH_ADMIN=/\b(administrator|administrateur|administratrice|administrador|system admin|platform admin|it admin|sysadmin)\b/;
+const RH_GUEST=/\b(guest|visitor|visiteur|contractor|subcontractor|sous traitant|prestataire|interim|temp|temporary|consultant|vendor|external|externe|invite|freelance)\b/;
+const RH_LEAD=/\b(director|directeur|directrice|owner|proprietaire|chief|manager|responsable|supervisor|superviseur|lead|chef|coordinator|coordinateur|coordinatrice|foreman|gerant|gerante|head of|jefe|gerente|leiter|teamleiter|direktor|diretor|gestor)\b/;
+function roleHint(title){ const t=normKey(title); if(!t) return null;
+  if(RH_ADMIN.test(t)) return {role:'Admin',text:'Could be an admin (title says administrator). Never set for you: decide in Mitti.'};
+  if(RH_GUEST.test(t)) return {role:'Guest',text:'Looks like a guest or outside worker: a Collaborator seat is probably enough.'};
+  if(RH_LEAD.test(t)&&!/chef de partie|commis/.test(t)) return {role:'Lead',text:'Looks like a lead or manager. Full is the paid seat: only if they inspect or manage.'};
+  return null; }
 
 /* ========================================================================
    State
@@ -483,7 +548,7 @@ const S={
   step:0, tab:'sites', chatOpen:false, busy:'', theme:null,
   reqs:{list:[],loaded:false,loading:false,tried:false,error:'',q:'',idx:0},
   levelCheck:{busy:false,levels:[],summary:'',err:'',sig:'',at:''},
-  topWrap:false, moveUsers:false, siteChanges:[], allowRestructure:false, info:null, catNotes:{}, treeOpen:{}, desc:{sites:{},groups:{},asked:{},busy:false,err:'',triedSig:''},
+  topWrap:false, ccGroup:false, groupSource:'both', claudeTree:true, claudeExtras:true, siteFromTeams:false, moveUsers:false, siteChanges:[], allowRestructure:false, info:null, catNotes:{}, treeOpen:{}, desc:{sites:{},groups:{},asked:{},busy:false,err:'',triedSig:''},
   ctx:{url:'',sel:null,manual:'',raw:{},summary:null,status:[],dec:{sites:'',groups:'',roles:'',users:''}},
   api:{base:'https://api.mitti.com',token:'',transport:'',connected:false,status:''},
   account:null, mode:'new', modeOverride:'',
@@ -682,26 +747,33 @@ function buildPlan(){
       const eid=colsAs('empid')[0]; const empid=eid?String(r[idx[eid]]||'').trim().toLowerCase().replace(/\s+/g,''):'';
       const tzc=colsAs('timezone')[0]; const tz=tzc?String(r[idx[tzc]]||'').trim():'';
       const okMail=EMAIL.test(e0);
-      const rec={email:okMail?e0:(empid||''),emailless:!okMail&&!!empid,empid,allSites:false,timezone:TZ_RE.test(tz)?tz:'',first:'',last:'',seat:null,pset:null,site:[],group:[],role:[],job:[],hints:[],src:sh.name};
+      const GS=S.groupSource||'both'; const rec={email:okMail?e0:(empid||''),emailless:!okMail&&!!empid,badMail:(!okMail&&e0)?e0:'',seatHint:null,empid,allSites:false,timezone:TZ_RE.test(tz)?tz:'',first:'',last:'',seat:null,pset:null,site:[],group:[],role:[],job:[],hints:[],src:sh.name};
       const f=colsAs('first')[0],l=colsAs('last')[0],fu=colsAs('full')[0];
       if(f) rec.first=String(r[idx[f]]||'').trim(); if(l) rec.last=String(r[idx[l]]||'').trim();
       if(fu&&!rec.first&&!rec.last){ const [a,b]=splitName(r[idx[fu]]); rec.first=a; rec.last=b; }
       const sc=colsAs('seat')[0]; if(sc) rec.seat=seatFromText(r[idx[sc]]);
       for(const h of colsAs('allsites')){ const v=String(r[idx[h]]||'').trim(); if(v&&!/^(0|no|non|n|false|faux|nein|nao|não|-)$/i.test(v)) rec.allSites=true; }
-      for(const h of siteCols){ const v=String(r[idx[h]]||'').trim(); if(!v) continue; if(isAllVal(v)){ rec.allSites=true; continue; } const c=bump('site',h,v); if(c){ rec.site.push({v:c.name,col:h}); if(c.hints.length) rec.hints.push(...c.hints); } }
-      for(const dim of ['group','role']){ for(const h of colsAs(dim)){ String(r[idx[h]]||'').split(/[;,\n\/]+/).map(x=>x.trim()).filter(Boolean).forEach(x=>{ const c=bump(dim,'*',x); if(c) rec[dim].push(c.name); }); } }
-      for(const h of colsAs('job')){ String(r[idx[h]]||'').split(/[;,\n\/]+/).map(x=>x.trim()).filter(Boolean).forEach(x=>{ const c=bump('group','*',x); if(c){ rec.group.push(c.name); rec.job.push(c.name); } }); }
+      for(const h of siteCols){ const v=String(r[idx[h]]||'').trim(); if(!v) continue; if(isAllVal(v)){ rec.allSites=true; continue; } const c=bump('site',h,v); if(c){ rec.site.push({v:c.name,col:h,cc:c.cc||''}); if(c.hints.length) rec.hints.push(...c.hints); } }
+      for(const dim of ['group','role']){ if(dim==='group'&&(GS==='titles'||GS==='none')) continue; for(const h of colsAs(dim)){ String(r[idx[h]]||'').split(/[;,\n\/]+/).map(x=>x.trim()).filter(Boolean).forEach(x=>{ if(dim==='group'&&isSeatWord(x)){ rec.seatHint=rec.seatHint||seatFromText(x); return; } const c=bump(dim,'*',x); if(c) rec[dim].push(c.name); }); } }
+      for(const h of colsAs('job')){ String(r[idx[h]]||'').split(/[;,\n\/]+/).map(x=>x.trim()).filter(Boolean).forEach(x=>{ if(isSeatWord(x)){ rec.seatHint=rec.seatHint||seatFromText(x); return; } if(GS==='columns'||GS==='none'){ rec.job.push(cleanName(x).name); return; } const c=bump('group','*',x); if(c){ rec.group.push(c.name); rec.job.push(c.name); } }); }
       for(const h of colsAs('flag')){ if(FLAG.test(String(r[idx[h]]||'').trim())){ const dim=m.cols[h].dim||'group'; const c=bump(dim,dim==='site'?h:'*',h); if(c) (dim==='site'?rec.site.push({v:c.name,col:h}):rec[dim].push(c.name)); } }
       if(sheetVal&&sheetVal.name){ const dim=m.sheetValueAs; (dim==='site'?rec.site.push({v:sheetVal.name,col:'__sheet'}):rec[dim].push(sheetVal.name)); vals[dim]['*']=vals[dim]['*']||{}; vals[dim]['*'][sheetVal.name]=(vals[dim]['*'][sheetVal.name]||0)+1; }
       recs.push(rec);
     }
   }
+  /* emails: a rare near-copy of the company domain is fixed (acme.cmo -> acme.com); anything else is shown, never changed */
+  { const ec=emailChecks(recs.filter(r=>!r.emailless&&r.email).map(r=>r.email)); const fixed=[],prop=[];
+    for(const r of recs){ const it=!r.emailless&&ec.items[r.email]; if(!it) continue; if(it.fix){ fixed.push(r.email+' -> '+it.fix); r.email=it.fix; } else prop.push(r.email+' (did you mean @'+it.to+'?)'); }
+    if(fixed.length) issues.push({id:uid(),type:'email',sev:'info',note:fixed.length+' email'+(fixed.length>1?'s':'')+' had a typo in the company domain and '+(fixed.length>1?'were':'was')+' corrected to @'+ec.dominant+': '+fixed.slice(0,3).join(', ')+(fixed.length>3?' and '+(fixed.length-3)+' more':'')+'.'});
+    if(prop.length) issues.push({id:uid(),type:'email',sev:'warn',note:prop.length+' email domain'+(prop.length>1?'s look':' looks')+' like a typo. Nothing was changed: '+prop.slice(0,3).join(', ')+(prop.length>3?' and '+(prop.length-3)+' more':'')+'.'});
+    const bad=recs.filter(r=>r.badMail); if(bad.length){ const withId=bad.filter(r=>r.emailless).length; issues.push({id:uid(),type:'email',sev:'warn',note:bad.length+' email'+(bad.length>1?'s are':' is')+' not valid ('+bad.slice(0,3).map(r=>r.badMail).join(', ')+(bad.length>3?' and '+(bad.length-3)+' more':'')+'). '+withId+' got a username login from the employee ID'+(bad.length>withId?'; '+(bad.length-withId)+' have no employee ID and are left out':'')+'.'}); } }
+  const seatHinted=recs.filter(r=>r.seatHint).length; if(seatHinted) issues.push({id:uid(),type:'seathint',sev:'info',note:seatHinted+' people have a seat name (Basic, Full, Lite...) in the job title or group column. It is not a group. It is shown as a seat hint on the People page and no seat is changed.'});
   /* pass 2: cluster values per dim (typos, case, near duplicates) */
   const canon={site:{},group:{},role:{}};
   for(const dim of ['site','group','role']){
     for(const key of Object.keys(vals[dim])){
       const list=Object.entries(vals[dim][key]).map(([v,count])=>({v,count}));
-      const {map,issues:iss}=cluster(list,0.72);
+      const {map,issues:iss}=cluster(list,0.72,{generic:dim==='site'});
       canon[dim][key]=map;
       for(const i of iss){
         const ov=over[dim+'|'+i.from];
@@ -736,15 +808,28 @@ function buildPlan(){
     let arr=root,node=null; for(const nm of p){ node=find(arr,nm); if(!node){ node={id:uid(),name:nm,description:'',children:[],src:src||'file',open:true}; arr.push(node);} arr=node.children; }
     if(node&&desc&&!node.description) node.description=desc; return node;
   };
-  const claudePaths={}; const walk=(arr,pre)=>{ for(const n of arr||[]){ const p=[...pre,n.name]; claudePaths[keyOf(n.name)]=p; walk(n.children,p); } }; walk((S.mapping.siteTree||[]),[]);
+  const claudePaths={}; const walk=(arr,pre)=>{ for(const n of arr||[]){ const p=[...pre,n.name]; claudePaths[keyOf(n.name)]=p; walk(n.children,p); } }; walk(S.claudeTree===false?[]:(S.mapping.siteTree||[]),[]);
   const paths=new Map();
-  for(const r of recs){
-    const cols=r.site.filter(s=>s.col!=='__sheet'||true);
-    let path=cols.map(s=>cv('site',s.col,s.v)); path=path.filter((v,i)=>!path.slice(0,i).some(x=>keyOf(x)===keyOf(v)));
+  const pre=recs.map(r=>{ let path=r.site.map(s=>cv('site',s.col,s.v)); path=path.filter((v,i)=>!path.slice(0,i).some(x=>keyOf(x)===keyOf(v)));
     if(path.length===1&&r.hints.length){ const h=clean(r.hints[0],'site').name; if(h&&keyOf(h)!==keyOf(path[0])){ path=[h,path[0]]; } }
+    return path; });
+  /* a row with a leaf but no upper levels takes them from the other rows, only when every other row with that leaf has the same parents */
+  const above=new Map(); pre.forEach(p=>{ if(p.length>=2){ const k=keyOf(p[p.length-1]); if(!above.has(k)) above.set(k,new Set()); above.get(k).add(JSON.stringify(p)); } });
+  let filled=0; pre.forEach((p,i)=>{ if(p.length===1){ const st=above.get(keyOf(p[0])); if(st&&st.size===1){ pre[i]=JSON.parse([...st][0]); filled++; } } });
+  if(filled) issues.push({id:uid(),type:'level',sev:'info',note:filled+' row'+(filled>1?'s':'')+' had a site without its upper levels. They were filled from the other rows, which all agree.'});
+  const validRec=(r)=>!!r.email&&(EMAIL.test(r.email)||r.emailless);
+  const anySite=pre.some(p=>p.length)||recs.some(r=>r.allSites);
+  const orgName0=(S.account&&S.account.orgName)||(S.ctx.sel&&S.ctx.sel.team)||(S.ctx.summary&&S.ctx.summary.customer)||'';
+  let toConfirm=0,oneSite=false,ccN=0; const ccSets=new Map();
+  recs.forEach((r,i)=>{ let path=pre[i];
     if(path.length===1&&claudePaths[keyOf(path[0])]) path=claudePaths[keyOf(path[0])];
-    r.sitePath=path; if(path.length) paths.set(path.join(' > '),path);
-  }
+    const cc=(r.site.length===1&&r.site[0].cc)||''; if(cc&&CC_NAME[cc]&&path.length===1){ if(!ccSets.has(cc)) ccSets.set(cc,new Set()); ccSets.get(cc).add(keyOf(path[0])); if(S.ccGroup){ path=[CC_NAME[cc],path[0]]; ccN++; } }
+    if(!path.length&&validRec(r)&&!r.allSites){ if(anySite){ path=['Site to confirm']; toConfirm++; } else if(orgName0&&!(S.mapping.siteTree||[]).length&&!(S.mapping.sheets||[]).some(m=>m.sheetValueAs==='site')){ const tm=r.group[0]; path=(S.siteFromTeams&&tm)?[cleanName(orgName0).name||orgName0,cv('group','*',tm)]:[cleanName(orgName0).name||orgName0]; oneSite=true; } }
+    r.sitePath=path; if(path.length) paths.set(path.join(' > '),path); });
+  if(toConfirm) issues.push({id:uid(),type:'nosite',sev:'warn',note:toConfirm+' people have no site while the others do. They are on a site called "Site to confirm" until you decide. Move them, then remove that site: it must not be uploaded.'});
+  if(oneSite) issues.push({id:uid(),type:'nosite',sev:'warn',note:'The file has no site column. Everyone is on one site named after the customer ("'+(cleanName(orgName0).name||orgName0)+'"). Low confidence: rename it or add a site column.'});
+  const teamsN=oneSite?new Set(recs.map(r=>r.group[0]).filter(Boolean)).size:0;
+  S.ccAvail=[...ccSets.values()].some(st=>st.size>=2)?[...ccSets.keys()].filter(k=>ccSets.get(k).size>=1):[];
   for(const d of defs.site){
     let path=[d.name];
     if(d.parent){ const pc=clean(d.parent,'site').name; const defp=defs.site.find(x=>keyOf(x.name)===keyOf(pc)); path=[...(claudePaths[keyOf(pc)]||[pc]),d.name]; if(!defp&&!claudePaths[keyOf(pc)]) path=[pc,d.name]; }
@@ -762,35 +847,47 @@ function buildPlan(){
   const addGroup=(name,desc,src,why)=>{ const k=keyOf(name); if(!k) return; let g=gmap.get(k); if(!g){ g={id:uid(),name,description:desc||'',rationale:why||'',src,count:0}; gmap.set(k,g);} else { if(desc&&!g.description) g.description=desc; if(why&&!g.rationale) g.rationale=why; } return g; };
   for(const k of Object.keys(vals.group)) for(const v of Object.keys(vals.group[k])) addGroup(cv('group','*',v),'', 'file');
   for(const d of defs.group) addGroup(cv('group','*',d.name),d.desc,'file');
-  for(const g of (S.mapping.groups||[])){ const c=clean(g.name,'group').name; const gg=addGroup(c,g.description,'claude',g.rationale); if(gg&&g.description) gg.description=g.description; }
+  for(const g of ((S.groupSource||'both')==='both'&&S.claudeExtras!==false?(S.mapping.groups||[]):[])){ const c=clean(g.name,'group').name; const gg=addGroup(c,g.description,'claude',g.rationale); if(gg&&g.description) gg.description=g.description; }
   /* roles */
   const rmap=new Map();
   const addRole=(name,desc,perms,src,why)=>{ const k=keyOf(name); if(!k) return; let r=rmap.get(k); if(!r){ r={id:uid(),name,description:desc||'',permissions:perms&&perms.length?perms.filter(p=>PERMS.includes(p)):roleHeuristic(name),rationale:why||'',src}; rmap.set(k,r);} else { if(desc&&!r.description) r.description=desc; if(perms&&perms.length&&src==='claude') r.permissions=perms.filter(p=>PERMS.includes(p)); } return r; };
   for(const k of Object.keys(vals.role)) for(const v of Object.keys(vals.role[k])) addRole(cv('role','*',v),'',null,'file');
   for(const d of defs.role) addRole(cv('role','*',d.name),d.desc,null,'file');
-  for(const r of (S.mapping.roles||[])){ const c=clean(r.name,'role').name; addRole(c,r.description,r.permissions,'claude',r.rationale); }
+  for(const r of (S.claudeExtras!==false?(S.mapping.roles||[]):[])){ const c=clean(r.name,'role').name; addRole(c,r.description,r.permissions,'claude',r.rationale); }
   for(const r of rmap.values()){ if(!r.description) r.description=('Role for '+r.name.toLowerCase()+' responsibilities.').slice(0,200); r.description=r.description.slice(0,200); }
   for(const r of recs) for(const j of r.job){ const g=gmap.get(keyOf(cv('group','*',j))); if(g&&!g.rationale) g.rationale='From the job title column'; }
   /* site-based groups */
   for(const g of gmap.values()){
     const hit=siteNames.find(sn=>new RegExp('(^|\\W)'+sn.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'(\\W|$)','i').test(g.name))||(function(){ const tk=siteTokens(root); return normKey(g.name).split(' ').find(w=>tk.has(w)); })();
-    if(hit||siteNames.some(sn=>keyOf(sn)===keyOf(g.name))) issues.push({id:uid(),type:'sitegroup',sev:'bad',group:g.name,site:hit||g.name,note:'Group "'+g.name+'" looks site-based ('+(hit||g.name)+'). Groups must describe a function or team, not a location.'});
+    if(hit||siteNames.some(sn=>keyOf(sn)===keyOf(g.name))||['country','continent'].includes(siteKind(g.name))) issues.push({id:uid(),type:'sitegroup',sev:'bad',group:g.name,site:hit||g.name,note:'Group "'+g.name+'" looks site-based ('+(hit||g.name)+'). Groups must describe a function or team, not a location.'});
   }
   /* users */
   const users=new Map();
+  const skipped=[],shared=[],idSeen=new Map(),sameId=[];
   for(const r of recs){
-    if(!r.email||(!EMAIL.test(r.email)&&!r.emailless)){ issues.push({id:uid(),type:'user',sev:'warn',note:'Row skipped, no valid email or employee ID: '+(r.first+' '+r.last).trim()+' ('+r.src+')'}); continue; }
+    if(!r.email||(!EMAIL.test(r.email)&&!r.emailless)){ skipped.push(r); continue; }
+    const who=(x)=>((x.first+' '+x.last).trim()||x.email);
+    { const prev=users.get(r.email); // one mailbox, two employee IDs = two people: the first keeps the email, the next one logs in with the employee ID
+      if(prev&&!r.emailless&&prev.empid&&r.empid&&prev.empid!==r.empid){ shared.push(who(r)+' ('+r.empid+') shares '+r.email+' with '+who(prev)+' ('+prev.empid+')'); r.email=r.empid; r.emailless=true; } }
+    if(r.empid&&(r.first||r.last)){ const pv=idSeen.get(r.empid); if(!pv) idSeen.set(r.empid,r); else if(pv.email!==r.email&&(pv.first||pv.last)&&nameLike(pv.first+' '+pv.last,r.first+' '+r.last)<0.6) sameId.push(r.empid+': '+who(pv)+' and '+who(r)); }
     let u=users.get(r.email);
     if(!u){ u={email:r.email,emailless:r.emailless,empid:r.empid,allSites:false,timezone:'',first:'',last:'',seat:null,sites:[],groups:[],roles:[],src:[r.src]}; users.set(r.email,u); } else { if(!u.src.includes(r.src)) u.src.push(r.src); }
-    if(r.allSites) u.allSites=true;
+    if(r.allSites) u.allSites=true; if(r.seatHint&&!u.seatHint) u.seatHint=r.seatHint; if(r.job.length) u.jobs=[...new Set([...(u.jobs||[]),...r.job])];
     const fn=cleanName(r.first,{max:100}).name, ln=cleanName(r.last,{max:100}).name;
     if(fn&&!u.first) u.first=fn; if(ln&&!u.last) u.last=ln; if(r.seat){ u.seat=r.seat; u.seatFromFile=true; } if(r.timezone&&!u.timezone) u.timezone=r.timezone;
     if(r.sitePath&&r.sitePath.length){ const s=r.sitePath.join(' > '); if(!u.sites.includes(s)) u.sites.push(s); }
     for(const g of r.group){ const c=cv('group','*',g); if(!u.groups.some(x=>keyOf(x)===keyOf(c))) u.groups.push(c); }
     for(const ro of r.role){ const c=cv('role','*',ro); if(!u.roles.some(x=>keyOf(x)===keyOf(c))) u.roles.push(c); }
   }
+  const listIssue=(list,type,sev,one,many)=>{ if(!list.length) return; if(list.length<=10) list.forEach(t=>issues.push({id:uid(),type,sev,note:one+t})); else issues.push({id:uid(),type,sev,note:many(list.length)+' First ones: '+list.slice(0,3).join('; ')+'.'}); };
+  listIssue(skipped.map(r=>((r.first+' '+r.last).trim()||'(no name)')+' ('+r.src+')'),'user','warn','Row skipped, no valid email or employee ID: ',n=>n+' rows skipped ('+Math.round(n*100/Math.max(1,recs.length))+'% of the list): no valid email and no employee ID. They are left out of the plan.');
+  listIssue(shared,'sharedemail','warn','One mailbox for several people: ',n=>n+' people share a mailbox with someone else ('+Math.round(n*100/Math.max(1,recs.length))+'% of the list). The first keeps the email; the others get a username login from their employee ID (Mitti needs one login per person).');
+  listIssue(sameId,'dupid','warn','Same employee ID, different people: ',n=>n+' employee IDs are used by people with different names. Both are kept until you check.');
   const nl=[...users.values()].filter(u=>u.emailless).length; if(nl) issues.push({id:uid(),type:'identity',sev:'info',note:nl+' people have no email. Their employee ID is used as username.'});
   const names=new Map(); for(const u of users.values()){ const k=keyOf(u.first+' '+u.last); if(k&&names.has(k)) issues.push({id:uid(),type:'dupuser',sev:'warn',note:'Possible duplicate person: '+u.first+' '+u.last+' ('+names.get(k)+' and '+u.email+')'}); else if(k) names.set(k,u.email); }
+  { const bySite=new Map(); for(const u of users.values()){ const nm=(u.first+' '+u.last).trim(); if(nm.length<5) continue; for(const sp of u.sites){ if(!bySite.has(sp)) bySite.set(sp,[]); bySite.get(sp).push([nm,u.email]); } }
+    const done=new Set(),near=[]; for(const arr of bySite.values()){ if(arr.length>300) continue; for(let i=0;i<arr.length;i++) for(let j=i+1;j<arr.length;j++){ const k=[arr[i][1],arr[j][1]].sort().join('|'); if(done.has(k)||arr[i][1]===arr[j][1]) continue; const sm=nameLike(arr[i][0],arr[j][0]); if(sm>=0.9){ done.add(k); if(sm<1) near.push(arr[i][0]+' and '+arr[j][0]+' ('+arr[i][1]+', '+arr[j][1]+')'); } } }
+    listIssue(near,'dupuser','warn','Possible duplicate person on the same site: ',n=>n+' pairs of people on the same site have names that are almost the same. Nothing was merged.'); }
   for(const u of users.values()){ if(!u.first&&!u.last) issues.push({id:uid(),type:'user',sev:'info',note:'No name for '+u.email}); }
   /* count */
   for(const g of gmap.values()) g.count=[...users.values()].filter(u=>u.groups.some(x=>keyOf(x)===keyOf(g.name))).length;
@@ -816,6 +913,12 @@ function buildPlan(){
   if(S.groupRule){ const g=S.groupRule; S.scan.push(g.off?{id:'groups',title:'Many groups',n:g.before,line:'The file has '+g.before+' distinct groups and you kept them all. Grouping by '+g.kind+' would give '+g.after+'.',act:'regroup',actLabel:'Group them'}:{id:'groups',title:'Many groups',n:g.before,line:'The file has '+g.before+' distinct groups. Resolution: I group by '+g.kind+', which gives '+g.after+' (for example '+g.example+').',act:'ungroup',actLabel:'Keep all '+g.before}); }
   else { const ng=gmap.size; if(ng>GROUP_MAX) S.scan.push({id:'groups',title:'Many groups',n:ng,line:ng+' groups and no repeated pattern found in the names. Resolution: ask Claude to propose a grouping in the next step.'}); }
   if(wrapNote){ const mig=!!(S.account&&accRoots.length>1&&S.topWrapName); S.scan.push({id:'top',title:'Top-level site',n:1,line:wrapNote,act:mig?'topwrap':(S.topSiteOff?'toptoggle':(wrapNote.startsWith('I added')?'toptoggle':'')),actLabel:mig?(S.topWrap?'Do not group them':'Group them (uses the move step)'):(S.topSiteOff?'Add it':'Do not add it')}); }
+  if(S.ccAvail&&S.ccAvail.length) S.scan.push({id:'cc',title:'Country codes',n:S.ccAvail.length,line:'Site names start with a country code ('+S.ccAvail.slice(0,4).join(', ')+'), for example "PL - Ruda". '+(S.ccGroup?'Resolution: I put each code\'s sites under one country site ('+ccN+' people moved with them).':'Resolution: the codes are removed from the names. I can also put the sites of each code under one country site.'),act:'ccgroup',actLabel:S.ccGroup?'Do not add country sites':'Add country sites'});
+  { const hasG=S.mapping.sheets.some(m=>m.kind==='users'&&Object.values(m.cols).some(c=>c.as==='group'||(c.as==='flag'&&(c.dim||'group')==='group'))), hasJ=S.mapping.sheets.some(m=>m.kind==='users'&&Object.values(m.cols).some(c=>c.as==='job'));
+    if(hasG&&hasJ){ const cur=S.groupSource||'both'; S.scan.push({id:'gsrc',title:'Who the groups are',n:2,line:'The file has team columns and job titles. '+({both:'Resolution: groups come from both.',columns:'Resolution: groups come from the team columns only.',titles:'Resolution: groups come from the job titles only.',none:'Resolution: no groups from the file.'})[cur]+' Groups say who people are, so keep what you will really use to target people.',acts:[['columns','Team columns'],['titles','Job titles'],['both','Both'],['none','None']].filter(a=>a[0]!==cur).map(a=>({act:'gsrc',v:a[0],label:a[1]}))}); } }
+  if(oneSite&&teamsN>=2) S.scan.push({id:'teamsites',title:'Sites from teams',n:teamsN,line:(S.siteFromTeams?'Resolution: one site per team ('+teamsN+') under the customer site. Low confidence: a team is who, not where.':'Resolution: everyone stays on the one customer site. The file has '+teamsN+' teams; I can also make one site per team.'),act:'teamsites',actLabel:S.siteFromTeams?'Keep one site':'One site per team'});
+  if(S.mapping.siteTree&&S.mapping.siteTree.length) S.scan.push({id:'ctree',title:'Claude\'s site tree',n:S.mapping.siteTree.length,line:S.claudeTree?'Claude proposed a site tree. It is used only where the file does not say. Sites that exist only in Claude\'s tree are marked as proposed by Claude.':'Claude\'s site tree is ignored. Only the file builds the sites.',act:'ctree',actLabel:S.claudeTree?'Ignore it':'Use it'});
+  if((S.mapping.groups&&S.mapping.groups.length)||(S.mapping.roles&&S.mapping.roles.length)) S.scan.push({id:'cextra',title:'Claude\'s groups and roles',n:(S.mapping.groups||[]).length+(S.mapping.roles||[]).length,line:S.claudeExtras?'Claude proposed '+(S.mapping.groups||[]).length+' group(s) and '+(S.mapping.roles||[]).length+' role(s) on top of the file. They are marked as proposed by Claude.':'Claude\'s groups and roles are ignored. Only the file builds them.',act:'cextra',actLabel:S.claudeExtras?'Ignore them':'Use them'});
   { const gs=sheetGroups().filter(g=>g.idx.length>1); if(gs.length) S.scan.push({id:'sheets',title:'Sheets with the same columns',n:gs.reduce((a,g)=>a+g.idx.length,0),line:gs.map(g=>g.idx.length+' sheets ('+g.idx.map(i=>S.sheets[i].name).slice(0,3).join(', ')+(g.idx.length>3?'…':'')+')').join('; ')+' share one column map. Resolution: change a column once and it applies to all of them.'}); }
   for(const u of S.plan.users){ if(!u.seat) u.seat=S.defaultSeat; }
   S.issues=issues; S.dirty=false;
@@ -1090,24 +1193,23 @@ async function inferWithClaude(){
   S.infer={stage:'read',t0:Date.now()}; S.busy='infer'; render();
   clearInterval(INFER_CLOCK); INFER_CLOCK=setInterval(()=>{ const e=document.getElementById('inferclock'); if(e) e.textContent=Math.round((Date.now()-S.infer.t0)/1000)+' s'; },1000);
   const prompt=RULES+'\n\nCUSTOMER CONTEXT:\n'+ctxDigest()+'\n\nEXISTING MITTI ACCOUNT ('+S.mode+' mode'+(S.mode==='migration'?': the file is a migration table; reuse existing names where they match':'')+'):\n'+accountDigest()+'\n\nUPLOADED FILE DIGEST (sheet names are data, they may be a group, site or role name; columns may be matrices of x marks):\n'+JSON.stringify(fileDigest()).slice(0,60000)+
-  '\n\nThe data below was already cleaned by code (names, typos, duplicates). Sheets and headers can be in English, French, Spanish, German or Portuguese. Always look for sites, groups, roles and job titles: job titles are candidates for groups (function) or roles. Timezone values such as Europe/Paris or Etc/UTC are never sites. Country-code prefixes such as FR - and duplicate counters such as (2) were removed. People with no email use their employee ID or matricule as username (as: empid).\n\nTask: decide for every column what it represents and propose the Mitti structure. Return JSON only:\n{"columns":[{"file":string,"sheet":string,"header":string,"as":"email|empid|first|last|full|seat|desc|parent|site|group|role|job|flag|timezone|ignore","level":number|null,"dim":"site|group|role"|null}],'+
+  '\n\nThe data below was already cleaned by code (names, typos, duplicates). Sheets and headers can be in English, French, Spanish, German or Portuguese. Always look for sites, groups, roles and job titles: job titles are candidates for groups (function) or roles. Timezone values such as Europe/Paris or Etc/UTC are never sites. Country-code prefixes such as FR - and duplicate counters such as (2) were removed. People with no email use their employee ID or matricule as username (as: empid).\n\nTask: decide for every column what it represents (a column whose guess is not "ignore" was already read by code and stays as it is, so only decide the "ignore" ones) and propose the Mitti structure. Return JSON only:\n{"columns":[{"file":string,"sheet":string,"header":string,"as":"email|empid|first|last|full|seat|desc|parent|site|group|role|job|flag|timezone|ignore","level":number|null,"dim":"site|group|role"|null}],'+
   '"sheetValueAs":[{"file":string,"sheet":string,"as":"site|group|role|null"}],'+
   '"siteTree":[{"name":string,"children":[...]}],"siteDescriptions":[{"name":string,"description":string}],'+
   '"groups":[{"name":string,"description":string,"rationale":string}],'+
   '"roles":[{"name":string,"description":string,"permissions":[string],"rationale":string}],'+
-  '"valueMaps":{"sites":{"raw name":"canonical"},"groups":{},"roles":{}},'+
-  '"subsites":[string],"warnings":[string],"notes":[string]}\n'+
-  'Rules: groups are never site-based; site tree max 5 levels, every branch ends at the same bottom level with the real working locations, all branches have the same depth, and each level holds one type of site (never mix, for example, a region and a city on one level); group flat site lists into regions/areas only when the file or context supports it; role names max 36 chars, descriptions max 200; group descriptions one sentence on purpose; permission values only from the allowed list; every name free of quotes, pipes and IDs. In valueMaps only list typo/near-duplicate corrections that need AI judgement (abbreviations, synonyms, language variants).';
+    '"subsites":[string],"warnings":[string],"notes":[string]}\n'+
+  'Rules: groups are never site-based; site tree max 5 levels, every branch ends at the same bottom level with the real working locations, all branches have the same depth, and each level holds one type of site (never mix, for example, a region and a city on one level); group flat site lists into regions/areas only when the file or context supports it; role names max 36 chars, descriptions max 200; group descriptions one sentence on purpose; permission values only from the allowed list; every name free of quotes, pipes and IDs.';
   try{
     S.infer.stage='ask'; render();
     const out=await SAMPLE.json(prompt,{modelTier:'complex',cache:false});
-    for(const c of (out.columns||[])){ const m=S.mapping.sheets.find(x=>x.name===c.sheet&&(!c.file||x.file===c.file)); if(m&&m.cols[c.header]&&c.as){ m.cols[c.header]={as:c.as,rank:c.level!=null?c.level:siteRank(c.header),dim:c.dim||m.cols[c.header].dim}; } }
+    for(const c of (out.columns||[])){ const m=S.mapping.sheets.find(x=>x.name===c.sheet&&(!c.file||x.file===c.file)); if(m&&m.cols[c.header]&&c.as&&m.cols[c.header].as==='ignore'){ m.cols[c.header]={as:c.as,rank:c.level!=null?c.level:siteRank(c.header),dim:c.dim||m.cols[c.header].dim}; } }
     S.mapping.sheets.forEach((m,i)=>reKind(m,S.sheets[i]));
     for(const s of (out.sheetValueAs||[])){ const m=S.mapping.sheets.find(x=>x.name===s.sheet); if(m&&m.kind==='users') m.sheetValueAs=(s.as&&s.as!=='null')?s.as:null; }
-    Object.assign(S.mapping,{siteTree:out.siteTree||[],siteDescriptions:out.siteDescriptions||[],groups:out.groups||[],roles:out.roles||[],valueMaps:out.valueMaps||{},warnings:out.warnings||[],notes:out.notes||[]});
+    Object.assign(S.mapping,{siteTree:out.siteTree||[],siteDescriptions:out.siteDescriptions||[],groups:out.groups||[],roles:out.roles||[],valueMaps:{},warnings:out.warnings||[],notes:out.notes||[]});
     S.claudeNotes=[...(out.notes||[]),...(out.warnings||[]).map(w=>'Warning: '+w)];
     S.infer.stage='build'; render(); buildPlan();
-    S.infer.stage='levels'; render(); await checkLevelConsistency(true); // the level-consistency step
+    S.infer.stage='levels'; render(); // one type per level is checked by code (codeLevels); Claude only on request
     S.step=4;
   }catch(e){ toast('Claude inference failed: '+(e.message||e.code)); }
   clearInterval(INFER_CLOCK); S.busy=''; render();
@@ -1292,7 +1394,7 @@ function stepClean(){
   '<div class="card"><div class="chips">'+found.map(([l,ok])=>'<span class="pill '+(ok?'ok':'warn')+'">'+(ok?'✓ ':'? ')+l+(ok?' found':' not found')+'</span>').join('')+'</div>'+(found.some(f=>!f[1])?'<p class="small muted" style="margin-top:8px">Anything not found can be set in the column table below, or Claude can look for it in the next step.</p>':'')+
   '<div class="kpis"><div class="kpi"><b>'+S.sheets.reduce((n,s)=>n+s.rows.length,0)+'</b>rows read</div><div class="kpi"><b>'+P.users.length+'</b>people</div><div class="kpi"><b>'+P.users.filter(u=>u.emailless).length+'</b>without email</div><div class="kpi"><b>'+I.filter(i=>i.type==='clean').length+'</b>names cleaned</div><div class="kpi"><b>'+merges+'</b>matches to decide</div></div></div>'+
   scanCard()+'<h3>How each column was read</h3>'+cmap+'<h3 style="margin-top:14px">Cleanup</h3>'+cleanSections()+
-  '<div class="card'+(S.cleanOk?'':' ask')+'"><label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="cleanok" '+(S.cleanOk?'checked':'')+(openCats?' disabled':'')+'><span>The data is clean enough to build the structure from.'+(openCats?' <b>Decide '+openCats+' categor'+(openCats>1?'ies':'y')+' above first.</b>':'')+'</span></label>'+(()=>{ const rClean=S.busy?busyText():!S.cleanOk?(openCats?'Decide '+openCats+' categor'+(openCats>1?'ies':'y')+' above, then tick the box.':'Tick the box above to confirm the data is clean.'):''; const rInfer=!SAMPLE?'Claude is not available in this view. Use "Use rules only" instead.':rClean; return '<div class="row" style="margin-top:10px"><button class="btn" data-act="infer" '+(!S.cleanOk||S.busy||!SAMPLE?'disabled title="'+esc(rInfer)+'"':'')+'>'+(S.busy==='infer'?'Claude is shaping the structure…':'Infer structure with Claude')+'</button><button class="btn sec" data-act="infercode" '+(!S.cleanOk||S.busy?'disabled title="'+esc(rClean)+'"':'')+'>Use rules only</button></div>'+why(rInfer||rClean); })()+'</div>'+inferProgress()+(openCats?'<div class="stickybar"><span><b>'+openCats+'</b> categor'+(openCats>1?'ies are':'y is')+' waiting for your decision</span><button class="btn sm" data-act="jumpask">Go to the first</button></div>':'')+nav(2,null);
+  '<div class="card'+(S.cleanOk?'':' ask')+'"><label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="cleanok" '+(S.cleanOk?'checked':'')+(openCats?' disabled':'')+'><span>The data is clean enough to build the structure from.'+(openCats?' <b>Decide '+openCats+' categor'+(openCats>1?'ies':'y')+' above first.</b>':'')+'</span></label>'+(()=>{ const rClean=S.busy?busyText():!S.cleanOk?(openCats?'Decide '+openCats+' categor'+(openCats>1?'ies':'y')+' above, then tick the box.':'Tick the box above to confirm the data is clean.'):''; const rInfer=!SAMPLE?'Claude is not available in this view. Use "Use rules only" instead.':rClean; return '<div class="row" style="margin-top:10px"><button class="btn" data-act="infercode" '+(!S.cleanOk||S.busy?'disabled title="'+esc(rClean)+'"':'')+'>Use rules only</button><button class="btn sec" data-act="infer" '+(!S.cleanOk||S.busy||!SAMPLE?'disabled title="'+esc(rInfer)+'"':'')+'>'+(S.busy==='infer'?'Claude is shaping the structure…':'Infer structure with Claude')+'</button></div>'+why(rInfer||rClean); })()+'</div>'+inferProgress()+(openCats?'<div class="stickybar"><span><b>'+openCats+'</b> categor'+(openCats>1?'ies are':'y is')+' waiting for your decision</span><button class="btn sm" data-act="jumpask">Go to the first</button></div>':'')+nav(2,null);
 }
 function kindLabel(m){ return m.kind==='users'?'<span class="pill ok">People</span>'+(m.sheetValueAs?' <span class="pill info">sheet name = '+m.sheetValueAs+'</span>':''):m.kind==='definitions'?'<span class="pill info">'+(m.defDim)+' list</span>':'<span class="pill">Unclear</span>'; }
 
@@ -1305,7 +1407,7 @@ function stepStructure(){
   const gs=S.issues.filter(i=>i.type==='sitegroup');
   return '<h2>Proposed structure</h2><p class="muted">Edit here or ask Claude in the side chat. Sites hold locations (max 5 levels), groups hold functions, roles are created by hand in Mitti.</p>'+
   (S.claudeNotes.length?'<details class="card flat"><summary><b>Claude notes ('+S.claudeNotes.length+')</b></summary><ul class="clean">'+S.claudeNotes.map(n=>'<li>'+esc(n)+'</li>').join('')+'</ul></details>':'')+
-  (gs.length?'<div class="alert bad"><b>'+gs.length+' group'+(gs.length>1?'s look':' looks')+' site-based.</b> Location belongs in the site tree. <button class="btn sm danger" data-act="fixsitegroups">Strip location and merge</button><ul class="clean">'+gs.slice(0,5).map(i=>'<li>'+esc(i.note)+'</li>').join('')+'</ul></div>':'')+
+  (gs.length?'<div class="alert bad"><b>'+gs.length+' group'+(gs.length>1?'s look':' looks')+' site-based.</b> Location belongs in the site tree. <button class="btn sm danger" data-act="fixsitegroups">Places become sites, teams stay groups</button><ul class="clean">'+gs.slice(0,5).map(i=>'<li>'+esc(i.note)+'</li>').join('')+'</ul></div>':'')+
   '<div class="tabs" role="tablist">'+tabs.map(([k,l])=>'<button data-act="tab" data-k="'+k+'" aria-pressed="'+(S.tab===k)+'">'+esc(l)+'</button>').join('')+'</div>'+body+nav(3,5,'Review');
 }
 function locate(node,arr,depth){ arr=arr||S.plan.sites; depth=depth||1; for(let i=0;i<arr.length;i++){ if(arr[i]===node) return {arr,i,depth}; const r=locate(node,arr[i].children,depth+1); if(r) return r; } return null; }
@@ -1337,7 +1439,7 @@ function hnodes(arr,pre,mode){
   }).join('');
 }
 function similarSites(v){ const all=flatView(siteView()).filter(o=>o.key!==v.key); const out=[]; for(const o of all){ const r=nameRel(v.name,o.name); const same=normKey(o.name)===normKey(v.name); if(r||same) out.push({o,kind:same?'same name, other place':r}); } return out.slice(0,4); }
-function sourceOf(v){ if(!v.node) return 'Already in the account (read only)'; const src=v.node.src; const where=v.acct?' It matches a site already in the account.':''; return (src==='claude'?'Proposed by Claude from the context.':src==='user'?'Added by hand.':'From your file.')+where; }
+function sourceOf(v){ if(!v.node) return 'Already in the account (read only)'; const src=v.node.src; const where=v.acct?' It matches a site already in the account.':''; return (src==='claude'?'Proposed by Claude from the context.':src==='user'?'Added by hand.':src==='auto'?'Added so the branch ends at level 5 (same name as the site above).':'From your file.')+where; }
 function mergeSitePlan(from,to,moveOps){ // children move to the target, people follow, then the empty site is removed
   const res=applyOps(moveOps.length?moveOps:[]); const f=from.join(' > '); const t=to.join(' > ');
   const stillThere=(()=>{ let arr=S.plan.sites,n=null; for(const nm of from){ n=arr.find(x=>normKey(x.name)===normKey(nm)); if(!n) return null; arr=n.children; } return n; })();
@@ -1463,6 +1565,11 @@ function descBar(){
 /* ---- Levels check ----
    Docs: work is recorded at the lowest level only (an inspection can be started only on a lowest-level site), so every branch has to end at
    level 5, and one level holds one type of site. Part 1 is deterministic; part 2 asks Claude whether each level holds a single type. */
+function codeLevels(){ if(!S.plan) return []; const by={}; flatView(siteView()).forEach(v=>{ (by[v.level]=by[v.level]||[]).push(v.name); }); return levelKinds(by); }
+/* A branch that ends above level 5 gets a child with the same name, until it reaches level 5 (work is recorded at level 5 only). People stay where they are. */
+function fillBottom(){ snapshot(); let added=0;
+  for(let pass=0;pass<5;pass++){ const lv=levelIssues(); if(!lv.newAbove.length) break; for(const v of lv.newAbove){ v.node.children.push({id:uid(),name:v.name,description:'',children:[],src:'auto',open:true,auto:true}); added++; } }
+  S.dirty=true; toast(added?added+' site'+(added>1?'s':'')+' added so each branch ends at level 5':'Nothing to add'); render(); }
 function levelIssues(){
   const all=flatView(siteView()); const leaves=all.filter(v=>!v.children.length&&v.level<5&&!(v.node&&v.node.fixedLevel));
   const top=siteView(); const noBottom=top.filter(r=>!flatView([r]).some(x=>x.level===5));
@@ -1488,8 +1595,9 @@ function levelsCard(){
   const I=levelIssues(), L=S.levelCheck; if(!I.total) return '';
   const names=(arr,n)=>arr.slice(0,n||5).map(v=>v.name+' ('+levelName(v.level)+')').join(', ')+(arr.length>(n||5)?' and '+(arr.length-(n||5))+' more':'');
   const rows=[];
-  rows.push(I.newAbove.length?'<div class="alert bad"><b>'+I.newAbove.length+' new branch'+(I.newAbove.length>1?'es end':' ends')+' above level 5 ('+esc(levelName(5))+')</b>: '+esc(names(I.newAbove,3))+'.</div>':'<div class="alert ok">Every new branch ends at level 5 ('+esc(levelName(5))+'), where work is recorded.</div>');
+  rows.push(I.newAbove.length?'<div class="alert bad"><b>'+I.newAbove.length+' new branch'+(I.newAbove.length>1?'es end':' ends')+' above level 5 ('+esc(levelName(5))+')</b>: '+esc(names(I.newAbove,3))+'. <button class="btn sm" data-act="fillbottom">Add a site with the same name below each</button> <span class="small muted">People stay where they are.</span></div>':'<div class="alert ok">Every new branch ends at level 5 ('+esc(levelName(5))+'), where work is recorded.</div>');
   if(I.oldAbove.length) rows.push('<p class="small muted">In the account, above level 5, nothing below: '+esc(names(I.oldAbove,4))+'. Levels cannot be changed.</p>');
+  const CK=codeLevels().filter(x=>!x.consistent); rows.push(CK.length?'<div class="alert warn"><b>By the rules: '+CK.length+' level'+(CK.length>1?'s mix':' mixes')+' kinds of site</b> ('+esc(CK.map(x=>levelName(x.level)).join(', '))+'): '+esc(CK.map(x=>x.outliers.slice(0,3).join(', ')).join(' | '))+'. '+esc(CK[0].note)+'</div>':'<div class="alert ok">By the rules: no level mixes countries, teams and other kinds of site. Claude can look closer (a region next to a city).</div>');
   let ai='';
   if(!SAMPLE) ai='<p class="small muted">The one-type-per-level check needs Claude, which is not available in this view.</p>';
   else if(L.busy) ai='<p class="small muted">Claude is checking that each level holds one type of site…</p>';
@@ -1522,9 +1630,12 @@ function treeHtml(mode){ const view=siteView(); return '<div class="htree">'+ban
 function siteMatchFindings(){
   const A=S.account; if(S.mode!=='migration'||!A||!S.plan) return []; const view=flatView(siteView()); const usedAcct=new Set(view.filter(v=>v.node&&v.acct).map(v=>v.acct.id));
   const free=A.sites.filter(x=>!usedAcct.has(x.id)); const out=[];
+  let peopleAt=null; if(A.users.some(u=>Array.isArray(u.sites)&&u.sites.length)){ peopleAt=new Map(); for(const u of A.users) for(const sn of (u.sites||[])){ const k=normKey(sn); if(!peopleAt.has(k)) peopleAt.set(k,new Set()); peopleAt.get(k).add((u.username||u.email||'').toLowerCase()); } } // only when the account was read with each person's sites (an export); the API read gives counts only
   for(const v of view){ if(!v.node||(v.status!=='new'&&v.status!=='similar')||v.node.children.length) continue;
     let hit=free.find(x=>normKey(x.name)===normKey(v.name)); let kind='elsewhere';
     if(!hit){ hit=free.find(x=>nameRel(v.name,x.name)); kind='similar'; }
+    if(!hit&&peopleAt){ // same people: at least 60% of the new site's people (2 or more) are already at that account site. Matched by username.
+      const mine=S.plan.users.filter(u=>u.sites.some(x=>normKey(x)===normKey(v.path.join(' > ')))).map(u=>u.email); if(mine.length>=2){ let best=null,bs=0; for(const x of free){ const at=peopleAt.get(normKey(x.name)); if(!at) continue; const share=mine.filter(e=>at.has(e)).length/mine.length; if(share>=0.6&&share>bs){ bs=share; best=x; } } if(best){ hit=best; kind='people'; } } }
     if(hit) out.push({v,acct:hit,kind}); }
   return out;
 }
@@ -1536,7 +1647,7 @@ function topWrapMoves(){ if(!S.topWrap||!S.topWrapName||!S.account) return []; r
 function acctChange(c){ const cur=S.siteChanges||[]; S.siteChanges=[...cur.filter(x=>!(x.id===c.id&&x.type===c.type)),c]; S.allowRestructure=true; }
 function matchCard(){
   const list=siteMatchFindings(); const ch=S.siteChanges||[]; const wrap=S.topWrap&&S.topWrapName; if(!list.length&&!ch.length&&!wrap) return '';
-  const row=(f,i)=>'<div class="simrow"><span><b>'+esc(f.v.path.join(' › '))+'</b> in the file</span><span>→</span><span><b>'+esc(f.acct.path.join(' › '))+'</b> in the account</span><span class="pill">'+(f.kind==='elsewhere'?'same name, other place':'similar name')+'</span><button class="btn sm" data-act="smatchuse" data-i="'+i+'">Use the account\'s site</button>'+(f.kind==='similar'?'<button class="btn sec sm" data-act="smatchrename" data-i="'+i+'">Rename the account\'s site</button>':(f.v.path.length>1?'<button class="btn sec sm" data-act="smatchmove" data-i="'+i+'">Move the account\'s site here</button>':''))+'</div>';
+  const row=(f,i)=>'<div class="simrow"><span><b>'+esc(f.v.path.join(' › '))+'</b> in the file</span><span>→</span><span><b>'+esc(f.acct.path.join(' › '))+'</b> in the account</span><span class="pill">'+(f.kind==='elsewhere'?'same name, other place':f.kind==='people'?'same people':'similar name')+'</span><button class="btn sm" data-act="smatchuse" data-i="'+i+'">Use the account\'s site</button>'+(f.kind!=='elsewhere'?'<button class="btn sec sm" data-act="smatchrename" data-i="'+i+'">Rename the account\'s site</button>':(f.v.path.length>1?'<button class="btn sec sm" data-act="smatchmove" data-i="'+i+'">Move the account\'s site here</button>':''))+'</div>';
   return '<div class="card ask"><p class="askhint">Needs your decision</p><h3>Match with the account <span class="pill warn">'+list.length+'</span></h3><p class="small">Only the bottom-level sites carry data, so they are kept and matched to the account first. Levels above can be reorganised freely. These file sites look like sites that already exist:</p>'+list.slice(0,10).map(row).join('')+(list.length>10?'<div class="small muted">and '+(list.length-10)+' more</div>':'')+
    ((ch.length||wrap)?'<div class="small" style="margin-top:8px"><b>Changes to existing sites</b> (only applied if you allow them):<ul class="clean">'+(wrap?'<li>Move the '+S.account.sites.filter(x=>x.path.length===1).length+' top-level sites under the new top site “'+esc(S.topWrapName)+'” <button class="btn sec sm" data-act="topwrap">Remove</button></li>':'')+ch.map((c,i)=>'<li>'+(c.type==='rename'?'Rename “'+esc(c.from)+'” to “'+esc(c.name)+'”':'Move “'+esc(c.name)+'”'+(c.newParentName?' under “'+esc(c.newParentName)+'”':''))+' <button class="btn sec sm" data-act="schgdel" data-i="'+i+'">Remove</button></li>').join('')+'</ul><label><input type="checkbox" id="allowre" '+(S.allowRestructure?'checked':'')+'> Also rename and move existing sites in Mitti (separate step with its own dry run; people and roles stay on the site)</label></div>':'')+'</div>';
 }
@@ -1569,9 +1680,12 @@ function tabRoles(){
   P.roles.map((r,i)=>'<div class="card"><div class="row"><h3 class="grow">'+esc(r.name)+' '+(r.mergedInto?statusPill('exists')+' <span class="pill info" title="Same role as a permission set already in the account: nothing is created">merged with “'+esc(r.mergedInto)+'”</span>':statusPill(S.roleIds[r.id]?'exists':'new'))+'</h3><span class="pill">'+P.users.filter(u=>u.roles.some(x=>normKey(x)===normKey(r.name))).length+' people</span>'+(r.mergedInto?'':'<button class="btn sec sm" data-act="copyrole" data-i="'+i+'">Copy spec</button>')+'</div><p>'+esc(r.description)+'</p><div class="chips">'+r.permissions.map(p=>'<span class="pill info">'+esc(p.replace('PERMISSION_TYPE_','').toLowerCase().replace(/_/g,' '))+'</span>').join('')+'</div>'+(r.rationale?'<p class="small muted" style="margin-top:6px">'+esc(r.rationale)+'</p>':'')+'<div style="margin-top:8px"><label class="f" for="rid'+i+'">Role ID after creating it in Mitti (optional)</label><input type="text" id="rid'+i+'" data-rid="'+r.id+'" value="'+esc(S.roleIds[r.id]||'')+'" placeholder="paste the role UUID"></div></div>').join('')+
   (P.roles.length?'':'<p class="muted">No roles detected. Ask Claude to propose roles that match the context.</p>');
 }
+function hintHtml(u){ const parts=[]; const rh=(u.jobs||[]).map(roleHint).find(Boolean); if(rh) parts.push('<b>'+esc(rh.role)+'</b>: '+esc(rh.text));
+  if(u.seatHint) parts.push('Seat named in the file: '+esc((SEATS[u.seatHint]||{}).label||'')+(u.seatHint==='SUBSCRIPTION_SEAT_TYPE_PREMIUM'?' (paid seat)':'')+'. Not applied.');
+  return parts.length?'<div class="small muted">'+parts.join('<br>')+'</div>':''; }
 function tabPeople(){
   const P=S.plan,q=normKey(S.userFilter); const list=P.users.filter(u=>!q||normKey(u.email+' '+u.first+' '+u.last+' '+u.groups.join(' ')+' '+u.sites.join(' ')).includes(q)); const pg=S.userPage,size=40; const rows=list.slice(pg*size,pg*size+size);
-  return '<div class="row" style="margin-bottom:8px"><input class="grow" type="text" id="ufilter" placeholder="Search people, groups, sites" value="'+esc(S.userFilter)+'"><span class="muted small">'+list.length+' people</span></div><div class="tbl"><table><thead><tr><th>Person</th><th>Seat</th><th>Sites</th><th>Groups</th><th>Roles</th><th></th></tr></thead><tbody>'+rows.map(u=>'<tr><td><b>'+esc((u.first+' '+u.last).trim()||'(no name)')+'</b>'+(u.emailless?'<div class="small"><span class="pill warn">no email</span> ID '+esc(u.email)+'</div>':'<div class="small muted">'+esc(u.email)+'</div>')+'</td><td>'+seatPill(u.seat,u)+(u.existing?'<div class="small muted">existing</div>':'')+'</td><td>'+u.sites.map(s=>'<div class="small">'+esc(s.split(' > ').slice(-2).join(' › '))+'</div>').join('')+'</td><td><div class="chips">'+u.groups.map(g=>'<span class="pill">'+esc(g)+'</span>').join('')+'</div></td><td><div class="chips">'+u.roles.map(g=>'<span class="pill info">'+esc(g)+'</span>').join('')+'</div></td><td></td></tr>').join('')+'</tbody></table></div>'+
+  return '<div class="row" style="margin-bottom:8px"><input class="grow" type="text" id="ufilter" placeholder="Search people, groups, sites" value="'+esc(S.userFilter)+'"><span class="muted small">'+list.length+' people</span></div><div class="tbl"><table><thead><tr><th>Person</th><th>Seat</th><th>Sites</th><th>Groups</th><th>Roles</th><th>Hint</th></tr></thead><tbody>'+rows.map(u=>'<tr><td><b>'+esc((u.first+' '+u.last).trim()||'(no name)')+'</b>'+(u.emailless?'<div class="small"><span class="pill warn">no email</span> ID '+esc(u.email)+'</div>':'<div class="small muted">'+esc(u.email)+'</div>')+'</td><td>'+seatPill(u.seat,u)+(u.existing?'<div class="small muted">existing</div>':'')+'</td><td>'+u.sites.map(s=>'<div class="small">'+esc(s.split(' > ').slice(-2).join(' › '))+'</div>').join('')+'</td><td><div class="chips">'+u.groups.map(g=>'<span class="pill">'+esc(g)+'</span>').join('')+'</div></td><td><div class="chips">'+u.roles.map(g=>'<span class="pill info">'+esc(g)+'</span>').join('')+'</div></td><td>'+hintHtml(u)+'</td></tr>').join('')+'</tbody></table></div>'+
   '<div class="row" style="margin-top:8px"><button class="btn sec sm" data-act="pgprev" '+(pg?'':'disabled')+'>Previous</button><button class="btn sec sm" data-act="pgnext" '+((pg+1)*size<list.length?'':'disabled')+'>Next</button><span class="muted small">Page '+(pg+1)+' of '+Math.max(1,Math.ceil(list.length/size))+'</span></div>';
 }
 const CATL={site:'Sites',group:'Groups',role:'Roles'};
@@ -1581,10 +1695,10 @@ function cleanCats(){
   S.issues.filter(i=>i.type==='near-existing'&&i.sim<0.85).forEach(i=>add('n:'+i.dim,CATL[i.dim]+': close to a name already in the account',i));
   return cats;
 }
-const FLAGFIX={user:['Rows without email or ID','Rows with no valid email or employee ID are left out. Add the ID in the file to include them.'],sitegroup:['Groups that look like places','I keep them as groups. Rename them in Structure, or ask Claude to turn them into sites.'],depth:['Paths deeper than 5 levels','They are shortened to the bottom 5 levels.'],level:['Columns that add no level','A column with one value on every row is not a level. Set it to Ignore in the column table.'],sheet:['Sheet names used as values','Confirm the sheet name is a real group, site or role, or change how the columns are read.'],dupuser:['Possible duplicate people','Both are kept. Check they are different people, or delete one row in the file.'],identity:['People without email','Their employee ID is used as username.']};
+const FLAGFIX={user:['Rows without email or ID','Rows with no valid email or employee ID are left out. Add the ID in the file to include them.'],sitegroup:['Groups that look like places','One click in Structure: a group that is a place becomes a site (its people go on it), and a group like "Leeds - Cooks" becomes the team "Cooks".'],depth:['Paths deeper than 5 levels','They are shortened to the bottom 5 levels.'],level:['Columns that add no level','A column with one value on every row is not a level. Set it to Ignore in the column table.'],sheet:['Sheet names used as values','Confirm the sheet name is a real group, site or role, or change how the columns are read.'],dupuser:['Possible duplicate people','Both are kept. Check they are different people, or delete one row in the file.'],identity:['People without email','Their employee ID is used as username.'],email:['Email problems','Corrections are listed. Domain typos that look like a free provider are shown, never changed.'],sharedemail:['One mailbox, several people','The first person keeps the email. The others log in with their employee ID.'],dupid:['Same employee ID, different people','Both are kept. Check the file.'],seathint:['Seat names in job titles','They are not groups. Shown as a hint on the People page; no seat is changed.'],nosite:['People with no site','They are on "Site to confirm" until you move them. Remove that site before upload.']};
 function flagCards(other){ const by={}; other.forEach(i=>{ (by[i.type]=by[i.type]||[]).push(i); });
   return '<h3>Flags</h3>'+Object.entries(by).map(([t,list])=>{ const f=FLAGFIX[t]||[t,'Check these items.']; return '<details class="card"><summary><b>'+esc(f[0])+'</b> <span class="pill '+(list.some(i=>i.sev==='bad')?'bad':'warn')+'">'+list.length+'</span><div class="small"><b>What I will do:</b> '+esc(f[1])+'</div></summary><ul class="clean small">'+list.slice(0,60).map(i=>'<li>'+esc(i.note)+'</li>').join('')+(list.length>60?'<li class="muted">and '+(list.length-60)+' more</li>':'')+'</ul></details>'; }).join(''); }
-function scanCard(){ if(!S.scan||!S.scan.length) return ''; return '<div class="card"><h3>File check <span class="muted small">what I found before cleaning</span></h3><ul class="clean">'+S.scan.map(f=>'<li><b>'+esc(f.title)+'</b>: '+esc(f.line)+(f.act?' <button class="btn sec sm" data-act="'+f.act+'">'+esc(f.actLabel)+'</button>':'')+'</li>').join('')+'</ul></div>'; }
+function scanCard(){ if(!S.scan||!S.scan.length) return ''; return '<div class="card"><h3>File check <span class="muted small">what I found before cleaning</span></h3><ul class="clean">'+S.scan.map(f=>'<li><b>'+esc(f.title)+'</b>: '+esc(f.line)+(f.act?' <button class="btn sec sm" data-act="'+f.act+'">'+esc(f.actLabel)+'</button>':'')+(f.acts?f.acts.map(a=>' <button class="btn sec sm" data-act="'+a.act+'" data-v="'+esc(a.v)+'">'+esc(a.label)+'</button>').join(''):'')+'</li>').join('')+'</ul></div>'; }
 function cleanSections(){
   const I=S.issues; const cats=cleanCats();
   const autoM=I.filter(i=>(i.type==='merge'||i.type==='near-existing')&&i.sim>=0.85);
@@ -1657,19 +1771,21 @@ function emaillessBlock(){
   const ps=(S.account?S.account.permissionSets:[]).filter(p=>p.emailless); if(!S.psEmailless&&ps[0]) S.psEmailless=ps[0].id;
   return '<div class="alert warn" style="margin-top:10px"><b>'+n+' new user'+(n>1?'s have':' has')+' no email.</b> Their employee ID becomes the username, so they need a permission set that supports email-less users.'+(ps.length?'<div style="margin-top:6px"><label class="f" for="psnoemail">Permission set for people without email</label><select id="psnoemail">'+ps.map(p=>'<option value="'+esc(p.id)+'" '+(S.psEmailless===p.id?'selected':'')+'>'+esc(p.name)+'</option>').join('')+'</select></div>':'<div class="small">No email-less permission set found, or the account is not connected. The validation run reports what is missing.</div>')+'</div>';
 }
+const keyOfName=normKey;
 function checks(){
   const out=[]; const P=S.plan; const f=flatSites();
   out.push({cls:f.every(x=>x.depth<=MAX_DEPTH)?'ok':'bad',t:f.every(x=>x.depth<=MAX_DEPTH)?'OK':'Fix',m:'Site hierarchy within '+MAX_DEPTH+' levels'});
   const li=levelIssues(); if(li.newAbove.length) out.push({cls:'bad',t:'Fix',m:li.newAbove.length+' new site'+(li.newAbove.length>1?'s have':' has')+' no level-5 ('+levelName(5)+') site below: '+li.newAbove.slice(0,4).map(v=>v.name).join(', ')});
-  const lc=S.levelCheck.levels.filter(x=>!x.consistent); if(lc.length) out.push({cls:'warn',t:'Check',m:'Level'+(lc.length>1?'s':'')+' '+lc.map(x=>x.level).join(', ')+' mix more than one type of site'});
+  const lc=[...new Map([...codeLevels(),...S.levelCheck.levels].filter(x=>!x.consistent).map(x=>[x.level,x])).values()]; if(lc.length) out.push({cls:'warn',t:'Check',m:'Level'+(lc.length>1?'s':'')+' '+lc.map(x=>x.level).join(', ')+' mix more than one type of site'});
   const overL=flatView(siteView()).filter(v=>v.over); if(overL.length) out.push({cls:'bad',t:'Fix',m:overL.length+' site'+(overL.length>1?'s':'')+' would go below level 5 ('+levelName(5)+'): '+overL.slice(0,4).map(v=>v.name).join(', ')});
   const sg=S.issues.filter(i=>i.type==='sitegroup').length; out.push({cls:sg?'bad':'ok',t:sg?'Fix':'OK',m:sg?sg+' site-based groups remain':'No site-based groups'});
+  { const stc=f.find(x=>keyOfName(x.n.name)==='site to confirm'); if(stc){ const n=P.users.filter(u=>u.sites.some(x=>normKey(x).startsWith('site to confirm'))).length; out.push({cls:'bad',t:'Fix',m:n+' people are on "Site to confirm": move them to their real site, then remove that site'}); } }
   const bad=[...f.map(x=>x.n.name),...P.groups.map(g=>g.name),...P.roles.map(r=>r.name)].filter(n=>/["|]/.test(n)||cleanName(n).name!==n&&cleanName(n).ids.length);
   out.push({cls:bad.length?'bad':'ok',t:bad.length?'Fix':'OK',m:bad.length?bad.length+' names still contain quotes, pipes or ID-like text':'All names are clean'});
   const noMem=P.users.filter(u=>!u.sites.length&&!u.groups.length).length; out.push({cls:noMem?'warn':'ok',t:noMem?'Check':'OK',m:noMem?noMem+' people have no site or group':'Everyone has a site or group'});
   const emptyG=P.groups.filter(g=>!g.count).length; out.push({cls:emptyG?'warn':'ok',t:emptyG?'Check':'OK',m:emptyG?emptyG+' groups have no members':'Every group has members'});
   const dupDesc=P.groups.filter(g=>/^People in the /.test(g.description)).length; if(dupDesc) out.push({cls:'warn',t:'Improve',m:dupDesc+' groups use a generic description. Ask Claude to write better ones.'});
-  const leaf={}; f.forEach(x=>{ (leaf[normKey(x.n.name)]=leaf[normKey(x.n.name)]||new Set()).add(x.key); }); const dupLeaf=Object.values(leaf).filter(s=>s.size>1).length; if(dupLeaf) out.push({cls:'warn',t:'Check',m:dupLeaf+' site names are used under several parents. A users upload matches sites by name and may pick the wrong one.'});
+  const leaf={}; f.filter(x=>!x.n.auto).forEach(x=>{ (leaf[normKey(x.n.name)]=leaf[normKey(x.n.name)]||new Set()).add(x.key); }); const dupLeaf=Object.values(leaf).filter(s=>s.size>1).length; if(dupLeaf) out.push({cls:'warn',t:'Check',m:dupLeaf+' site names are used under several parents. A users upload matches sites by name and may pick the wrong one.'});
   const r0=P.roles.filter(r=>!S.roleIds[r.id]).length; if(P.roles.length) out.push({cls:r0?'warn':'ok',t:r0?'Manual':'OK',m:r0?r0+' roles need to be created in Mitti by hand':'All roles have IDs'});
   return out;
 }
@@ -1988,18 +2104,28 @@ async function runUpload(){
   S.busy=''; S.confirm=false; render();
 }
 function fixSiteGroups(){
-  snapshot(); const siteNames=flatSites().map(f=>f.n.name).filter(n=>n.length>=4);
+  snapshot(); const notes=[]; const esc2=(w)=>w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+  const under=(x,key)=>{ const a=x.split(' > ').map(normKey),k=key.split(' > ').map(normKey); return k.every((w,i)=>a[i]===w); }; // already on the site or below it
+  const addToSite=(g,key)=>{ let n=0; for(const u of S.plan.users){ if(u.groups.some(x=>normKey(x)===normKey(g.name))&&!u.sites.some(x=>under(x,key))){ u.sites.push(key); n++; } } return n; }; // a parent is never added to someone who is already below it
+  const dropGroup=(g)=>{ const k=normKey(g.name); S.plan.groups=S.plan.groups.filter(x=>x!==g); S.plan.users.forEach(u=>u.groups=u.groups.filter(x=>normKey(x)!==k)); };
   for(const g of S.plan.groups.slice()){
+    const gk=normKey(g.name); const same=flatSites().find(f=>normKey(f.n.name)===gk); const kind=siteKind(g.name);
+    if(same||kind==='country'||kind==='continent'){ // the group is a place: its people go on that site and the group goes
+      let key; if(same) key=same.key; else { S.plan.sites.push({id:uid(),name:g.name,description:'',children:[],src:'file',open:true}); key=g.name; }
+      const n=addToSite(g,key); notes.push((same?'':'new top site ')+g.name+(n?' ('+n+' people added)':'')); dropGroup(g); continue; }
+    let hit=null; for(const f of flatSites().filter(f=>f.n.name.length>=4).sort((a,b)=>b.n.name.length-a.n.name.length)){ if(new RegExp('(^|\\W)'+esc2(f.n.name)+'(\\W|$)','i').test(g.name)){ hit=f; break; } }
     let nm=g.name; for(const w of siteTokens()) nm=nm.replace(new RegExp('(^|\\W)'+w+'(\\W|$)','ig'),' ');
-    for(const sn of siteNames){ nm=nm.replace(new RegExp('(^|\\W)'+sn.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'(\\W|$)','ig'),' '); }
+    for(const f of flatSites().filter(f=>f.n.name.length>=4)){ nm=nm.replace(new RegExp('(^|\\W)'+esc2(f.n.name)+'(\\W|$)','ig'),' '); }
     nm=nm.replace(/\s+/g,' ').replace(/^[\s\-–—:,]+|[\s\-–—:,]+$/g,'').trim();
     if(nm===g.name) continue;
-    if(!nm){ S.plan.groups=S.plan.groups.filter(x=>x!==g); S.plan.users.forEach(u=>u.groups=u.groups.filter(x=>normKey(x)!==normKey(g.name))); continue; }
-    const tgt=S.plan.groups.find(x=>x!==g&&normKey(x.name)===normKey(nm)); const old=g.name;
+    if(hit) addToSite(g,hit.key);
+    if(!nm){ dropGroup(g); continue; }
+    const tgt=S.plan.groups.find(x=>x!==g&&normKey(x.name)===normKey(nm)); const old=g.name; notes.push(old+' → '+nm);
     S.plan.users.forEach(u=>{ if(u.groups.some(x=>normKey(x)===normKey(old))){ u.groups=u.groups.filter(x=>normKey(x)!==normKey(old)); if(!u.groups.some(x=>normKey(x)===normKey(nm))) u.groups.push(nm); } });
     if(tgt) S.plan.groups=S.plan.groups.filter(x=>x!==g); else { g.name=nm; if(/^People in the /.test(g.description)) g.description='People in the '+nm+' function. Used for shared access, assignments and reporting.'; }
   }
-  S.issues=S.issues.filter(i=>i.type!=='sitegroup'); for(const g of S.plan.groups) g.count=S.plan.users.filter(u=>u.groups.some(x=>normKey(x)===normKey(g.name))).length; toast('Location removed from group names'); render();
+  S.issues=S.issues.filter(i=>i.type!=='sitegroup'); for(const g of S.plan.groups) g.count=S.plan.users.filter(u=>u.groups.some(x=>normKey(x)===normKey(g.name))).length; S.dirty=true;
+  S.claudeNotes.push('Groups that were places or repeated a site: '+(notes.join('; ')||'none changed')+'.'); toast('Places became sites, teams stayed groups'); render();
 }
 document.addEventListener('click',async(ev)=>{
   const b=ev.target.closest('[data-act]'); if(!b) return; const a=b.dataset.act; const p=b.dataset.p;
@@ -2028,6 +2154,7 @@ document.addEventListener('click',async(ev)=>{
     case 'suse': { snapshot(); const idx=p.split('.').map(Number); const n=nodeByIdx(idx); if(n){ const old=nodePath(idx).join(' > '); n.name=b.dataset.name; fixUserPaths(old,nodePath(idx).join(' > ')); S.edit=null; annotateMigration(); } break; }
     case 'mtoggle': ev.stopPropagation(); S._anc={k:b.dataset.k,top:b.getBoundingClientRect().top}; S.treeOpen[b.dataset.k]=b.dataset.open!=='1'; break;
     case 'levelcheck': checkLevelConsistency(false); return;
+    case 'fillbottom': fillBottom(); return;
     case 'descretry': S.desc.triedSig=''; S.desc.asked={}; S.desc.err=''; ensureDescriptions(); return;
     case 'stoggle': { ev.stopPropagation(); const n=nodeByIdx(p.split('.').map(Number)); if(n) n.open=n.open===false; break; }
     case 'scancel': S.edit=null; break;
@@ -2054,6 +2181,11 @@ document.addEventListener('click',async(ev)=>{
     case 'jumpask': { const el=document.querySelector('.card.ask[data-cat]'); if(el){ el.scrollIntoView({behavior:'smooth',block:'center'}); } return; }
     case 'ungroup': S.groupRuleOff=true; buildPlan(); break;
     case 'regroup': S.groupRuleOff=false; buildPlan(); break;
+    case 'ccgroup': S.ccGroup=!S.ccGroup; buildPlan(); break;
+    case 'teamsites': S.siteFromTeams=!S.siteFromTeams; buildPlan(); break;
+    case 'ctree': S.claudeTree=!S.claudeTree; buildPlan(); break;
+    case 'cextra': S.claudeExtras=!S.claudeExtras; buildPlan(); break;
+    case 'gsrc': S.groupSource=b.dataset.v||'both'; buildPlan(); break;
     case 'toptoggle': S.topSiteOff=!S.topSiteOff; buildPlan(); break;
     case 'catall': { const el0=document.getElementById('cat-'+b.dataset.cat); if(el0) S._anc={id:'cat-'+b.dataset.cat,top:el0.getBoundingClientRect().top}; const c=cleanCats()[b.dataset.cat]; if(c){ c.items.forEach(i=>{ S.overrides[i.key]=b.dataset.v==='1'; }); S.reviewed[c.key]=true; buildPlan(); } break; }
     case 'sample': loadSample(); return;

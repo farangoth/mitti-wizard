@@ -102,7 +102,7 @@ async function browser_dark(b,STUB,DIR,ACCOUNT,plan){ const c=await b.newContext
  await p.click('[data-act=levelcheck]'); await p.waitForTimeout(400);
  const lc2=await p.evaluate(()=>[...document.querySelectorAll('.card')].find(x=>/Levels check/.test(x.textContent)).textContent);
  ok(/1 level mixes site types/.test(lc2.replace(/\n/g,' '))&&/Level 3 · Area: depots mixed/.test(lc2.replace(/\n/g,' '))&&/Depot 9/.test(lc2)&&/Level 2 · Country: regions one type/.test(lc2.replace(/\n/g,' ')),'Claude\'s level check shows one type vs mixed per level, with the outliers');
- ok(await p.evaluate(()=>S.claudeNotes.some(n=>/Level 3 \(Area\) mixes types of site/.test(n))&&checks().some(c=>/Level 3 mix more than one type/.test(c.m))),'a mixed level also shows in the Claude notes and the Review checks');
+ ok(await p.evaluate(()=>S.claudeNotes.some(n=>/Level 3 \(Area\) mixes types of site/.test(n))&&checks().some(c=>/Levels?\b.*\b3\b.*mix more than one type/.test(c.m))),'a mixed level also shows in the Claude notes and the Review checks');
  // groups tab
  await p.evaluate(()=>{S.tab='groups';render();}); await p.waitForTimeout(400);
  const g=await p.evaluate(()=>({rows:document.querySelectorAll('tbody tr').length,inputs:document.querySelectorAll('tbody input[data-f=name]').length,chips:[...document.querySelectorAll('tbody .pill')].map(e=>e.textContent),txt:document.querySelector('.tbl').innerText}));

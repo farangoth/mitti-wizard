@@ -31,8 +31,8 @@ const STUB=`(()=>{ window.__prompts=[]; const s=async()=>({text:''});
  ok(/Claude is working: Checking that each level holds one type of site/.test(await txt())||await p.evaluate(()=>S.step===4),'the last stage is the level-consistency check');
  await p.waitForFunction(()=>S.step===4,null,{timeout:10000}); await p.waitForTimeout(300);
  const calls=await p.evaluate(()=>window.__prompts.filter(x=>/Return JSON only: \{"levels"/.test(x)).length);
- ok(calls===1,'the inference ran the level-consistency step once ('+calls+')');
- ok(await p.evaluate(()=>S.levelCheck.levels.length===2&&S.levelCheck.levels.every(x=>x.consistent)),'its result is kept for the Structure step');
+ ok(calls===0,'the inference does not ask Claude to check the levels by itself any more ('+calls+'): the rules do it');
+ ok(await p.evaluate(()=>codeLevels().length>0&&codeLevels().every(x=>x.consistent)),'the level check by rules is ready for the Structure step');
  ok(await p.evaluate(()=>!S.busy&&!document.getElementById('inferbox')),'the wait ends cleanly: not busy, progress card gone');
  // Claude unavailable
  const q=await ctx.newPage(); await q.goto('file://'+DIR+'/page.html'); await q.waitForTimeout(600);

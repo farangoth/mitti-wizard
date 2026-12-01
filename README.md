@@ -15,7 +15,7 @@ Turns a customer's user file (Excel or CSV) into a clean structure of **sites, g
 ## Quick start
 
 ```bash
-npm test                 # offline: runner, wizard engine, bridge, headers, matcher (mock server, no network)
+npm test                 # offline: runner, wizard engine, bridge, headers, matcher, cleaning rules (mock server, no network)
 npm run test:e2e         # browser suites (needs Playwright)
 
 # terminal route: read-only dry run, then the real run
@@ -56,6 +56,32 @@ Commands: `snapshot-docs`, `assemble-plan`, `result-doc`, `apply-doc`, `check-ap
 ## Matching rules
 
 One name matcher serves sites, groups and roles. A typo, accent, plural, translation (EN FR ES PT DE) or abbreviation of the same word matches; a different whole word never does ("Sales Ops" = "Sales Operations", not "Sales Managers"; "Depot 1" is not "Depot 2"). Typos are merged for you; translations and abbreviations are proposed. Roles matching an existing permission set are merged.
+
+## Cleaning rules (code, no Claude)
+
+`auto` = fixed by itself and listed. `proposed` = shown with a button, never applied alone. `review` = a flag, nothing changes.
+
+| Rule | Level |
+|---|---|
+| Emails: a rare typo of the company domain (`acme.cmo`, fewer than 2% of addresses) is corrected; a bigger near-copy or a free-provider typo (`gmial.com`) is shown | auto / review |
+| Invalid email with an employee ID becomes a username login and is said; without an ID the row is left out. More than 10 left-out rows become one message with the percentage | review |
+| One email, two different employee IDs: the first keeps the email, the next one gets a username login from the ID | auto, listed |
+| Same employee ID, names less than 60% alike; same site, names 90% alike: flagged, never merged | review |
+| A generic ending (`Office`, `Store`, `Depot`...) on a site name: "Leeds Office" is proposed as "Leeds". "Leeds Depot" and "Leeds Office" stay apart | proposed |
+| Initials (`HSE` = Health Safety Environment, `HR` = Human Resources) and job-title translations (EN FR ES PT DE) | proposed |
+| A seat name (Basic, Full, Lite, Guest...) in a job-title or group column is never a group; it is a hint on the person | auto |
+| A site without its upper levels takes them from the other rows when every other row with that site agrees | auto, listed |
+| A row with no site while others have one goes to `Site to confirm`; Review blocks the upload until it is gone | review |
+| No site column at all: one site named after the customer (low confidence). Optional: one site per team under it | review / proposed |
+| `PL - Ruda`: the code is removed; the sites of each code can be put under one country site | proposed |
+| Groups come from team columns, job titles, both (default) or none. The file check asks when both exist | proposed |
+| A new branch that ends above level 5 gets a site with the same name below it (one click, Undo). People stay where they are | proposed |
+| One type of site per level (country, continent, team, place) is checked by code. Claude is only asked on request (a region next to a city) | review |
+| A group that is a place (country, continent, or the name of a site) becomes a site; `Leeds - Cooks` becomes the team `Cooks`. A person already on or below the site is not given it | proposed |
+| Job title hint on the People page (lead, guest, possible admin). Never applied, no seat changed. Full is the paid seat | hint |
+| A new site whose people are at an account site is matched by people (60% or more, 2 or more people). Only when the account was imported with each person's sites; the API read gives counts only | proposed |
+
+Claude does: the customer context summary, one-line descriptions, the side chat, and the optional "Infer structure with Claude" step. After that step the file check lists Claude's site tree, groups and roles, each with a button to ignore them: the file alone then builds the plan. "Use rules only" builds the whole structure without it. Claude cannot overwrite a column the code already read, and its `valueMaps` are no longer used.
 
 ## Levels
 

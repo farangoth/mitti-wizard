@@ -1,0 +1,97 @@
+// Browser test: hierarchy filling, Site to confirm, country codes, group source, location children, place groups, people hints, rules-first button. Needs Playwright.
+const {chromium}=require('playwright'); const fs=require('fs'); const path=require('path'); const os=require('os');
+let fails=0; const ok=(c,m)=>{ console.log((c?'PASS ':'FAIL ')+m); if(!c) fails++; };
+const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'rules2-')); fs.writeFileSync(path.join(DIR,'page.html'),'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body>'+fs.readFileSync(path.resolve('docs/mitti-onboarding-wizard.html'),'utf8')+'</body></html>');
+(async()=>{
+ const b=await chromium.launch(); const p=await (await b.newContext({viewport:{width:1100,height:800}})).newPage(); const errs=[]; p.on('pageerror',e=>errs.push(e.message));
+ await p.goto('file://'+DIR+'/page.html'); await p.waitForTimeout(500);
+ const run=(H,rows,org,groupSource,cc)=>p.evaluate(([H,rows,org,gs,cc])=>{ S.sheets=[{file:'f.xlsx',name:'Export',headers:H,rows}]; S.account=null; S.ctx.sel=org?{id:'1',ac:'A',team:org,owner:'x',status:'P'}:null; S.overrides={}; S.groupSource=gs||'both'; S.ccGroup=!!cc; S.mapping=profileSheets(); buildPlan();
+   return {notes:S.issues.map(i=>i.type+'|'+i.sev+'|'+(i.note||'')),users:S.plan.users.map(u=>({email:u.email,sites:u.sites,groups:u.groups,jobs:u.jobs||[]})),groups:S.plan.groups.map(g=>g.name),sites:S.plan.sites.map(n=>n.name),scan:(S.scan||[]).map(x=>x.id)}; },[H,rows,org||'',groupSource||'both',!!cc]);
+ // A8: a leaf without its parents takes them from the other rows when they all agree; an ambiguous leaf is not guessed
+ let r=await run(['Email','First name','Last name','Country','City'],[['a@x.com','A','One','UK','Leeds'],['b@x.com','B','Two','UK','Leeds'],['c@x.com','C','Three','','Leeds'],['d@x.com','D','Four','UK','Paris'],['e@x.com','E','Five','FR','Paris'],['f@x.com','F','Six','','Paris']]);
+ const u=(e)=>r.users.find(x=>x.email===e);
+ ok(JSON.stringify(u('c@x.com').sites)==='["UK > Leeds"]','Leeds with no country takes UK from the other Leeds rows: '+JSON.stringify(u('c@x.com').sites));
+ ok(JSON.stringify(u('f@x.com').sites)==='["Paris"]','Paris is under UK and FR in other rows, so nothing is guessed: '+JSON.stringify(u('f@x.com').sites));
+ ok(r.notes.some(n=>/^level\|info\|1 row had a site without its upper levels/.test(n)),'the fill is listed');
+ // Site to confirm: a row with no site while the others have one; the check blocks the upload
+ r=await run(['Email','First name','Last name','Site'],[['a@x.com','A','One','Leeds'],['b@x.com','B','Two','Hull'],['c@x.com','C','Three','']]);
+ ok(JSON.stringify(u('c@x.com').sites)==='["Site to confirm"]'&&r.notes.some(n=>/^nosite\|warn\|1 people have no site/.test(n)),'a row with no site goes to "Site to confirm" and is said: '+JSON.stringify(r.users.map(x=>x.sites)));
+ ok(await p.evaluate(()=>checks().some(c=>c.cls==='bad'&&/1 people are on "Site to confirm"/.test(c.m))),'Review has a blocking check for it');
+ // A9: no site information at all: one site named after the customer
+ r=await run(['Email','First name','Last name'],[['a@x.com','A','One'],['b@x.com','B','Two']],'Acme Corp');
+ ok(JSON.stringify(r.sites)==='["Acme Corp"]'&&r.notes.some(n=>/^nosite\|warn\|The file has no site column/.test(n)),'no site column: everyone on one site named after the customer, low confidence: '+JSON.stringify(r.sites));
+ r=await run(['Email','First name','Last name'],[['a@x.com','A','One'],['b@x.com','B','Two']]);
+ ok(r.sites.length===0,'without a customer name nothing is invented');
+ // A12: country codes
+ const ccRows=[['a@x.com','A','One','PL - Ruda'],['b@x.com','B','Two','PL - Gajków'],['c@x.com','C','Three','DE - Berlin']];
+ r=await run(['Email','First name','Last name','Site'],ccRows);
+ ok(r.sites.join()==='Ruda,Gajków,Berlin'&&r.scan.includes('cc'),'default: the codes are removed and a country-site proposal is listed: '+JSON.stringify(r.sites));
+ r=await run(['Email','First name','Last name','Site'],ccRows,'','both',true);
+ ok(r.sites.join()==='Poland,Germany'&&JSON.stringify(u('a@x.com').sites)==='["Poland > Ruda"]','after accepting: Poland > Ruda, Poland > Gajków, Germany > Berlin: '+JSON.stringify(r.users.map(x=>x.sites)));
+ // A7: where the groups come from
+ const gRows=[['a@x.com','A','One','Leeds','Kitchen','Cook'],['b@x.com','B','Two','Leeds','Kitchen','Cook'],['c@x.com','C','Three','Leeds','Bar','Barista']];
+ const gH=['Email','First name','Last name','Site','Team','Job title'];
+ for(const [gs,want] of [['both','Bar,Barista,Cook,Kitchen'],['columns','Bar,Kitchen'],['titles','Barista,Cook'],['none','']]){ r=await run(gH,gRows,'',gs); ok([...r.groups].sort().join()===want,'group source "'+gs+'" gives ['+want+']: '+JSON.stringify(r.groups)); }
+ r=await run(gH,gRows,'','columns'); ok(r.users[0].jobs.join()==='Cook','job titles are kept for the hint even when they are not groups');
+ r=await run(gH,gRows); ok(r.scan.includes('gsrc'),'the file check asks who the groups are when both exist');
+ // A11 + B3: branches that end above level 5
+ await p.evaluate(()=>{ S.sheets=[{file:'f.xlsx',name:'Export',headers:['Email','First name','Last name','Country','Region','Site'],rows:[['a@x.com','A','One','UK','North','Leeds'],['b@x.com','B','Two','UK','South','']]}]; S.account=null; S.ctx.sel=null; S.groupSource='both'; S.mapping=profileSheets(); buildPlan(); });
+ let lv=await p.evaluate(()=>({n:levelIssues().newAbove.map(v=>v.name),codeBad:codeLevels().filter(x=>!x.consistent).length}));
+ ok(lv.n.includes('South'),'South ends above level 5: '+JSON.stringify(lv));
+ await p.evaluate(()=>{ S.step=4; S.cleanOk=true; render(); }); await p.evaluate(()=>{ S.tab='sites'; render(); });
+ ok(await p.evaluate(()=>!!document.querySelector('[data-act=fillbottom]')),'the Levels check offers one click to add a site below');
+ const before=await p.evaluate(()=>JSON.stringify(S.plan.users.map(u=>u.sites)));
+ await p.evaluate(()=>fillBottom());
+ const after=await p.evaluate(()=>({n:levelIssues().newAbove.length,tree:JSON.stringify(S.plan.sites[0].children.map(c=>[c.name,c.children.map(x=>x.name),c.children.map(x=>x.auto)])),users:JSON.stringify(S.plan.users.map(u=>u.sites)),dup:checks().some(c=>/several parents/.test(c.m))}));
+ ok(after.n===0&&after.tree.includes('"South",["South"],[true]'),'South gets a site named South below it, nothing ends above level 5: '+after.tree);
+ ok(after.users===before,'people stay on their own site (not moved to the new one)');
+ ok(!after.dup,'the added same-name site does not trigger the "name under several parents" warning');
+ await p.evaluate(()=>{ undo(); }); ok(await p.evaluate(()=>levelIssues().newAbove.some(v=>v.name==='South')),'Undo brings the plan back');
+ // A10: places become sites, "Leeds - Cooks" becomes the team Cooks, a person already below a site is not widened
+ await p.evaluate(()=>{ S.sheets=[{file:'f.xlsx',name:'Export',headers:['Email','First name','Last name','Site','Group'],rows:[
+   ['a@x.com','A','One','UK > Leeds','Leeds - Cooks'],['b@x.com','B','Two','Hull','Leeds - Cooks'],['c@x.com','C','Three','Hull','France'],['d@x.com','D','Four','Hull','Hull']]}]; S.account=null; S.ctx.sel=null; S.mapping=profileSheets(); buildPlan(); });
+ ok(await p.evaluate(()=>S.issues.filter(i=>i.type==='sitegroup').length>=3),'France, Hull and "Leeds - Cooks" are flagged');
+ await p.evaluate(()=>fixSiteGroups());
+ const fx=await p.evaluate(()=>({groups:S.plan.groups.map(g=>g.name),sites:S.plan.sites.map(n=>n.name),b:S.plan.users.find(u=>u.email==='b@x.com'),c:S.plan.users.find(u=>u.email==='c@x.com'),d:S.plan.users.find(u=>u.email==='d@x.com')}));
+ ok(fx.groups.join()==='Cooks','only the team group Cooks is left: '+JSON.stringify(fx.groups));
+ ok(fx.sites.includes('France')&&fx.c.sites.includes('France'),'France became a top site and its person is on it: '+JSON.stringify([fx.sites,fx.c.sites]));
+ ok(fx.d.sites.length===1&&fx.d.groups.length===0,'a group named like a site the person is already on adds nothing and is removed');
+ ok(fx.b.groups.join()==='Cooks'&&fx.b.sites.join()==='Hull','"Leeds - Cooks" keeps the person on their own site: '+JSON.stringify(fx.b));
+ // A10: a person already below the site is not widened; someone elsewhere is added to it
+ await p.evaluate(()=>{ S.sheets=[{file:'f.xlsx',name:'Export',headers:['Email','First name','Last name','Region','Site','Group'],rows:[['a@x.com','A','One','North','Leeds','North - Cooks'],['z@x.com','Z','Zed','South','Hull','North - Cooks'],['y@x.com','Y','Why','North','Leeds','Cooks']]}]; S.mapping=profileSheets(); buildPlan(); fixSiteGroups(); });
+ const wd=await p.evaluate(()=>({a:S.plan.users.find(u=>u.email==='a@x.com').sites,z:S.plan.users.find(u=>u.email==='z@x.com').sites,g:S.plan.groups.map(g=>g.name)}));
+ ok(JSON.stringify(wd.a)==='["North > Leeds"]','a person already below North is not given North (their access is not widened): '+JSON.stringify(wd.a));
+ ok(wd.z.includes('North')&&wd.z.includes('South > Hull'),'a person elsewhere gets the site named in the group: '+JSON.stringify(wd.z));
+ ok(wd.g.join()==='Cooks','the team group stays once, merged: '+JSON.stringify(wd.g));
+ // A14: hints on the People page, no seat changed
+ await p.evaluate(()=>{ S.sheets=[{file:'f.xlsx',name:'Export',headers:['Email','First name','Last name','Site','Job title'],rows:[['a@x.com','A','One','Leeds','Site Manager'],['b@x.com','B','Two','Leeds','Full'],['c@x.com','C','Three','Leeds','Contractor']]}]; S.mapping=profileSheets(); buildPlan(); S.step=4; S.cleanOk=true; S.tab='people'; render(); });
+ const pt=await p.evaluate(()=>document.querySelector('.tbl')?document.querySelector('.tbl').innerText.replace(/\s+/g,' '):'');
+ ok(/Lead: Looks like a lead or manager/.test(pt)&&/paid seat/.test(pt)&&/Guest: Looks like a guest/.test(pt)&&/Seat named in the file: Full seat \(paid seat\)\. Not applied/.test(pt),'the People page shows the hints, Full is called a paid seat: '+pt.slice(0,300));
+ ok(await p.evaluate(()=>S.plan.users.every(u=>u.seat===S.defaultSeat)),'no seat was changed');
+ // A13: same people at an account site
+ await p.evaluate(()=>{ S.sheets=[{file:'f.xlsx',name:'Export',headers:['Email','First name','Last name','Site'],rows:[['a@x.com','A','One','Leeds Depot'],['b@x.com','B','Two','Leeds Depot'],['c@x.com','C','Three','Leeds Depot']]}]; S.mapping=profileSheets();
+   S.account={sites:[{id:'s1',name:'North Hub',path:['North Hub'],parentId:'',label:'location',members:3,ancestors:[]}],groups:[{name:'G'}],users:[{email:'a@x.com',username:'a@x.com',sites:['North Hub']},{email:'b@x.com',username:'b@x.com',sites:['North Hub']},{email:'z@x.com',username:'z@x.com',sites:['Elsewhere']}],permissionSets:[],levelNames:{},orgName:''}; S.mode='migration'; S.modeOverride='migration'; buildPlan(); });
+ const mf=await p.evaluate(()=>siteMatchFindings().map(f=>f.v.name+' -> '+f.acct.name+' ['+f.kind+']'));
+ ok(mf.join()==='Leeds Depot -> North Hub [people]','a new site whose people are at an account site is matched by people: '+JSON.stringify(mf));
+ await p.evaluate(()=>{ S.account.users=S.account.users.map(u=>({...u,sites:[]})); S.mode='migration'; buildPlan(); }); ok(await p.evaluate(()=>siteMatchFindings().length===0),'without site data on account users (API read) nothing is claimed');
+ // B6: rules first
+ await p.evaluate(()=>{ S.step=3; S.cleanOk=true; render(); });
+ ok(await p.evaluate(()=>document.querySelector('[data-act=infercode]').className==='btn'&&document.querySelector('[data-act=infer]').className==='btn sec'),'"Use rules only" is the main button, Claude is the second');
+ // A9: one site per team under the customer name, only when asked
+ r=await run(['Email','First name','Last name','Team'],[['a@x.com','A','One','Kitchen'],['b@x.com','B','Two','Bar'],['c@x.com','C','Three','Bar']],'Acme Corp');
+ ok(r.scan.includes('teamsites')&&JSON.stringify(r.users.map(x=>x.sites))==='[["Acme Corp"],["Acme Corp"],["Acme Corp"]]','default: one customer site, the team option is offered: '+JSON.stringify(r.users.map(x=>x.sites)));
+ await p.evaluate(()=>{ S.siteFromTeams=true; buildPlan(); });
+ ok(await p.evaluate(()=>JSON.stringify(S.plan.users.map(u=>u.sites))==='[["Acme Corp > Kitchen"],["Acme Corp > Bar"],["Acme Corp > Bar"]]'),'after choosing it: Acme Corp > Kitchen and Acme Corp > Bar'); await p.evaluate(()=>{ S.siteFromTeams=false; });
+ // B4 / B5: Claude's tree, groups and roles can be ignored; the file alone builds the plan
+ const cx=await p.evaluate(()=>{ S.sheets=[{file:'f.xlsx',name:'Export',headers:['Email','First name','Last name','Site'],rows:[['a@x.com','A','One','Madrid'],['b@x.com','B','Two','Madrid']]}]; S.account=null; S.ctx.sel=null; S.groupSource='both'; S.mapping=profileSheets();
+   S.mapping.siteTree=[{name:'Spain',children:[{name:'Madrid',children:[]},{name:'Invented',children:[]}]}]; S.mapping.groups=[{name:'Claude Group',description:'x',rationale:''}]; S.mapping.roles=[{name:'Claude Role',description:'x',permissions:[],rationale:''}];
+   buildPlan(); const on={sites:flatSites().map(f=>f.key),groups:S.plan.groups.map(g=>g.name),roles:S.plan.roles.map(x=>x.name),scan:S.scan.map(x=>x.id)};
+   S.claudeTree=false; S.claudeExtras=false; buildPlan(); const off={sites:flatSites().map(f=>f.key),groups:S.plan.groups.map(g=>g.name),roles:S.plan.roles.map(x=>x.name),user:S.plan.users[0].sites}; S.claudeTree=true; S.claudeExtras=true; return {on,off}; });
+ ok(cx.on.sites.includes('Spain > Madrid')&&cx.on.groups.includes('Claude Group')&&cx.on.roles.includes('Claude Role')&&['ctree','cextra'].every(x=>cx.on.scan.includes(x)),'with Claude on, its tree, group and role are used and the file check says so: '+JSON.stringify(cx.on));
+ ok(JSON.stringify(cx.off.sites)==='["Madrid"]'&&cx.off.groups.length===0&&cx.off.roles.length===0&&JSON.stringify(cx.off.user)==='["Madrid"]','ignoring them leaves exactly what the file says: '+JSON.stringify(cx.off));
+ // B6: the rules button comes first in the page
+ await p.evaluate(()=>{ S.step=3; S.cleanOk=true; render(); });
+ ok(await p.evaluate(()=>{ const a=document.querySelector('[data-act=infercode]'),b=document.querySelector('[data-act=infer]'); return !!(a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING); }),'"Use rules only" comes before the Claude button');
+ ok(errs.length===0,'no page errors '+errs.join(' | '));
+ await b.close(); console.log(fails?fails+' FAILED':'ALL PASSED'); process.exit(fails?1:0);
+})();
