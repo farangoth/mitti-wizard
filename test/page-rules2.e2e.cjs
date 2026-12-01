@@ -92,6 +92,17 @@ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'rules2-')); fs.writeFileSync(pat
  // B6: the rules button comes first in the page
  await p.evaluate(()=>{ S.step=3; S.cleanOk=true; render(); });
  ok(await p.evaluate(()=>{ const a=document.querySelector('[data-act=infercode]'),b=document.querySelector('[data-act=infer]'); return !!(a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING); }),'"Use rules only" comes before the Claude button');
+ // request card: waiting-for-input colour, then a green tint once a request is picked or a valid link is typed
+ await p.evaluate(()=>{ S.ctx.sel=null; S.ctx.url=''; S.step=0; render(); });
+ ok(await p.evaluate(()=>{ const c=document.getElementById('reqcard'); return c.classList.contains('ask')&&!c.classList.contains('done')&&/Needs your input: an onboarding request/.test(c.innerText); }),'no request yet: the card is in the waiting-for-input style');
+ await p.evaluate(()=>{ S.ctx.url='not a link'; render(); });
+ ok(await p.evaluate(()=>document.getElementById('reqcard').classList.contains('ask')),'text that is not a Salesforce link keeps it waiting');
+ await p.evaluate(()=>{ S.ctx.url='https://x.lightning.force.com/lightning/r/CSM_Requests__c/a0B5g00000AbCdEFGH/view'; render(); });
+ ok(await p.evaluate(()=>{ const c=document.getElementById('reqcard'); return c.classList.contains('done')&&!c.classList.contains('ask')&&!/Needs your input/.test(c.innerText); }),'a valid Salesforce link turns it green');
+ await p.evaluate(()=>{ S.ctx.url=''; S.ctx.sel={id:'a',ac:'AC-1',team:'Acme',owner:'x',status:'Plan'}; render(); });
+ ok(await p.evaluate(()=>document.getElementById('reqcard').classList.contains('done')),'a picked request turns it green');
+ await p.evaluate(()=>{ S.ctx.sel=null; render(); });
+ ok(await p.evaluate(()=>document.getElementById('reqcard').classList.contains('ask')),'clearing the request puts it back to waiting');
  ok(errs.length===0,'no page errors '+errs.join(' | '));
  await b.close(); console.log(fails?fails+' FAILED':'ALL PASSED'); process.exit(fails?1:0);
 })();

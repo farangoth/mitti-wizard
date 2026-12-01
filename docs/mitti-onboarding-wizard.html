@@ -24,6 +24,7 @@
   --bad:#E87860; --bad-soft:#520D04; --info-soft:#123070; --link:#57C98A; --ask-soft:#0F3340; --ask-line:#4FB6CC; color-scheme:dark}
 *{box-sizing:border-box}
 .ask,.card.ask{background:var(--ask-soft);border:1px solid var(--ask-line);border-left:6px solid var(--ask-line)}
+.card.done{background:color-mix(in srgb,var(--ok-soft) 45%,var(--surface));border:1px solid var(--ok);border-left:6px solid var(--ok)}
 .askhint{font-size:12px;color:var(--ask-line);font-weight:700;margin:0 0 6px}
 .waitclock{font-variant-numeric:tabular-nums}
 .hpane{position:fixed;right:16px;bottom:16px;width:min(400px,calc(100vw - 32px));max-height:72vh;overflow:auto;z-index:40;box-shadow:0 10px 32px rgba(0,0,0,.45);border:1px solid var(--accent);margin:0}
@@ -1324,8 +1325,9 @@ function nav(prev,next,nextLabel,disabled,reason){ return '<div class="row" styl
 
 function stepContext(){
   const c=S.ctx;
+  const SFID=/[a-zA-Z0-9]{15}(?:[a-zA-Z0-9]{3})?(?=[\/?#]|$)/; const reqOk=!!c.sel||SFID.test(c.url.trim()); // a picked request, or a link with a Salesforce id
   return '<h2>Customer context</h2><p class="muted">One decision per area. Pick the onboarding request to get a recommendation from Salesforce, Gong calls and the GTM Atlas, then confirm or rewrite each one. Claude follows them when it shapes the structure.</p>'+
-  '<div class="card">'+requestCard()+'<div class="row" style="margin-top:10px"><button class="btn" data-act="ctx" '+(S.busy==='ctx'||!MCP||(!c.sel&&!c.url.trim())?'disabled':'')+'>'+(S.busy==='ctx'?'Reading sources…':'Gather context')+'</button></div>'+why(!MCP?'Connectors are not available in this view.':S.busy==='ctx'?busyText():(!c.sel&&!c.url.trim())?'Choose an onboarding request above first.':'')+
+  '<div class="card '+(reqOk?'done':'ask')+'" id="reqcard">'+(reqOk?'':'<p class="askhint">Needs your input: an onboarding request</p>')+requestCard()+'<div class="row" style="margin-top:10px"><button class="btn" data-act="ctx" '+(S.busy==='ctx'||!MCP||(!c.sel&&!c.url.trim())?'disabled':'')+'>'+(S.busy==='ctx'?'Reading sources…':'Gather context')+'</button></div>'+why(!MCP?'Connectors are not available in this view.':S.busy==='ctx'?busyText():(!c.sel&&!c.url.trim())?'Choose an onboarding request above first.':'')+
   '<details class="sec" style="margin-top:10px" '+(c.url?'open':'')+'><summary class="small muted">Use a Salesforce link instead</summary><label class="f" for="sfurl" style="margin-top:8px">Salesforce link</label><input type="url" id="sfurl" placeholder="https://…lightning.force.com/lightning/r/…/view" value="'+esc(c.url)+'"></details>'+
   (!MCP?'<p class="small muted" style="margin-top:8px">Connectors are not available here. Write the decisions below, or add notes.</p>':'')+
   '<div style="margin-top:10px" class="chips">'+c.status.map(s=>'<span class="pill '+(s.ok?'ok':'warn')+'" title="'+esc(s.note)+'">'+esc(s.name)+(s.ok?'':' · '+esc(trunc(s.note,40)))+'</span>').join('')+'</div></div>'+
