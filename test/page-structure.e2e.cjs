@@ -71,7 +71,7 @@ async function browser_dark(b,STUB,DIR,ACCOUNT,plan){ const c=await b.newContext
  ok(await p.evaluate(()=>{const c=[...document.querySelectorAll('.hcard')].find(x=>x.querySelector('.hc-name').textContent==='Spain');return c&&getComputedStyle(c.parentElement).marginLeft==='840px';}),'the Spain tree starts in the level-4 band (3 columns in)');
  // review: account-specific hierarchy text, no generic text, no off-topic advice
  await p.evaluate(()=>{S.step=5;S.demo=false;render();}); await p.waitForTimeout(300);
- const rv=await p.evaluate(()=>document.body.innerText);
+ const rv=await p.evaluate(()=>(document.querySelectorAll('details').forEach(d=>d.open=true),document.body.innerText));
  ok(/How the site hierarchy works in this account/.test(rv)&&/12 sites/.test(rv)&&/Spain/.test(rv)&&/Madrid/.test(rv)&&/Dealer/.test(rv),'Review explains the hierarchy with this account\'s sites and level names');
  ok(/Someone added to Area A \(Country\) also gets the 3 sites below it: Depot 9, Depot 1, Depot 2\. Someone added to Depot 9 \(Area\) gets only that site/.test(rv),'the access example uses a site this setup changes, with this account\'s level names');
  ok(!/Access flows down the tree|Where your people work/.test(rv),'no generic hierarchy text');
@@ -113,7 +113,7 @@ async function browser_dark(b,STUB,DIR,ACCOUNT,plan){ const c=await b.newContext
  await p.evaluate(()=>{S.tab='roles';render();}); await p.waitForTimeout(200);
  const r=await p.evaluate(()=>({t:document.body.innerText,n:document.querySelectorAll('.psrow').length}));
  ok(r.n===3&&/Permission sets in this account/.test(r.t)&&/default for premium/.test(r.t)&&/email-less ok/.test(r.t)&&/Everyday use/.test(r.t),'roles tab lists the account\'s permission sets as in account');
- ok(/Site Supervisor/.test(r.t)&&/Roles proposed for this customer/.test(r.t),'proposed roles stay below with their own chip');
+ ok(/Site Supervisor/.test(r.t)&&/Roles to create/.test(r.t),'roles still to create are listed below the account permission sets');
  ok(errs.length===0,'no page errors'+(errs.length?': '+errs.join(' | '):''));
  // phone width screenshots
  const ph=await ctx.newPage(); await ph.setViewportSize({width:400,height:860}); await ph.addInitScript(STUB); await ph.goto('file://'+DIR+'/page.html'); await ph.waitForTimeout(600);

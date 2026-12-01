@@ -97,12 +97,33 @@ const STUB=`(()=>{ const store=new Map(window.__seed||[]); const subs=new Map();
  await p.evaluate(()=>window.__put('handoff/secret',{token:'abc',hint:'abc'})); await p.waitForTimeout(200);
  await p.click('[data-act=forgettok]'); await p.waitForTimeout(400);
  ok(!('handoff/secret' in await store()),'Forget the token deletes handoff/secret');
- // --- cannot reach Claude: nothing saved
- await p.evaluate(()=>{window.__can='no_session';S.step=1;render();}); await p.fill('#htok',TOKEN);
- await p.evaluate(()=>{ HAND.can='available'; }); const before=Object.keys(await store()).length;
- await p.click('[data-act=savetok]'); await p.waitForTimeout(500); st=await store();
- ok(!('handoff/secret' in st),'when Claude cannot be reached, the token is NOT saved');
- t=await p.evaluate(()=>document.body.innerText); ok(/cannot be reached|No Claude session/i.test(t),'the page explains it');
+ // --- R1/R2: no Claude session listening. The token field still works: the request is saved and waits, then goes out when a session appears
+ await p.evaluate(()=>{ window.__can='no_session'; HAND.can='available'; S.step=1; render(); }); await p.fill('#htok',TOKEN);
+ await p.evaluate(()=>{ window.__comments.length=0; });
+ await p.click('[data-act=savetok]'); await p.waitForTimeout(500); st=await store(); cm=await p.evaluate(()=>window.__comments.slice());
+ ok('handoff/secret' in st&&st['handoff/secret'].token===TOKEN,'R2: with no session listening, the token is still saved (the button is not blocked)');
+ { const ex=Date.parse(st['handoff/secret'].expiresAt)-Date.now(); ok(ex>29*60000&&ex<=30*60000,'R5: the saved token carries a 30-minute expiry: '+Math.round(ex/60000)+' min'); }
+ ok(st['handoff/request']&&st['handoff/request'].kind==='read'&&st['handoff/request'].queued===true,'R2/R3: the request document says queued: true');
+ ok(cm.length===0,'R2: no comment is sent while no session listens');
+ t=await p.evaluate(()=>document.body.innerText); ok(/Claude session: not listening/.test(t)&&/Waiting for a Claude session to open/.test(t)&&/waiting/i.test(t),'R1/R2: the page shows the session status and that the request is waiting');
+ const queuedReq=st['handoff/request'].reqId;
+ await p.evaluate(()=>{ window.__can='available'; });
+ await p.click('[data-act=cancheck]'); await p.waitForTimeout(600); cm=await p.evaluate(()=>window.__comments.slice()); st=await store();
+ ok(cm.length===1&&cm[0].includes(queuedReq)&&/READ the existing account/.test(cm[0])&&!cm[0].includes(TOKEN),'R1: when a session appears, the waiting request is sent by itself (without the token)');
+ ok(await p.evaluate(()=>HAND.queued===null)&&/Claude session: connected/.test(await p.evaluate(()=>document.body.innerText)),'R1: the status turns to connected and the queue is empty');
+ // R1: the answer is not stale: a session that closes is noticed without reloading the page
+ await p.evaluate(()=>{ window.__can='no_session'; }); await p.evaluate(()=>refreshCan()); await p.waitForTimeout(200);
+ ok(await p.evaluate(()=>HAND.can==='no_session'),'R1: the page asks again and sees the session go away');
+ // R4: the other routes open by themselves after 30 seconds without a session
+ await p.evaluate(()=>{ HAND.queued=null; HAND.noSince=Date.now()-5000; HAND.fb=false; render(); });
+ ok(await p.evaluate(()=>{ const d=document.querySelector('details.sec'); return !!d&&!d.open; }),'R4: the other routes stay closed in the first seconds');
+ await p.evaluate(()=>{ HAND.noSince=Date.now()-31000; return refreshCan(); }); await p.waitForTimeout(200);
+ ok(await p.evaluate(()=>{ const d=document.querySelector('details.sec'); return !!d&&d.open; }),'R4: after 30 s without a session the other routes open by themselves');
+ // R5: an expired token is removed
+ await p.evaluate(()=>{ window.__put('handoff/secret',{token:'x'.repeat(40),hint:'xxxx',savedAt:'2026-01-01T00:00:00Z',expiresAt:new Date(Date.now()-1000).toISOString()}); }); await p.waitForTimeout(300);
+ await p.evaluate(()=>expireToken()); await p.waitForTimeout(300);
+ ok(!('handoff/secret' in await store()),'R5: an expired token is deleted from the page database');
+ t=await p.evaluate(()=>document.body.innerText); ok(/expired after 30 minutes/.test(t),'R5: the page says it expired');
  ok(errs.length===0,'no page errors'+(errs.length?': '+errs.join(' | '):''));
  // --- scope switch: sites and groups only (the small sample test)
  await p.evaluate(()=>{ window.__can='available'; HAND.can='available'; S.step=2; render(); }); await p.click('[data-act=sample]'); await p.waitForTimeout(300);

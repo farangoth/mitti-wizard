@@ -16,7 +16,7 @@ const STUB=`(()=>{ window.__prompts=[]; const s=async()=>({text:''});
  await p.evaluate(()=>{S.step=2;render();}); let t=await txt();
  ok(/Upload a customer file first\./.test(t)&&await p.evaluate(()=>[...document.querySelectorAll('button')].some(b=>b.disabled&&/Continue to cleaning/.test(b.textContent)&&b.title==='Upload a customer file first.')),'File step: "Continue" is disabled and says why (also in its tooltip)');
  await p.click('[data-act=sample]'); await p.waitForTimeout(300);
- await p.evaluate(()=>{S.step=3;render();}); await p.waitForTimeout(200); t=await txt();
+ await p.evaluate(()=>{S.skipped={0:true,1:true};S.step=3;render();}); await p.waitForTimeout(200); t=await txt();
  ok(/Tick the box above to confirm the data is clean\./.test(t)&&await p.evaluate(()=>{const b=document.querySelector('[data-act=infer]');return b.disabled&&b.title==='Tick the box above to confirm the data is clean.';}),'Clean step: before confirming, both buttons say what is missing');
  // confirm, then run the inference and look at the wait
  await p.evaluate(()=>{S.cleanOk=true;render();}); await p.waitForTimeout(100);

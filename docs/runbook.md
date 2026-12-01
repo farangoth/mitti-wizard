@@ -17,13 +17,27 @@ Artifact: `https://claude.ai/artifact/STChEFWt43NiHUT6u2U1MF`. Work from the rep
 5. Use a scratch directory for files (the session's scratchpad), never the repo.
 6. Existing database documents need `if_version`: `list` the `handoff` collection first, then pin each write to the version you saw.
 7. Reply in the comment thread with counts and anything odd. Never put the token, or more than 4 characters of it, in a reply.
+8. A token has an `expiresAt` (30 minutes after it was saved). Never use one that has expired.
+
+## 0. A session has just opened for this artifact: pick up queued requests
+
+The page keeps working when no Claude session is listening: it saves the token and the request in `handoff` and waits.
+If the page is still open it sends its comment as soon as a session appears, so most of the time you are woken by that comment.
+If the page was closed in between, nobody woke you, so check once when a session starts or resumes for this artifact:
+
+1. `get` `handoff/request`. If it does not exist, or has no `queued: true`, there is nothing waiting: stop.
+2. For `kind: read`: if `handoff/snap-meta` already has the same `reqId`, it was handled: stop. Otherwise do section 1 as if the comment had arrived.
+3. For `kind: check`: if `handoff/plan-result` already has the same `reqId`, it was handled: stop. Otherwise do section 2.
+4. **Never** pick up an `apply` this way. Apply needs the approval document and a fresh comment from the page button (section 3).
+5. Before using the token, `get` `handoff/secret` with `out_dir` and read only `expiresAt`. If it is in the past, or missing, do **not** use the token: reply that it expired and ask the user to paste it again (the page removes it after 30 minutes).
+6. Say in the reply that the request had been waiting, and for how long (`handoff/request.at`).
 
 ## 1. Read the account (read-only)
 
 Trigger: a comment "Mitti sync request <reqId>: READ the existing account".
 
 1. `get` `handoff/request` and confirm `kind` is `read` and `reqId` matches the comment. If not, stop and say so.
-2. `get` `handoff/secret` with `out_dir: <scratch>/secret` (writes `<scratch>/secret/handoff/secret.json`). Do not print it.
+2. `get` `handoff/secret` with `out_dir: <scratch>/secret` (writes `<scratch>/secret/handoff/secret.json`). Do not print it. Check that its `hint` matches the 4 characters in the comment and that `expiresAt` has not passed.
 3. Snapshot, read-only:
    `node bridge.mjs with-token --secret <scratch>/secret/handoff/secret.json -- node runner.mjs --snapshot <scratch>/mitti-account.json`
 4. `node bridge.mjs snapshot-docs --snapshot <scratch>/mitti-account.json --out-dir <scratch>/docs --req-id <reqId>`

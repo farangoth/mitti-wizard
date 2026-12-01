@@ -89,9 +89,23 @@ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'rules2-')); fs.writeFileSync(pat
    S.claudeTree=false; S.claudeExtras=false; buildPlan(); const off={sites:flatSites().map(f=>f.key),groups:S.plan.groups.map(g=>g.name),roles:S.plan.roles.map(x=>x.name),user:S.plan.users[0].sites}; S.claudeTree=true; S.claudeExtras=true; return {on,off}; });
  ok(cx.on.sites.includes('Spain > Madrid')&&cx.on.groups.includes('Claude Group')&&cx.on.roles.includes('Claude Role')&&['ctree','cextra'].every(x=>cx.on.scan.includes(x)),'with Claude on, its tree, group and role are used and the file check says so: '+JSON.stringify(cx.on));
  ok(JSON.stringify(cx.off.sites)==='["Madrid"]'&&cx.off.groups.length===0&&cx.off.roles.length===0&&JSON.stringify(cx.off.user)==='["Madrid"]','ignoring them leaves exactly what the file says: '+JSON.stringify(cx.off));
- // B6: the rules button comes first in the page
- await p.evaluate(()=>{ S.step=3; S.cleanOk=true; render(); });
- ok(await p.evaluate(()=>{ const a=document.querySelector('[data-act=infercode]'),b=document.querySelector('[data-act=infer]'); return !!(a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING); }),'"Use rules only" comes before the Claude button');
+ // B6 reversed: Claude is the default after Clean, rules are the second choice (and the main one when Claude is not available)
+ await p.evaluate(()=>{ S.skipped={0:true,1:true}; S.step=3; S.cleanOk=true; SAMPLE=null; render(); });
+ ok(await p.evaluate(()=>{ const a=document.querySelector('[data-act=infercode]'),b=document.querySelector('[data-act=infer]'); return a.className==='btn'&&b.className==='btn sec'; }),'without Claude, "Use rules only" is the main button');
+ await p.evaluate(()=>{ SAMPLE=Object.assign(async()=>({text:''}),{json:async()=>({})}); render(); });
+ ok(await p.evaluate(()=>{ const a=document.querySelector('[data-act=infercode]'),b=document.querySelector('[data-act=infer]'); return b.className==='btn'&&a.className==='btn sec'&&!!(b.compareDocumentPosition(a)&Node.DOCUMENT_POSITION_FOLLOWING); }),'with Claude, "Infer structure with Claude" is the main button and comes first');
+ await p.evaluate(()=>{ SAMPLE=null; S.skipped={}; S.ctx.sel=null; S.ctx.manual=''; S.ctx.summary=null; S.account=null; S.api.connected=false; render(); });
+ ok(await p.evaluate(()=>document.querySelector('[data-act=infer]').disabled&&document.querySelector('[data-act=infercode]').disabled&&/Check or skip steps 1 to 3/.test(document.querySelector('[data-act=infercode]').title)),'both buttons wait for steps 1 to 3 (Context and Account can be skipped)');
+ // steps 5 to 7 stay greyed out until steps 1 to 4 are checked
+ const lk=await p.evaluate(()=>{ S.skipped={}; S.cleanOk=false; S.step=0; render(); const l1=[...document.querySelectorAll('.steps button')].map(b=>b.disabled);
+   S.skipped={0:true,1:true}; S.sheets=S.sheets.length?S.sheets:[{file:'f',name:'s',headers:['Email'],rows:[['a@x.com']]}]; S.cleanOk=false; render(); const l2=[...document.querySelectorAll('.steps button')].map(b=>b.disabled);
+   S.cleanOk=true; render(); const l3=[...document.querySelectorAll('.steps button')].map(b=>b.disabled); return {l1,l2,l3}; });
+ ok(JSON.stringify(lk.l1)==='[false,false,false,false,true,true,true]','steps 5, 6 and 7 are greyed out at the start: '+JSON.stringify(lk.l1));
+ ok(JSON.stringify(lk.l2)==='[false,false,false,false,true,true,true]','still greyed out while the data is not confirmed as clean (even with 1 and 2 skipped)');
+ ok(JSON.stringify(lk.l3)==='[false,false,false,false,false,false,false]','all open once steps 1 to 4 are checked or skipped: '+JSON.stringify(lk.l3));
+ // the org site goes on top while the structure is built, even with a single top-level site
+ const og=await p.evaluate(()=>{ S.sheets=[{file:'f.xlsx',name:'Export',headers:['Email','First name','Last name','Site'],rows:[['a@x.com','A','One','Leeds'],['b@x.com','B','Two','Leeds']]}]; S.account=null; S.ctx.sel={id:'1',ac:'A',team:'Acme Corp',owner:'x',status:'P'}; S.topSiteOff=false; S.mapping=profileSheets(); buildPlan(); return {sites:flatSites().map(f=>f.key),u:S.plan.users.map(u=>u.sites)}; });
+ ok(JSON.stringify(og.sites)==='["Acme Corp","Acme Corp > Leeds"]'&&JSON.stringify(og.u[0])==='["Acme Corp > Leeds"]','the organisation site is added on top even when there is one top-level site: '+JSON.stringify(og));
  // request card: waiting-for-input colour, then a green tint once a request is picked or a valid link is typed
  await p.evaluate(()=>{ S.ctx.sel=null; S.ctx.url=''; S.step=0; render(); });
  ok(await p.evaluate(()=>{ const c=document.getElementById('reqcard'); return c.classList.contains('ask')&&!c.classList.contains('done')&&/Needs your input: an onboarding request/.test(c.innerText); }),'no request yet: the card is in the waiting-for-input style');
@@ -103,6 +117,34 @@ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'rules2-')); fs.writeFileSync(pat
  ok(await p.evaluate(()=>document.getElementById('reqcard').classList.contains('done')),'a picked request turns it green');
  await p.evaluate(()=>{ S.ctx.sel=null; render(); });
  ok(await p.evaluate(()=>document.getElementById('reqcard').classList.contains('ask')),'clearing the request puts it back to waiting');
+ // groups above the limit: job titles are not turned into 750 groups unless asked
+ const big=await p.evaluate(()=>{ const H=['Email','First name','Last name','Site','Department','Job title']; const rows=[]; for(let i=0;i<300;i++) rows.push(['p'+i+'@x.com','F'+i,'L'+i,'Leeds','Dept '+(i%5),'Title '+(i%100)+' Operator']);
+   S.sheets=[{file:'f.xlsx',name:'Export',headers:H,rows}]; S.account=null; S.ctx.sel=null; S.groupSource='both'; S.manyGroups={}; S.mapping=profileSheets(); buildPlan();
+   const a={groups:S.plan.groups.length,names:S.plan.groups.map(g=>g.name).sort().join(),scan:S.scan.map(x=>x.id),jobsKept:S.plan.users[0].jobs.length,userGroups:S.plan.users[0].groups.length};
+   S.manyGroups={titles:true}; buildPlan(); a.after=S.plan.groups.length; S.manyGroups={}; return a; });
+ ok(big.groups===5&&big.names==='Dept 0,Dept 1,Dept 2,Dept 3,Dept 4'&&big.scan.includes('jobcap')&&big.jobsKept===1&&big.userGroups===1,'100 job titles are above the limit of 30: only the 5 departments become groups, the titles stay as hints: '+JSON.stringify(big));
+ ok(big.after===105,'"Make all groups anyway" gives the 100 title groups too: '+big.after);
+ // roles already in the account are not listed again as roles to create
+ const rl=await p.evaluate(()=>{ S.sheets=[{file:'f.xlsx',name:'Export',headers:['Email','First name','Last name','Site','Role'],rows:[['a@x.com','A','One','Leeds','Standard'],['b@x.com','B','Two','Leeds','Site Auditor']]}]; S.mapping=profileSheets();
+   S.account={sites:[],groups:[],users:[{email:'z@x.com',username:'z@x.com'}],permissionSets:[{id:'p1',name:'Standard',seats:[],defaultFor:[],emailless:false}],levelNames:{},orgName:''}; S.mode='migration'; S.modeOverride='migration'; buildPlan(); S.step=4; S.cleanOk=true; S.tab='roles'; render();
+   const t=document.body.innerText; return {t,merged:S.plan.roles.filter(r=>r.mergedInto).map(r=>r.name),cards:[...document.querySelectorAll('.card h3.grow')].map(x=>x.innerText.trim())}; });
+ ok(rl.merged.join()==='Standard'&&/1 proposed role already exists in the account/.test(rl.t)&&/Roles to create \(1\)/.test(rl.t),'a role that is an account permission set goes in a collapsed "already exists" box, one role is left to create: '+rl.merged);
+ ok(!rl.cards.some(c=>/^Standard/.test(c))&&rl.cards.some(c=>/^Site Auditor/.test(c)),'no card is made for the existing one: '+JSON.stringify(rl.cards));
+ // merge proposals show the full path
+ const mp=await p.evaluate(()=>{ S.sheets=[{file:'f.xlsx',name:'Export',headers:['Email','First name','Last name','Region','City'],rows:[['a@x.com','A','One','North','Manchester Centre'],['b@x.com','B','Two','North','Manchester Centre'],['c@x.com','C','Three','North','Manchester Central'],['d@x.com','D','Four','South','Bristol']]}]; S.account=null; S.mapping=profileSheets(); S.overrides={}; buildPlan(); S.step=3; S.cleanOk=false; render();
+   return {issue:S.issues.filter(i=>i.type==='merge'&&i.dim==='site').map(i=>[i.from,i.to,(i.fromPath||[]).join(' > '),(i.toPath||[]).join(' > ')]),txt:document.body.innerText.replace(/\s+/g,' ')}; });
+ ok(mp.issue.length===1&&mp.issue[0][2]==='North > Manchester Central'&&mp.issue[0][3]==='North > Manchester Centre','a site merge carries both full paths: '+JSON.stringify(mp.issue));
+ ok(/North › Manchester Central/.test(mp.txt)&&/North › Manchester Centre/.test(mp.txt),'the Clean step shows them as North › Manchester Central');
+ // matches with the account: grouped by type, collapsed, one choice for the whole group
+ const mc=await p.evaluate(()=>{ S.sheets=[{file:'f.xlsx',name:'Export',headers:['Email','First name','Last name','Region','Site'],rows:[['a@x.com','A','One','North','Lyon Sud'],['b@x.com','B','Two','North','Paris Nord'],['c@x.com','C','Three','North','Rome Centro'],['d@x.com','D','Four','North','Madrid']]}]; S.mapping=profileSheets();
+   S.account={sites:[{id:'s1',name:'Lyon Sud',path:['Other','Lyon Sud'],label:'location',members:0,ancestors:[]},{id:'s2',name:'Paris North',path:['Other','Paris North'],label:'location',members:0,ancestors:[]},{id:'s3',name:'Rome Center',path:['Other','Rome Center'],label:'location',members:0,ancestors:[]},{id:'s4',name:'Other',path:['Other'],label:'region',members:0,ancestors:[]}],groups:[],users:[],permissionSets:[],levelNames:{},orgName:''};
+   S.mode='migration'; S.modeOverride='migration'; S.mkOpen={}; buildPlan(); S.step=4; S.cleanOk=true; S.tab='sites'; render();
+   const ds=[...document.querySelectorAll('details[data-mk]')]; return {kinds:ds.map(d=>d.dataset.mk+':'+d.open),btns:[...document.querySelectorAll('[data-act^=smatch][data-act$=all]')].map(b=>b.dataset.act+':'+b.dataset.k)}; });
+ ok(mc.kinds.length>=1&&mc.kinds.every(k=>/:false$/.test(k)),'matches are grouped by type and collapsed: '+JSON.stringify(mc.kinds));
+ ok(mc.btns.some(b=>/^smatchuseall/.test(b)),'each group has choices that apply to all of it: '+JSON.stringify(mc.btns));
+ await p.evaluate(()=>{ document.querySelector('[data-act=smatchrenameall]').click(); });
+ const ren=await p.evaluate(()=>(S.siteChanges||[]).filter(c=>c.type==='rename').length); const exp=await p.evaluate(()=>siteMatchFindings().filter(f=>f.kind==='similar').length);
+ ok(ren===exp&&ren>=2,'one click on "Rename the account\'s sites" planned a rename for every similar match ('+ren+'/'+exp+')');
  ok(errs.length===0,'no page errors '+errs.join(' | '));
  await b.close(); console.log(fails?fails+' FAILED':'ALL PASSED'); process.exit(fails?1:0);
 })();
