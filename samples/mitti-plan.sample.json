@@ -1,0 +1,154 @@
+{
+  "schema": "mitti-onboarding-plan/1",
+  "generatedAt": "2026-11-30T12:00:00.000Z",
+  "mode": "new",
+  "customer": "Sample Co (anonymised)",
+  "apiBase": "https://api.mitti.com",
+  "decisions": {
+    "sites": "",
+    "groups": "",
+    "roles": "",
+    "users": ""
+  },
+  "sites": [
+    {
+      "path": [
+        "Germany"
+      ],
+      "description": "",
+      "status": "new",
+      "metaLabel": "area",
+      "level": 4
+    },
+    {
+      "path": [
+        "Germany",
+        "Hamburg"
+      ],
+      "description": "",
+      "status": "new",
+      "metaLabel": "location",
+      "level": 5
+    },
+    {
+      "path": [
+        "USA"
+      ],
+      "description": "",
+      "status": "exists"
+    },
+    {
+      "path": [
+        "USA",
+        "California"
+      ],
+      "description": "",
+      "status": "exists"
+    },
+    {
+      "path": [
+        "USA",
+        "California",
+        "Runner Test Depot"
+      ],
+      "description": "Created by the runner test",
+      "status": "new"
+    }
+  ],
+  "groups": [
+    {
+      "name": "Maintenance",
+      "description": "Maintenance and repair teams",
+      "status": "new"
+    },
+    {
+      "name": "Quality",
+      "description": "Quality team",
+      "status": "exists"
+    }
+  ],
+  "roles": [
+    {
+      "name": "Site Supervisor",
+      "description": "Supervises a site",
+      "permissions": [
+        "PERMISSION_TYPE_VIEW_USERS"
+      ],
+      "roleId": ""
+    }
+  ],
+  "seats": {
+    "names": {
+      "PREMIUM": "Full",
+      "LITE": "Lite",
+      "COLLABORATOR": "Collaborator"
+    },
+    "permissionSetByseat": {
+      "PREMIUM": "Standard",
+      "LITE": "Basic",
+      "COLLABORATOR": "Guest",
+      "EMAILLESS": "Guest"
+    }
+  },
+  "users": [
+    {
+      "username": "runner-test-001@example.com",
+      "emailless": false,
+      "first": "Alex",
+      "last": "Sample",
+      "seat": "SUBSCRIPTION_SEAT_TYPE_COLLABORATOR",
+      "timezone": "Europe/Berlin",
+      "existing": false,
+      "groups": [
+        "Maintenance"
+      ],
+      "sites": [
+        "Germany > Hamburg"
+      ],
+      "roles": [
+        "Site Supervisor"
+      ],
+      "existingGroups": [],
+      "existingSites": []
+    },
+    {
+      "username": "runner-test-002@example.com",
+      "emailless": false,
+      "first": "Sam",
+      "last": "Sample",
+      "seat": "SUBSCRIPTION_SEAT_TYPE_PREMIUM",
+      "timezone": "Europe/London",
+      "existing": false,
+      "groups": [
+        "Quality"
+      ],
+      "sites": [
+        "USA > California > Runner Test Depot"
+      ],
+      "roles": [],
+      "existingGroups": [],
+      "existingSites": []
+    },
+    {
+      "username": "rt003",
+      "emailless": true,
+      "first": "Emile",
+      "last": "Matricule",
+      "seat": "SUBSCRIPTION_SEAT_TYPE_COLLABORATOR",
+      "timezone": "Europe/Berlin",
+      "existing": false,
+      "groups": [
+        "Maintenance"
+      ],
+      "sites": [
+        "Germany"
+      ],
+      "roles": [],
+      "existingGroups": [],
+      "existingSites": []
+    }
+  ],
+  "options": {
+    "sendEmail": false
+  }
+}

@@ -1,0 +1,7 @@
+state*.json
+report*.json
+role-assignments-manual.csv
+.env
+.env.*
+*.token
+node_modules/

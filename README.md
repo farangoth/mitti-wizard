@@ -1,0 +1,85 @@
+# Mitti onboarding wizard and plan runner
+
+Turns a customer's user file (Excel or CSV) into a clean structure of **sites, groups, roles and users** for a Mitti account, then applies it through the Mitti API, with a human confirmation before anything is written.
+
+| Part | What it is |
+|---|---|
+| `docs/mitti-onboarding-wizard.html` | The wizard: a single-page app published as a Claude artifact. Reads the file, cleans it, proposes the structure, explains the plan. It never calls Mitti itself. |
+| `runner.mjs` | Applies a `mitti-plan.json` to an account. One file, Node 18+, no dependencies. Read-only unless `--confirm`. |
+| `bridge.mjs` | Glue between the wizard page and the runner (documents saved in the page database, approval check, token injection). |
+| `docs/runbook.md` | The procedure Claude follows when the page asks it to read the account, check a plan or apply it. |
+| `docs/handoff.md` | Original design and rules for the runner. |
+| `test/` | Offline tests (mock Mitti server) and browser tests (Playwright). |
+| `samples/` | A small sample plan. |
+
+## Quick start
+
+```bash
+npm test                 # offline: runner, wizard engine, bridge, headers, matcher (mock server, no network)
+npm run test:e2e         # browser suites (needs Playwright)
+
+# terminal route: read-only dry run, then the real run
+MITTI_TOKEN=... node runner.mjs --plan mitti-plan.json
+MITTI_TOKEN=... node runner.mjs --plan mitti-plan.json --confirm [--ack-seats N]
+```
+
+`MITTI_TOKEN` comes only from the environment. It is scrubbed from every output, report and state file.
+
+## How the wizard works
+
+1. **Context**: pick the active Salesforce onboarding request (list after 3 characters); Gong, Confluence and Glean are searched for context.
+2. **Account**: read the existing account (organisation name, sites, groups, users, permission sets) through the token bridge.
+3. **File**: upload. Headers are read in English, French, Spanish, German and Portuguese (plurals, combined names). Sheets with identical headers share one column map.
+4. **Clean**: a file check lists what the file contains with a one-line resolution each (all-sites markers, more than 30 groups with a repeated pattern, one top site named after the organisation, shared sheet maps). Similar names are decided here; each decision collapses and shows what was chosen.
+5. **Structure**: sites in five level bands named as in the account, groups, roles, people. A details pane shows source, similar sites and actions; migrations start with a matching card.
+6. **Review**: executive summary (from/to for a migration, what each level is for on a new account), checks, seats.
+7. **Upload**: dry run, then the page's **Apply** button is the confirmation.
+
+Claude's side chat proposes changes in a pane with Apply and Reject buttons; nothing changes before Apply.
+
+## Token bridge (default route)
+
+The page saves the token and plan in the artifact's private database and sends a comment to Claude, who runs `runner.mjs` in the session through `bridge.mjs` (see `docs/runbook.md`). Claude first writes a dry-run result; the Apply button is enabled only while that result matches the current plan; `bridge.mjs check-approval` re-checks the approval before any write. The token is forgotten once the account is loaded.
+
+Commands: `snapshot-docs`, `assemble-plan`, `result-doc`, `apply-doc`, `check-approval`, `with-token`.
+
+## Runner
+
+- Add-only and idempotent by default: sites are matched by name path, groups by name, users by username. Nothing is removed or renamed.
+- `--stages sites,groups,users,roles` (default). Optional stages, off unless named:
+  - `restructure`: rename or move existing sites (plan field `changes`). Refused for a site with custom field values; a moved site is matched, not created twice.
+  - `removeold`: people the file puts on other sites lose their old **direct** site memberships. A parent or child of a planned site, inherited access and people not in the plan are never touched. The dry run lists who loses what.
+- `--ack-seats N` is required when validation flags paid seats; N must be at least the number shown.
+- `--state state.json` makes a run resumable (refused for another plan or host).
+- Roles are assigned only when the plan carries a `roleId`; otherwise `role-assignments-manual.csv` is written.
+
+## Matching rules
+
+One name matcher serves sites, groups and roles. A typo, accent, plural, translation (EN FR ES PT DE) or abbreviation of the same word matches; a different whole word never does ("Sales Ops" = "Sales Operations", not "Sales Managers"; "Depot 1" is not "Depot 2"). Typos are merged for you; translations and abbreviations are proposed. Roles matching an existing permission set are merged.
+
+## Levels
+
+Mitti's ladder is country, state, region, area, location (level 1 to 5); an account can rename them. Work is recorded at level 5 only, levels cannot be skipped, and a site's level cannot change once it exists. New top-level sites get the level that puts their deepest site on level 5; the plan carries each site's `metaLabel`.
+
+## Verified against the real API (sandbox)
+
+| Item | Result |
+|---|---|
+| Structures search | Body `{ structure_type: { system_structure_type: "SYSTEM_STRUCTURE_TYPE_SITE" }, params: { query, page: { page_size <= 100 } } }`. Plain string or page size 200 returns 400. Results carry `structure_uuid`, `parent`, `ancestors`, `is_dynamic`. |
+| Create site / group | `structure_type_id` must be the type **UUID**; read it from an existing structure's `/metadata` (or `--site-type-id`, `--group-type-id`). |
+| Site hierarchy | A root defaults to the lowest level and cannot have children: create roots with children using `meta_label`. Children get their level automatically. |
+| Required custom fields | Block creation unless they have a default. The runner checks `fields/list` first. |
+| **User references** | **`groups: { add: [{ id }] }` and `sites: { add: [{ id }] }`.** The documented `add_references` is silently ignored. |
+| Upsert response | `operation` is an object (`{ action, status }`). |
+| Seats | Billing shows as a per-user INFO `REASON_SEAT_LIMIT_REACHED`. The runner counts these and requires `--ack-seats`. |
+| Email-less users | Need a password with 3 of 4 character classes (`MITTI_EMAILLESS_PASSWORD`). Validation accepted; the write was not run. |
+| Organisation name | `GET /share/connections` returns the organisation (`type: organisation`). |
+| Rename a site | `PUT /structures/v1/structures/{id}` with `name`, `description`, `fields` (full replacement). |
+| Move a site | `POST /structures/v1/structures/{id}/move` with `new_parent_id`. Descendants move with it. |
+| Direct members | `POST /structures/v1/structures/{id}/members/list` (`structure_membership.user_id`); remove with `.../members/remove` (`user_ids`, max 100). |
+| Rule-based groups | Read-only: a structure reports `is_dynamic` and `membership_rule`; create has no rule fields. Rules are set in the web app. |
+| Scoped roles | `POST /permissions/v1/roles` returns 403 where scoped roles are not enabled. |
+
+## Not verified
+
+Role assignment (`/structures/v1/roles/{id}/members`), email-less user write, upsert job endpoints, and a live rejection of a move that breaks a level rule (tested on the mock only).

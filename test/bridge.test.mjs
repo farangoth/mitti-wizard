@@ -1,0 +1,78 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync, readFileSync, readdirSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { createHash } from 'node:crypto';
+
+const BRIDGE = resolve('bridge.mjs');
+const run = (args, opts = {}) => spawnSync('node', [BRIDGE, ...args], { encoding: 'utf8', ...opts });
+const tmp = () => mkdtempSync(join(tmpdir(), 'bridge-'));
+const sha = (s) => createHash('sha256').update(s, 'utf8').digest('hex');
+
+test('snapshot-docs chunks by size and writes snap-meta', () => {
+  const d = tmp(); const snap = join(d, 'snap.json');
+  const users = Array.from({ length: 3000 }, (_, i) => ({ id: 'u' + i, email: `user${i}@example.com`, username: `user${i}@example.com`, first: 'A', last: 'B', seat: 'S', status: 'x' }));
+  writeFileSync(snap, JSON.stringify({ orgId: 'o', host: 'h', typeIds: { site: 't' }, rootLabels: ['country'], sites: [{ id: 's', name: 'S', path: ['S'] }], groups: [{ id: 'g', name: 'G' }], users, permissionSets: [{ id: 'p', name: 'Guest' }] }));
+  const out = join(d, 'docs'); const r = run(['snapshot-docs', '--snapshot', snap, '--out-dir', out, '--req-id', 'r1']);
+  assert.equal(r.status, 0, r.stderr);
+  const meta = JSON.parse(readFileSync(join(out, 'snap-meta.json'), 'utf8'));
+  assert.equal(meta.reqId, 'r1'); assert.equal(meta.counts.users, 3000); assert.ok(meta.userChunks > 1);
+  let total = 0;
+  for (let i = 0; i < meta.userChunks; i++) { const t = readFileSync(join(out, `snap-users-${i}.json`), 'utf8'); assert.ok(t.length < 200000); total += JSON.parse(t).users.length; }
+  assert.equal(total, 3000);
+});
+
+test('assemble-plan rebuilds the exact text and rejects a tampered chunk', () => {
+  const d = tmp(); const text = JSON.stringify({ schema: 'mitti-onboarding-plan/1', users: Array.from({ length: 50 }, (_, i) => ({ username: 'é' + i })) }, null, 1);
+  const chunks = text.match(/[\s\S]{1,500}/g);
+  const dir = join(d, 'handoff'); mkdirSync(dir);
+  writeFileSync(join(dir, 'plan-meta.json'), JSON.stringify({ data: { sha256: sha(text), chunks: chunks.length } })); // wrapped, as ArtifactData out_dir may write it
+  chunks.forEach((t, i) => writeFileSync(join(dir, `plan-${i}.json`), JSON.stringify({ i, text: t })));
+  const out = join(d, 'plan.json'); const ok = run(['assemble-plan', '--in-dir', d, '--out', out]);
+  assert.equal(ok.status, 0, ok.stderr); assert.equal(readFileSync(out, 'utf8'), text);
+  writeFileSync(join(dir, 'plan-1.json'), JSON.stringify({ i: 1, text: 'tampered' }));
+  const bad = run(['assemble-plan', '--in-dir', d, '--out', join(d, 'x.json')]);
+  assert.equal(bad.status, 3); assert.match(bad.stderr, /does not match/);
+});
+
+test('result-doc and apply-doc summarise a runner report', () => {
+  const d = tmp(); const rep = join(d, 'report.json');
+  writeFileSync(rep, JSON.stringify({ problems: [], errors: [], warnings: ['w'], seat: { flags: [{}, {}] }, created: { sites: 2, groups: 1, users: 1 }, updated: { users: 0 }, roleAssignments: 0, skipped: [], summary: { host: 'https://api.mitti.com', org: 'o', stages: ['sites'], counts: { sites: { plan: 2, exists: 0, create: 2 } }, fullSeatNew: 1, extraSeats: 2 } }));
+  const r = run(['result-doc', '--report', rep, '--req-id', 'r1', '--plan-sha', 'abc', '--out', join(d, 'res.json')]);
+  assert.equal(r.status, 0, r.stderr);
+  const res = JSON.parse(readFileSync(join(d, 'res.json'), 'utf8'));
+  assert.equal(res.ok, true); assert.equal(res.extraSeats, 2); assert.equal(res.seatFlags, 2); assert.equal(res.planSha, 'abc'); assert.match(res.resultId, /^[0-9a-f]{12}$/);
+  const a = run(['apply-doc', '--report', rep, '--result-id', res.resultId, '--out', join(d, 'ap.json')]);
+  assert.equal(a.status, 0, a.stderr); assert.deepEqual(JSON.parse(readFileSync(join(d, 'ap.json'), 'utf8')).created, { sites: 2, groups: 1, users: 1 });
+  writeFileSync(rep, JSON.stringify({ problems: ['a group is named after a site'], errors: [], summary: {} }));
+  run(['result-doc', '--report', rep, '--req-id', 'r1', '--plan-sha', 'abc', '--out', join(d, 'res2.json')]);
+  assert.equal(JSON.parse(readFileSync(join(d, 'res2.json'), 'utf8')).ok, false, 'problems make the result not ok');
+});
+
+test('check-approval: only a matching approve for this exact result passes', () => {
+  const d = tmp();
+  const w = (n, o) => { writeFileSync(join(d, n), JSON.stringify(o)); return join(d, n); };
+  const res = w('res.json', { ok: true, resultId: 'R1', planSha: 'S1', extraSeats: 2, stages: ['sites', 'groups', 'users', 'roles'] });
+  const meta = w('meta.json', { sha256: 'S1', stages: 'sites,groups,users,roles' });
+  const good = run(['check-approval', '--approve', w('a1.json', { resultId: 'R1', pageSha: 'S1', ackSeats: 2, stages: 'sites,groups,users,roles' }), '--result', res, '--plan-meta', meta]);
+  assert.equal(good.status, 0); assert.match(good.stdout, /APPROVED ACK_SEATS=2/);
+  for (const [name, ap] of [['wrong result', { resultId: 'R0', pageSha: 'S1', ackSeats: 2 }], ['wrong plan', { resultId: 'R1', pageSha: 'S0', ackSeats: 2 }], ['wrong seats', { resultId: 'R1', pageSha: 'S1', ackSeats: 0, stages: 'sites,groups,users,roles' }], ['wider scope than the dry run', { resultId: 'R1', pageSha: 'S1', ackSeats: 2, stages: 'sites,groups' }], ['no scope', { resultId: 'R1', pageSha: 'S1', ackSeats: 2 }]]) {
+    const r = run(['check-approval', '--approve', w('a.json', ap), '--result', res, '--plan-meta', meta]);
+    assert.equal(r.status, 3, name); assert.match(r.stderr, /NOT APPROVED/, name);
+  }
+  const changed = run(['check-approval', '--approve', w('a2.json', { resultId: 'R1', pageSha: 'S1', ackSeats: 2, stages: 'sites,groups,users,roles' }), '--result', res, '--plan-meta', w('m2.json', { sha256: 'S9', stages: 'sites,groups,users,roles' })]);
+  assert.equal(changed.status, 3); assert.match(changed.stderr, /plan changed/);
+  const notOk = run(['check-approval', '--approve', w('a3.json', { resultId: 'R1', pageSha: 'S1', ackSeats: 2, stages: 'sites,groups,users,roles' }), '--result', w('r2.json', { ok: false, resultId: 'R1', planSha: 'S1', extraSeats: 2, stages: ['sites'] }), '--plan-meta', meta]);
+  assert.equal(notOk.status, 3);
+});
+
+test('with-token injects MITTI_TOKEN for the child and never prints it', () => {
+  const d = tmp(); const TOKEN = 'scapi_' + 'x'.repeat(40) + '-SECRET';
+  const sec = join(d, 'secret.json'); writeFileSync(sec, JSON.stringify({ data: { token: TOKEN, hint: 'CRET' } }));
+  const r = run(['with-token', '--secret', sec, '--', 'node', '-e', 'console.log("len="+process.env.MITTI_TOKEN.length, "startsWith="+process.env.MITTI_TOKEN.startsWith("scapi_"))']);
+  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /len=53 startsWith=true/);
+  assert.ok(!(r.stdout + r.stderr).includes(TOKEN));
+  const none = run(['with-token', '--secret', sec]); assert.notEqual(none.status, 0);
+});

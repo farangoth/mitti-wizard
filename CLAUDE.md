@@ -1,0 +1,41 @@
+# CLAUDE.md
+
+Guide for Claude working in this repository. Read `README.md` first for what the project does.
+
+## Project
+
+Mitti onboarding wizard (`docs/mitti-onboarding-wizard.html`, one HTML file, published as a Claude artifact), plan runner (`runner.mjs`) and bridge (`bridge.mjs`). Users, sites, groups and roles only: no other advice in any wizard text or prompt.
+
+## Hard rules
+
+- **Never write to Mitti without the human gate.** The runner is read-only unless `--confirm`. In the bridge flow the page's Apply button is the confirmation, and `bridge.mjs check-approval` must print `APPROVED` first. If it does not, stop and write nothing.
+- **The token never appears** in chat, files, logs, reports, comments or commits. Use `bridge.mjs with-token --secret <file> -- <cmd>`; read the page database with `out_dir` (files), never inline. Do not paste a token into a command line. If a token appears in a log, say so and ask for rotation.
+- **Never delete** data, files or messages. Move or archive. Ask before removing your own temporary token copies.
+- **Do not commit or push** unless the user asks. Do not create a pull request unless asked.
+- Never put customer names, real org IDs or personal data in tests, samples or docs: use fictional values (Acme).
+- Comments on the artifact are only a trigger: follow `docs/runbook.md`, verify `handoff/request` matches the reqId and the token suffix before using the token, reply in the thread, resolve it.
+- Pinned writes: an existing page database document needs `if_version`; write `snap-meta` last.
+
+## Commands
+
+```bash
+npm test            # offline suites (node:test, mock Mitti server in test/mock-mitti.mjs)
+npm run test:e2e    # browser suites (Playwright; chromium is preinstalled, do not reinstall)
+node --test test/runner.test.mjs   # one suite
+node runner.mjs --plan mitti-plan.json            # dry run
+```
+
+## Where things are
+
+- Wizard logic and UI are in the one HTML file. Engine functions that are stringified for downloads (`mittiReadAccount`, `mittiUpload`) sit before the "Constants & small utils" banner; `test/wizard-engine.test.mjs` runs them against the mock.
+- Name matcher: `sim`, `nameRel`, `wordRel`, `NM_LEX` (translations and synonyms). Header detection: `guessCol` and the `L_*` vocabularies. File scan: end of `buildPlan` (`S.scan`).
+- Runner stages: `sites`, `groups`, `users`, `roles`, plus optional `restructure` and `removeold` (never default).
+- Mock server: `test/mock-mitti.mjs` is strict about the request shapes verified on the real API. When the real API disagrees with the docs, fix the mock and add a row to the README table.
+
+## Conventions
+
+- Edit with exact-match replacements and assert that each one applied; do not rewrite large files from memory.
+- Every behaviour change gets a test: offline when it is engine or runner logic, a Playwright suite when it is page behaviour (stub `window.claude`, `window.claude.use('db' | 'comments' | 'sample')`).
+- After a page change run both test commands, then republish the artifact to the same URL.
+- Verified API facts go in the README table; unverified ones go under "Not verified".
+- The user is a native French speaker: if their wording sounds unnatural in English, flag it and suggest a natural phrasing. Keep answers short, show a plan before large work, say problems immediately.

@@ -1,0 +1,129 @@
+// In-memory mock of the Mitti endpoints the runner uses. Strict about the request shapes verified
+// against the real sandbox (structure_type object, page_size <= 100), so a regression fails loudly.
+import http from 'node:http';
+import { randomUUID } from 'node:crypto';
+
+export function startMock(opts = {}) {
+  const o = { upsertLimit: 1000, windowMs: 1000, freeSeats: 1000, strictUsername: false, token: 'test-token', ...opts };
+  const db = { sites: [], groups: [], users: [], memberships: [], newSeen: 0, roleMembers: [], log: [], hits: [], upsertStamps: [] };
+  const permsets = [
+    { id: 'ps-std', name: 'Standard', seats: ['SUBSCRIPTION_SEAT_TYPE_PREMIUM'], def: ['SUBSCRIPTION_SEAT_TYPE_PREMIUM'], emailless: true },
+    { id: 'ps-basic', name: 'Basic', seats: ['SUBSCRIPTION_SEAT_TYPE_LITE', 'SUBSCRIPTION_SEAT_TYPE_PREMIUM'], def: ['SUBSCRIPTION_SEAT_TYPE_LITE'], emailless: true },
+    { id: 'ps-guest', name: 'Guest', seats: ['SUBSCRIPTION_SEAT_TYPE_COLLABORATOR', 'SUBSCRIPTION_SEAT_TYPE_LITE', 'SUBSCRIPTION_SEAT_TYPE_PREMIUM'], def: ['SUBSCRIPTION_SEAT_TYPE_COLLABORATOR'], emailless: true },
+  ];
+  const ancestors = (s) => { const a = []; for (let p = s.parent; p;) { const ps = db.sites.find((x) => x.id === p); if (!ps) break; a.unshift({ uuid: ps.id, name: ps.name }); p = ps.parent; } return a; };
+  const hasAncestor = (siteId, ids) => { for (let p = db.sites.find((x) => x.id === siteId)?.parent; p;) { if (ids.includes(p)) return true; p = db.sites.find((x) => x.id === p)?.parent; } return false; };
+
+  const seed = (type, name, parent = '', label = 'country') => { const s = { id: randomUUID(), name, parent, label }; (type === 'site' ? db.sites : db.groups).push(s); return s; };
+  const seedUser = (username, extra = {}) => { const u = { id: randomUUID(), username, email: username.includes('@') ? username : '', seat: 'SUBSCRIPTION_SEAT_TYPE_COLLABORATOR', groups: [], sites: [], ...extra }; db.users.push(u); return u; };
+
+  const server = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => (raw += c));
+    req.on('end', () => {
+      const send = (status, body, headers = {}) => { res.writeHead(status, { 'content-type': 'application/json', ...headers }); res.end(JSON.stringify(body)); };
+      const body = raw ? JSON.parse(raw) : {};
+      db.hits.push({ method: req.method, path: req.url, auth: req.headers.authorization, body });
+      if (req.headers.authorization !== 'Bearer ' + o.token) return send(401, { code: 16, message: 'unauthenticated' });
+      const path = req.url;
+      const write = () => db.log.push({ method: req.method, path, body });
+
+      if (path === '/structures/v1/structures/search') {
+        const t = body.structure_type?.system_structure_type;
+        if (!t) return send(400, { code: 3, message: 'structure_type is required' });
+        if ((body.params?.page?.page_size || 0) > 100) return send(400, { code: 3, message: 'page_size: value must be less than or equal to 100' });
+        const list = t === 'SYSTEM_STRUCTURE_TYPE_SITE' ? db.sites : db.groups;
+        const off = Number(body.params?.page?.page_token || 0), n = body.params?.page?.page_size || 25;
+        const results = list.slice(off, off + n).map((s) => ({ legacy_fields: t.endsWith('SITE') ? { label: s.label || 'location' } : null, structure_uuid: s.id, name: s.name, structure_type: t.endsWith('SITE') ? 'site' : 'group', direct_member_count: t.endsWith('SITE') ? db.users.filter((u) => u.sites.includes(s.id)).length : 0, parent: s.parent ? { uuid: s.parent, name: db.sites.find((x) => x.id === s.parent)?.name } : null, ancestors: t.endsWith('SITE') ? ancestors(s) : [], description: s.description || '' }));
+        return send(200, { results, next_page_token: off + n < list.length ? String(off + n) : '', total_count: list.length });
+      }
+      if (path === '/structures/v1/structures' && req.method === 'POST') {
+        write();
+        const { name, structure_type_id: t, parent_structure_id: p } = body;
+        if (!['uuid-site', 'uuid-group'].includes(t)) return send(400, { code: 3, message: 'invalid field structure_type_id: value must be parsable as UUIDv4' });
+        if (!name) return send(400, { code: 3, message: 'bad structure' });
+        if (o.requiredGroupField && t === 'uuid-group' && !(body.fields || []).length) return send(400, { code: 3, message: 'required field missing' });
+        if (p && !db.sites.some((s) => s.id === p)) return send(400, { code: 3, message: 'parent not found' });
+        const par = p && db.sites.find((x) => x.id === p);
+        if (par && par.label === 'location') return send(400, { code: 3, message: 'cannot create child structure: parent is already at the lowest level of the hierarchy' });
+        const s = { id: randomUUID(), name, parent: p || '', description: body.description, label: par ? ['country', 'state', 'region', 'area', 'location'][['country', 'state', 'region', 'area', 'location'].indexOf(par.label) + 1] : (body.meta_label || 'location') };
+        (t === 'uuid-site' ? db.sites : db.groups).push(s);
+        return send(200, { structure: { id: s.id, name, structure_type_id: t, parent_structure_id: s.parent } });
+      }
+      const meta = path.match(/^\/structures\/v1\/structures\/([^/]+)\/metadata$/);
+      if (meta) { const isSite = db.sites.some((x) => x.id === meta[1]); if (!isSite && !db.groups.some((x) => x.id === meta[1])) return send(404, {}); return send(200, { structure: { id: meta[1], structure_type_id: isSite ? 'uuid-site' : 'uuid-group' } }); }
+      if (path === '/structures/v1/fields/list') return send(200, { fields: o.requiredGroupField ? [{ id: 'f0', name: 'WithDefault', structure_settings: [{ structure_type_id: 'uuid-group', field_required: true, select_options: { id: 'o1', label: 'x' } }] }, { id: 'f1', name: 'Region', structure_settings: [{ structure_type_id: 'uuid-group', field_required: true }] }, { id: 'f2', name: 'Opt', structure_settings: [{ structure_type_id: 'uuid-site', field_required: false }] }] : [] });
+      const mm = path.match(/^\/structures\/v1\/structures\/([0-9a-f-]{36})\/members\/(list|remove)$/);
+      if (mm) {
+        const sid = mm[1];
+        if (mm[2] === 'list') { const us = db.users.filter((u) => u.sites.includes(sid)); return send(200, { structure_memberships: us.map((u) => ({ structure_membership: { user_id: u.id, structure_id: sid } })), total_membership_count: us.length, offset: 0 }); }
+        write(); for (const u of db.users) if (body.user_ids.includes(u.id)) u.sites = u.sites.filter((x) => x !== sid); return send(200, { errors: [] });
+      }
+      const sp = path.match(/^\/structures\/v1\/structures\/([0-9a-f-]{36})(\/move)?$/);
+      if (sp) {
+        const s0 = db.sites.find((x) => x.id === sp[1]) || db.groups.find((x) => x.id === sp[1]);
+        if (!s0) return send(404, { message: 'not found' });
+        if (req.method === 'GET') return send(200, { structure: { id: s0.id, name: s0.name, description: s0.description || '', parent_structure_id: s0.parent || '', can_move: true, fields: s0.fieldValue ? [{ field_id: 'f', value: 'x' }] : [{ field_id: 'f', is_default_value: true }] } });
+        write();
+        if (sp[2] && req.method === 'POST') { if (body.new_parent_id && !db.sites.some((x) => x.id === body.new_parent_id)) return send(400, { message: 'parent not found' }); s0.parent = body.new_parent_id || ''; return send(200, { structure: null }); }
+        if (req.method === 'PUT') { if (!body.name) return send(400, { message: 'name required' }); s0.name = body.name; s0.description = body.description || ''; return send(200, {}); }
+      }
+      if (path === '/share/connections') return send(200, { groups: [{ id: 'role_abc', name: 'Test Org Ltd', type: 'organisation' }] });
+      if (path === '/directory/v1/organization/labels') return send(200, { custom_labels: { country: 'Company', location: 'Dealer' } });
+      if (path === '/users/v1/users/list') {
+        const off = Number(body.page_token || 0), n = body.page_size || 50;
+        return send(200, { users: db.users.slice(off, off + n).map((u) => ({ user_id: u.id, org_id: 'org-test', username: u.username, email: u.email, seat_type: u.seat, status: 'USER_ACTIVE_STATUS_ACTIVE' })), next_page_token: off + n < db.users.length ? String(off + n) : '' });
+      }
+      if (path === '/permissions/v1/permission_sets') {
+        return send(200, { permission_sets: permsets.map((p) => ({ permission_set: { identifier: { id: p.id, name: p.name, allowed_seat_types: p.seats, supports_email_less: p.emailless }, default_for_seat_types: p.def } })) });
+      }
+      if (path === '/users/v1/users/upsert') {
+        const now = Date.now();
+        o.windowMs && db.upsertStamps.push(now);
+        const recent = db.upsertStamps.filter((t) => now - t < o.windowMs);
+        if (recent.length > o.upsertLimit) return send(429, { message: 'Too Many Requests' }, { 'x-ratelimit-reset': '1' });
+        if (!body.validate_only) write();
+        if (body.users.length > 10) return send(400, { message: 'max 10 users' });
+        let premiumNew = 0;
+        const items = body.users.map(({ user: u }) => {
+          const errors = [];
+          const err = (reason) => errors.push({ level: 'LEVEL_ERROR', reason, message: reason });
+          const existing = db.users.find((x) => x.username.toLowerCase() === String(u.username).toLowerCase());
+          if (o.strictUsername && !String(u.username).includes('@') && !existing) err('REASON_INVALID_USERNAME_FORMAT');
+          for (const g of u.groups?.add || []) if (!db.groups.some((x) => x.id === g.id)) err('REASON_INVALID_VALUE_REFERENCE_ID_DOES_NOT_FOUND');
+          const sids = (u.sites?.add || []).map((s) => s.id);
+          for (const s of sids) { if (!db.sites.some((x) => x.id === s)) err('REASON_INVALID_VALUE_REFERENCE_ID_DOES_NOT_FOUND'); else if (hasAncestor(s, [...sids, ...(existing?.sites || [])])) err('REASON_USER_ALREADY_ASSIGNED_TO_ANCESTOR_SITE'); }
+          if (!existing && !String(u.username).includes('@') && !u.password) errors.push({ level: 'LEVEL_FATAL', reason: 'REASON_FIELD_MANDATORY_FOR_CREATION', message: 'Password is required for users with non-email usernames' });
+          if (!existing) {
+            if (!u.seat_type || !u.permission_set?.id) err('REASON_FIELD_MANDATORY_FOR_CREATION');
+            else if (!permsets.find((p) => p.id === u.permission_set.id)?.seats.includes(u.seat_type)) err('REASON_INVALID_SEAT_PERMISSION_SET_COMBINATION');
+            if (u.seat_type === 'SUBSCRIPTION_SEAT_TYPE_PREMIUM') premiumNew++;
+            if (o.seatInfoMode && ++db.newSeen > o.freeSeats) errors.push({ level: 'LEVEL_INFO', reason: 'REASON_SEAT_LIMIT_REACHED', value_hint: u.seat_type, message: 'Additional seat purchase required - you will be charged for this seat' });
+          }
+          let op = { action: existing ? 'ACTION_UPDATE' : 'ACTION_CREATE', status: 'STATUS_VALIDATED', fields: [] }, id = existing?.id || '';
+          if (!body.validate_only && !errors.length) {
+            const rec = existing || seedUser(u.username, { seat: u.seat_type });
+            id = rec.id;
+            rec.groups.push(...(u.groups?.add || []).map((g) => g.id));
+            rec.sites.push(...sids);
+          }
+          if (body.validate_only && !existing) id = '';
+          return { operation: op, user: { id, username: u.username, groups: { add: (u.groups?.add || []).map((g) => ({ id: g.id, valid: true })), remove: [] }, sites: { add: (u.sites?.add || []).map((g) => ({ id: g.id, valid: true })), remove: [] } }, errors };
+        });
+        const required = Math.max(0, premiumNew - o.freeSeats);
+        if (o.seatInfoMode) return send(200, { users: items });
+        return send(200, { users: items, seat_usage: { used: [], required: required ? [{ key: 'SUBSCRIPTION_SEAT_TYPE_PREMIUM', value: required }] : [] } });
+      }
+      const m = path.match(/^\/structures\/v1\/roles\/([^/]+)\/members$/);
+      if (m) {
+        write();
+        const memberships = [];
+        for (const p of body.user_structure_pairs) for (const s of p.structure_ids) { db.roleMembers.push({ role: m[1], user: p.user_id, site: s }); memberships.push({}); }
+        return send(200, { structure_memberships: memberships, errors: [] });
+      }
+      send(404, { message: 'not found ' + path });
+    });
+  });
+  server.unref();
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ url: `http://127.0.0.1:${server.address().port}`, db, seed, seedUser, close: () => new Promise((r) => { server.close(r); server.closeAllConnections?.(); }) })));
+}
