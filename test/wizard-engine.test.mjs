@@ -79,3 +79,18 @@ test('mittiUpload: a new top-level site is created at its planned level (the dee
   assert.equal(m.db.sites.find((s) => s.name === 'Madrid').label, 'location');
   await m.close();
 });
+
+test('B7: a role on more than 10 sites becomes several pairs of 10, and a user is never twice in one request', async () => {
+  const m = await startMock({ token: TOKEN });
+  const keys = Array.from({ length: 25 }, (_, i) => 's:r' + i);
+  const sites = [{ key: 's:fr', name: 'France', description: '', parentKey: '', existingId: '' }, ...keys.map((k, i) => ({ key: k, name: 'Site ' + i, description: '', parentKey: 's:fr', existingId: '' }))];
+  const u = { ...plan().users[0], siteKeys: keys, roles: [{ roleId: 'role-1', siteKeys: keys }] };
+  const rep = await mittiUpload(plan({ sites, users: [u] }), apiFor(m.url), log, { mode: 'write' });
+  assert.deepEqual(rep.errors, []);
+  const reqs = m.db.hits.filter((h) => /\/roles\/role-1\/members$/.test(h.path));
+  assert.ok(reqs.length >= 3, 'three rounds for one user on 25 sites');
+  for (const r of reqs) { const ids = r.body.user_structure_pairs.map((p) => p.user_id); assert.equal(new Set(ids).size, ids.length); for (const p of r.body.user_structure_pairs) assert.ok(p.structure_ids.length <= 10); }
+  assert.equal(m.db.roleMembers.length, 25, 'every site got the role, none dropped');
+  assert.equal(rep.roleAssignments, 25);
+  await m.close();
+});

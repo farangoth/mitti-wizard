@@ -299,13 +299,12 @@ async function mittiUpload(plan, api, log, opts){
   const byRole={};
   for(const u of people) for(const ro of (u.roles||[])){
     if(!ro.roleId||!uid[u.email]) continue;
-    const sids=(ro.siteKeys||[]).map(k=>ids[k]).filter(Boolean).slice(0,10);
-    if(!sids.length) continue;
-    (byRole[ro.roleId]=byRole[ro.roleId]||[]).push({user_id:uid[u.email],structure_ids:sids});
+    const sids=(ro.siteKeys||[]).map(k=>ids[k]).filter(Boolean);
+    for(let j=0;j<sids.length;j+=10) (byRole[ro.roleId]=byRole[ro.roleId]||[]).push({user_id:uid[u.email],structure_ids:sids.slice(j,j+10)}); // the API takes 10 structures per user and call: more sites become more pairs
   }
   for(const rid of Object.keys(byRole)){
-    const pairs=byRole[rid];
-    for(let i=0;i<pairs.length;i+=100){
+    const rounds=[]; for(const pr of byRole[rid]){ const rd=rounds.find(x=>!x.some(y=>y.user_id===pr.user_id)); if(rd) rd.push(pr); else rounds.push([pr]); } // one request never holds a user twice (same as runner.mjs)
+    for(const pairs of rounds) for(let i=0;i<pairs.length;i+=100){
       const r=await call('POST','/structures/v1/roles/'+rid+'/members',{user_structure_pairs:pairs.slice(i,i+100)});
       if(r.status>=300){ fail('role '+rid,r); continue; }
       rep.roleAssignments+=((r.json&&r.json.structure_memberships)||[]).length;
@@ -371,7 +370,7 @@ function isIdLike(p){
   return q.replace(/[^A-Za-z\u00C0-\u024F]/g,'').length<3;
 }
 function cleanName(raw,opts){
-  opts=opts||{}; const changes=[]; const ids=[]; const hints=[]; let cc='';
+  opts=opts||{}; const changes=[]; const ids=[]; const hints=[]; const dropped=[]; let cc=''; // dropped = every ID or counter removed from the name (two different ones under one name = two places)
   let s=String(raw==null?'':raw).normalize('NFC');
   const orig=s;
   s=s.replace(/[“”„″]/g,'"').replace(/[‘’]/g,"'").replace(/[ ​]/g,' ');
@@ -382,17 +381,18 @@ function cleanName(raw,opts){
   }
   if(s.indexOf('"')>=0){ s=s.replace(/"/g,''); changes.push('removed quotes'); }
   let before=s;
-  for(const re of ID_RES){ s=s.replace(re,m=>{ if(m.trim()) ids.push(m.trim()); return ' '; }); }
+  if(!opts.keep) for(const re of ID_RES){ s=s.replace(re,m=>{ if(m.trim()){ ids.push(m.trim()); dropped.push(m.trim()); } return ' '; }); } // opts.keep: the numbers tell two places apart
   if(s!==before) changes.push('removed ID-like text');
   s=s.replace(/\s+/g,' ').replace(/^[\s\-–—:,;.\/\\]+|[\s\-–—:,;.\/\\]+$/g,'').replace(/\s+([,.;:])/g,'$1').replace(/\(\s*\)|\[\s*\]/g,'').trim();
-  if(/\s*\(\d{1,2}\)\s*$/.test(s)&&s.replace(/\s*\(\d{1,2}\)\s*$/,'').length>=2){ s=s.replace(/\s*\(\d{1,2}\)\s*$/,'').trim(); changes.push('removed duplicate counter'); }
+  const cm=!opts.keep&&s.match(/\s*(\(\d{1,2}\))\s*$/);
+  if(cm&&s.replace(/\s*\(\d{1,2}\)\s*$/,'').length>=2){ dropped.push(cm[1]); s=s.replace(/\s*\(\d{1,2}\)\s*$/,'').trim(); changes.push('removed duplicate counter'); }
   if(opts.dim==='site'){ const m=s.match(/^([A-Z]{2})\s*[-\u2013\u2014]\s+(.{3,})$/); if(m){ s=m[2].trim(); cc=m[1]; changes.push('removed country prefix "'+m[1]+' -"'); } }
   before=s;
   for(const [re,rep] of TYPOS) s=s.replace(re,rep);
   if(s!==before) changes.push('typo fixed');
   if(s.length>3&&/[A-Za-z]/.test(s)&&(s===s.toUpperCase()||s===s.toLowerCase())){ s=titleCase(s,s===s.toUpperCase()); changes.push('case normalised'); }
-  const max=opts.max||250; if(s.length>max){ s=s.slice(0,max).trim(); changes.push('shortened'); }
-  return {name:s,orig,changes,ids,hints,cc};
+  const max=opts.max||250; if(s.length>max){ const sfx=opts.suffix||''; let tt=s.slice(0,max-sfx.length); const op=tt.lastIndexOf('('); if(op>12&&tt.indexOf(')',op)<0) tt=tt.slice(0,op); else { const sp=tt.lastIndexOf(' '); if(sp>=Math.floor(max*0.6)) tt=tt.slice(0,sp); } s=tt.trim()+sfx; changes.push('shortened'); } // cut at a word, never mid-word; opts.suffix keeps two long names apart
+  return {name:s,orig,changes,ids,hints,cc,dropped};
 }
 function normKey(s){ const C=normKey.c||(normKey.c=new Map()); /* cached: it runs millions of times on a big file */ const raw=s==null?'':(typeof s==='string'?s:String(s)); let v=C.get(raw); if(v!==undefined) return v; v=raw.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/&/g,'and').replace(/[^a-z0-9]+/g,' ').trim(); if(C.size>200000) C.clear(); C.set(raw,v); return v; }
 function lev(a,b){ if(a===b) return 0; const m=a.length,n=b.length; if(!m) return n; if(!n) return m; let p=Array.from({length:n+1},(_,i)=>i);
@@ -487,13 +487,14 @@ const SITE_END=new Set(['site','store','branch','office','location','depot','war
 function dropEnd(k){ const w=k.split(' '); while(w.length>1&&SITE_END.has(w[w.length-1])) w.pop(); return w.join(' '); }
 function cluster(values,thr,opts){
   thr=thr||0.86; const sorted=[...values].sort((a,b)=>b.count-a.count||b.v.length-a.v.length); const canon=[]; const map={}; const issues=[];
-  for(const {v} of sorted){
+  for(const {v,count} of sorted){
     const k=normKey(v); let hit=null,hs=0;
     for(const c of canon){ if(c.key!==k&&confusable(c.v,v)) continue; let s=c.key===k?1:(k.length>=5&&c.key.length>=5?sim(c.v,v):0);
+      if(s===0.93&&count>=3&&count>=0.25*(c.count||1)) s=0.8; // one letter apart but both spellings are common (Oak Hill / Oak Hall): two real names, so proposed, not merged
       if(opts&&opts.generic&&c.key!==k&&s<0.8){ const a=dropEnd(k),b=dropEnd(c.key); if(((a===c.key&&a!==k)||(b===k&&b!==c.key))&&Math.min(a.length,b.length)>=3) s=0.8; }
       if(s>hs){hs=s;hit=c;} }
     if(hit&&hs>=thr){ map[v]=hit.v; if(v!==hit.v) issues.push({from:v,to:hit.v,sim:hs,kind:hs===1?'duplicate':'near'}); }
-    else { canon.push({v,key:k}); map[v]=v; }
+    else { canon.push({v,key:k,count}); map[v]=v; }
   }
   return {map,issues};
 }
@@ -679,6 +680,7 @@ function guessCol(h,vals){
   const share=(re)=>ne.length?ne.filter(v=>re.test(v.trim())).length/ne.length:0;
   const emailShare=share(EMAIL);
   if(/(^| )(last (login|seen|active|modified|update|sign)|created|updated|modified|derniere connexion|ultimo acceso|letzter login)( |$)/.test(n)) return {as:'ignore'};
+  if(/(^| )(manager|supervisor|superior|boss|approver|line manager|reports to|responsable|chef|vorgesetzter|gerente|jefe|superieur)( |$)/.test(n)&&/(^| )(e mail|email|courriel|correo|mail|upn)( |$)/.test(n)) return {as:'ignore'}; // "Manager Email" is the boss's address, never the person's
   if(ALLSITE_HDR.test(n0)) return {as:'allsites'}; // "ALL SITES", "TOUS SITES", ... = access to the whole company
   if(emailShare>=0.6||(/(^| )(e mail|email|courriel|correo|mail|adresse mail|upn)( |$)/.test(n)&&emailShare>0.2)) return {as:'email'};
   if(/(^| )(matricule|employee id|employee number|employee no|emp id|emp no|emp number|staff id|staff number|staff no|personnel number|personnel no|payroll|badge|worker id|user id|userid|username|login|id employe|numero employe|numero de salarie|numero salarie|id empleado|numero de empleado|no de empleado|n de empleado|nro de empleado|num de empleado|numero de funcionario|legajo|mitarbeiternummer|personalnummer|pers nr|personal nr|matricula|numero de colaborador|id colaborador|id utilisateur|matricule|matr|mat|identifiant|id personnel|numero personnel|cedula|dni|nif|codigo de empleado|codigo empleado|numero de matricula|numero do colaborador|codigo do colaborador|registro|mitarbeiter id|mitarbeiter nr|personalnr|ausweisnummer)( |$)/.test(n)) return {as:'empid'};
@@ -776,17 +778,32 @@ function splitName(full){
   const p=full.split(/\s+/); return [p[0],p.slice(1).join(' ')];
 }
 function buildPlan(){
+  S.confirm=false; S.confirmSig=0; S.undo=[]; // a rebuilt plan is a different plan: an old tick or undo step must not apply to it
   const M=S.mapping, issues=[], over=S.overrides;
-  const nameCache={};
+  let nameCache={}; const keepRaw=new Set(), sfx=new Map();
   const clean=(raw,kind)=>{
     const k=kind+'|'+raw; if(nameCache[k]) return nameCache[k];
-    const r=cleanName(raw,{max:kind==='role'?36:250,dim:kind}); nameCache[k]=r;
+    const r=cleanName(raw,{max:kind==='role'?36:250,dim:kind,keep:keepRaw.has(k),suffix:sfx.get(k)||''}); nameCache[k]=r;
     if(r.changes.length&&r.name) issues.push({id:uid(),type:'clean',dim:kind,from:String(raw),to:r.name,note:r.changes.join(', '),sev:'info'});
     return r;
   };
   /* pass 1: gather records */
-  const recs=[]; const vals={site:{},group:{},role:{}}; const defs={site:[],group:[],role:[]}; const srcJob=new Set(),srcCol=new Set(); // where each group name came from (job titles or team columns), for the group limit
+  let recs=[]; let vals={site:{},group:{},role:{}}; let defs={site:[],group:[],role:[]}; const srcJob=new Set(),srcCol=new Set(); // where each group name came from (job titles or team columns), for the group limit
   const bump=(dim,col,raw)=>{ const c=clean(raw,dim); if(!c.name) return null; const key=dim==='site'?col:'*'; (vals[dim][key]=vals[dim][key]||{}); vals[dim][key][c.name]=(vals[dim][key][c.name]||0)+1; return c; };
+  const issues0=issues.length; const keptNums=[], keptLong=[];
+  /* different names that differ only by a removed number (Store 1042 / Store 1043, Warehouse (2) / (3)) are different places: gather again keeping the numbers. Two long role names cut to the same 36 characters are numbered. */
+  const markKeep=()=>{ let any=false; const grp={};
+    for(const k of Object.keys(nameCache)){ const r=nameCache[k]; if(!r.name) continue; const kind=k.slice(0,k.indexOf('|')); const g=kind+'|'+normKey(r.name); (grp[g]=grp[g]||[]).push({k,kind,r}); }
+    for(const g of Object.keys(grp)){ const list=grp[g]; if(list.length<2) continue;
+      const sigs=new Set(list.map(x=>normKey(x.r.dropped.join(' '))).filter(Boolean));
+      if(sigs.size>=2){ const names=[]; for(const x of list) if(x.r.dropped.length&&!keepRaw.has(x.k)){ keepRaw.add(x.k); names.push(x.r.orig); any=true; } if(names.length) keptNums.push(names.slice(0,3).join(', ')+(names.length>3?' and '+(names.length-3)+' more':'')); continue; }
+      const longs=list.filter(x=>x.r.changes.includes('shortened')&&x.kind==='role'); const origs=[...new Set(list.map(x=>normKey(x.r.orig)))];
+      if(longs.length&&origs.length>1){ const plain=list.some(x=>!x.r.changes.includes('shortened')); let n=plain?1:0; const seen={}; const names=[];
+        for(const x of longs.slice().sort((a,b)=>a.r.orig<b.r.orig?-1:1)){ const ok=normKey(x.r.orig); if(!(ok in seen)){ seen[ok]=n; n++; } if(seen[ok]>0&&!sfx.has(x.k)){ sfx.set(x.k,' '+(seen[ok]+1)); names.push(x.r.orig); any=true; } }
+        if(names.length) keptLong.push(names.slice(0,2).join(' | ')); } }
+    return any; };
+  for(let pass=0;pass<2;pass++){
+  if(pass){ nameCache={}; recs=[]; vals={site:{},group:{},role:{}}; defs={site:[],group:[],role:[]}; srcJob.clear(); srcCol.clear(); issues.length=issues0; }
   for(const sh of S.sheets){
     const m=M.sheets.find(x=>x.name===sh.name&&x.file===sh.file); if(!m||m.kind==='other') continue;
     const idx={}; sh.headers.forEach((h,i)=>idx[h]=i);
@@ -817,12 +834,16 @@ function buildPlan(){
       for(const h of colsAs('allsites')){ const v=String(r[idx[h]]||'').trim(); if(v&&!/^(0|no|non|n|false|faux|nein|nao|não|-)$/i.test(v)) rec.allSites=true; }
       for(const h of siteCols){ const v=String(r[idx[h]]||'').trim(); if(!v) continue; if(isAllVal(v)){ rec.allSites=true; continue; } const c=bump('site',h,v); if(c){ rec.site.push({v:c.name,col:h,cc:c.cc||''}); if(c.hints.length) rec.hints.push(...c.hints); } }
       for(const dim of ['group','role']){ if(dim==='group'&&(GS==='titles'||GS==='none')) continue; for(const h of colsAs(dim)){ String(r[idx[h]]||'').split(/[;,\n\/]+/).map(x=>x.trim()).filter(Boolean).forEach(x=>{ if(dim==='group'&&isSeatWord(x)){ rec.seatHint=rec.seatHint||seatFromText(x); return; } const c=bump(dim,'*',x); if(c){ rec[dim].push(c.name); if(dim==='group') srcCol.add(c.name); } }); } }
-      for(const h of colsAs('job')){ String(r[idx[h]]||'').split(/[;,\n\/]+/).map(x=>x.trim()).filter(Boolean).forEach(x=>{ if(isSeatWord(x)){ rec.seatHint=rec.seatHint||seatFromText(x); return; } if(GS==='columns'||GS==='none'){ rec.job.push(cleanName(x).name); return; } const c=bump('group','*',x); if(c){ rec.group.push(c.name); rec.job.push(c.name); srcJob.add(c.name); } }); }
+      for(const h of colsAs('job')){ String(r[idx[h]]||'').split(/[;\n]+/).map(x=>x.trim()).filter(Boolean).forEach(x=>{ if(isSeatWord(x)){ rec.seatHint=rec.seatHint||seatFromText(x); return; } if(GS==='columns'||GS==='none'){ rec.job.push(cleanName(x).name); return; } const c=bump('group','*',x); if(c){ rec.group.push(c.name); rec.job.push(c.name); srcJob.add(c.name); } }); }
       for(const h of colsAs('flag')){ if(FLAG.test(String(r[idx[h]]||'').trim())){ const dim=m.cols[h].dim||'group'; const c=bump(dim,dim==='site'?h:'*',h); if(c){ if(dim==='site') rec.site.push({v:c.name,col:h}); else { rec[dim].push(c.name); if(dim==='group') srcCol.add(c.name); } } } }
       if(sheetVal&&sheetVal.name){ const dim=m.sheetValueAs; (dim==='site'?rec.site.push({v:sheetVal.name,col:'__sheet'}):rec[dim].push(sheetVal.name)); vals[dim]['*']=vals[dim]['*']||{}; vals[dim]['*'][sheetVal.name]=(vals[dim]['*'][sheetVal.name]||0)+1; }
       recs.push(rec);
     }
   }
+  if(pass===0&&markKeep()) continue; break;
+  }
+  if(keptNums.length) issues.push({id:uid(),type:'clean',sev:'info',note:'Names that differ only by a number were kept apart, not merged: '+keptNums.slice(0,3).join('; ')+(keptNums.length>3?' and '+(keptNums.length-3)+' more':'')+'.'});
+  if(keptLong.length) issues.push({id:uid(),type:'clean',sev:'warn',note:'Role names over 36 characters would have become the same role. They were shortened and numbered: '+keptLong.slice(0,3).join('; ')+'.'});
   /* emails: a rare near-copy of the company domain is fixed (acme.cmo -> acme.com); anything else is shown, never changed */
   { const ec=emailChecks(recs.filter(r=>!r.emailless&&r.email).map(r=>r.email)); const fixed=[],prop=[];
     for(const r of recs){ const it=!r.emailless&&ec.items[r.email]; if(!it) continue; if(it.fix){ fixed.push(r.email+' -> '+it.fix); r.email=it.fix; } else prop.push(r.email+' (did you mean @'+it.to+'?)'); }
@@ -1024,8 +1045,8 @@ function annotateMigration(){
   for(const g of S.plan.groups) g.count=S.plan.users.filter(u=>u.groups.some(x=>normKey(x)===normKey(g.name))).length;
   for(const r of S.plan.roles){ r.mergedInto=''; const list=(A&&A.permissionSets)||[]; let best=null,bs=0; for(const x of list){ const sc=sim(r.name,x.name); if(sc>bs){ bs=sc; best=x; } } if(best&&bs>=0.72){ r.mergedInto=best.name; r.mergedId=best.id; } }
 }
-function snapshot(){ S.undo.push(JSON.stringify({plan:S.plan,roleIds:S.roleIds})); if(S.undo.length>25) S.undo.shift(); S.dirty=true; }
-function undo(){ const s=S.undo.pop(); if(!s) return; const o=JSON.parse(s); S.plan=o.plan; S.roleIds=o.roleIds; annotateMigration(); render(); }
+function snapshot(){ S.confirm=false; S.confirmSig=0; S.undo.push(JSON.stringify({plan:S.plan,roleIds:S.roleIds})); if(S.undo.length>25) S.undo.shift(); S.dirty=true; }
+function undo(){ const s=S.undo.pop(); if(!s) return; S.confirm=false; S.confirmSig=0; const o=JSON.parse(s); S.plan=o.plan; S.roleIds=o.roleIds; annotateMigration(); render(); }
 
 
 
@@ -2483,7 +2504,9 @@ async function runPreflight(){
   catch(e){ S.preflight={validated:0,errors:[{where:'validation',message:e.code==='NO_TRANSPORT'?'No route to the API from this page. Use the Node script.':e.message}]}; }
   S.busy=''; render();
 }
+const planSig=()=>{ const s=JSON.stringify(uploadPlan()); let h=5381; for(let i=0;i<s.length;i++) h=((h<<5)+h+s.charCodeAt(i))|0; return h; }; // cheap fingerprint: the tick is only good for the plan that was on screen when it was given
 async function runUpload(){
+  if(!S.confirm||S.confirmSig!==planSig()){ S.confirm=false; S.confirmSig=0; render(); return; }
   S.busy='up'; S.uploadLog=[]; render();
   try{ S.uploadReport=await mittiUpload(uploadPlan(),transport,uploadLogFn,{mode:'write'}); }
   catch(e){ uploadLogFn('FAILED: '+(e.message||e)); S.uploadReport={mode:'write',created:{sites:0,groups:0,users:0},updated:{users:0},roleAssignments:0,errors:[{where:'upload',message:e.message||String(e)}]}; }
@@ -2656,7 +2679,7 @@ document.addEventListener('change',async(ev)=>{
   else if(t.id==='sendemail'){ S.sendEmail=t.checked; render(); }
   else if(t.id==='allowre'){ S.allowRestructure=t.checked; S.reTouched=true; render(); }
   else if(t.id==='moveusers'){ S.moveUsers=t.checked; render(); }
-  else if(t.id==='confirm'){ S.confirm=t.checked; render(); }
+  else if(t.id==='confirm'){ S.confirm=t.checked; S.confirmSig=t.checked?planSig():0; render(); }
   else if(t.id==='cleanok'){ S.cleanOk=t.checked; render(); }
   else if(t.dataset.colmap){ const [si,ci]=t.dataset.colmap.split('|').map(Number); const m=S.mapping.sheets[si],sh=S.sheets[si],h=sh.headers[ci]; const val={as:t.value,rank:siteRank(h),dim:t.value==='flag'?(dimOf(h)||'group'):undefined}; const sig=sheetSig(sh); S.sheets.forEach((s2,i2)=>{ if(sheetSig(s2)===sig){ const h2=s2.headers[ci]; const m2=S.mapping.sheets[i2]; m2.cols[h2]={...val}; reKind(m2,s2); } }); S.cleanOk=false; buildPlan(); render(); }
   else if(t.dataset.lvl){ S.levelProp=S.levelProp||{labels:{},why:''}; S.levelProp.labels[t.dataset.lvl]=t.value.trim().slice(0,24); render(); }

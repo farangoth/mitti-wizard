@@ -22,3 +22,10 @@ test('sites: a generic or legal word at the end of a place name is the same plac
   const { issues } = cluster([{ v: 'Pottstown', count: 5 }, { v: 'Pottstown, PA', count: 2 }], 0.72, { generic: true }); assert.equal(issues.length, 1);
   assert.equal(sim('Pottstown', 'Pottstown, PA'), 0, 'groups and roles are not affected');
 });
+
+test('B9: one letter apart with both spellings common = two names, proposed and never merged by default; a rare typo still merges', () => {
+  const c = cluster([{ v: 'Oak Hill', count: 12 }, { v: 'Oak Hall', count: 9 }, { v: 'Park Place', count: 6 }, { v: 'Mark Place', count: 5 }], 0.72);
+  assert.equal(c.issues.length, 2); for (const i of c.issues) assert.ok(i.sim >= 0.72 && i.sim < 0.85, i.from + ' ' + i.sim);
+  const typo = cluster([{ v: 'Maintenance', count: 12 }, { v: 'Maintenence', count: 1 }], 0.72);
+  assert.equal(typo.issues.length, 1); assert.ok(typo.issues[0].sim >= 0.85, 'a rare typo is still merged for you');
+});

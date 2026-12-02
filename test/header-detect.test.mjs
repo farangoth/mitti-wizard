@@ -35,3 +35,9 @@ test('site, group, role and job headers, plural and multilingual', () => {
   assert.equal(as('Perfis', ['Admin', 'User', 'Admin']), 'role');
 });
 test('status and phone stay ignored even in plural', () => { assert.equal(as('Statuses', ['a', 'b', 'c']), 'ignore'); assert.equal(as('Téléphones', ['1', '2', '3']), 'ignore'); });
+
+test('B2: a manager or supervisor email column is never the person\'s email', () => {
+  const v = ['boss@acme.com', 'boss@acme.com', 'chief@acme.com'];
+  for (const h of ['Manager Email', 'Supervisor E-mail', 'Reports To Email', 'Line manager email', 'Courriel du responsable']) assert.equal(as(h, v), 'ignore', h);
+  assert.equal(as('Email', ['a@acme.com', 'b@acme.com', 'c@acme.com']), 'email');
+});
