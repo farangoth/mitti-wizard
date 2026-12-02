@@ -6,6 +6,10 @@ Guide for Claude working in this repository. Read `README.md` first for what the
 
 Mitti onboarding wizard (`docs/mitti-onboarding-wizard.html`, one HTML file, published as a Claude artifact), plan runner (`runner.mjs`) and bridge (`bridge.mjs`). Users, sites, groups and roles only: no other advice in any wizard text or prompt.
 
+## Principle: simplify the work
+
+The goal of this project is to make the Customer Onboarding Manager's work simpler, never more complicated. Do not add steps, inputs, validations, blocks or confirmations without a good reason and the user's validation first. Say what the addition removes or prevents, and what it costs the user in clicks or time. Prefer removing a step, a default, or doing it in code over asking the user. If a change makes the process longer, say so and ask before building it.
+
 ## Hard rules
 
 - **Never write to Mitti without the human gate.** The runner is read-only unless `--confirm`. In the bridge flow the page's Apply button is the confirmation, and `bridge.mjs check-approval` must print `APPROVED` first. If it does not, stop and write nothing.

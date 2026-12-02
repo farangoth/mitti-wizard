@@ -51,8 +51,9 @@ Trigger: a comment "Mitti plan check <reqId>: DRY RUN".
 
 1. `get` `handoff/request` (`kind: check`, matching `reqId`), then `get` `handoff/plan-meta` and `plan-0..N-1` with `out_dir: <scratch>/handoff-docs`.
 2. `node bridge.mjs assemble-plan --in-dir <scratch>/handoff-docs --out <scratch>/mitti-plan.json`. It verifies the sha256; if it fails, stop and reply that the plan does not match.
-3. Dry run (no `--confirm`):
-   `node bridge.mjs with-token --secret <scratch>/secret/handoff/secret.json -- node runner.mjs --plan <scratch>/mitti-plan.json --state <scratch>/state.json --out <scratch>/report.json --manual-csv <scratch>/manual.csv`
+3. If the comment says a default password for people without email is in `handoff/secret-emailless`, `get` it too with the same `out_dir` (writes `secret-emailless.json`) and pass `--emailless` to `with-token` as shown below. Never print it or quote it. If the comment does not mention it, leave `--emailless` out.
+   Dry run (no `--confirm`):
+   `node bridge.mjs with-token --secret <scratch>/secret/handoff/secret.json [--emailless <scratch>/secret/handoff/secret-emailless.json] -- node runner.mjs --plan <scratch>/mitti-plan.json --state <scratch>/state.json --out <scratch>/report.json --manual-csv <scratch>/manual.csv`
    Add `--stages <plan-meta.stages>` (the page's scope switch: `sites,groups` means sites and groups only, no users and no seats; otherwise omit it). Levels of new top-level sites come from the plan (`metaLabel`), so no `--root-label` is needed; add `--site-type-id` and `--group-type-id` only if the runner reports they are needed. In the reply, state the level each new top-level site is created at (the summary lists `newRoots`).
 4. `node bridge.mjs result-doc --report <scratch>/report.json --req-id <reqId> --plan-sha <sha256 from plan-meta> --out <scratch>/plan-result.json`
 5. Write `handoff/plan-result` (`set` from file; it replaces the earlier result).
@@ -66,13 +67,14 @@ Trigger: a comment "Mitti apply APPROVED with the page button".
 2. `node bridge.mjs check-approval --approve <approve.json> --result <plan-result.json> --plan-meta <plan-meta.json>`.
    If it does not print `APPROVED ACK_SEATS=N`, **stop**: write nothing, and reply with the reason it printed.
 3. Run with the same plan file and flags as the dry run (including the same `--stages`), plus `--confirm` and, only when N is greater than 0, `--ack-seats N`:
-   `node bridge.mjs with-token --secret <scratch>/secret/handoff/secret.json -- node runner.mjs --plan <scratch>/mitti-plan.json --confirm [--ack-seats N] --state <scratch>/state-apply.json --out <scratch>/report-apply.json --manual-csv <scratch>/manual.csv`
+   `node bridge.mjs with-token --secret <scratch>/secret/handoff/secret.json [--emailless <scratch>/secret/handoff/secret-emailless.json] -- node runner.mjs --plan <scratch>/mitti-plan.json --confirm [--ack-seats N] --state <scratch>/state-apply.json --out <scratch>/report-apply.json --manual-csv <scratch>/manual.csv`
 4. `node bridge.mjs apply-doc --report <scratch>/report-apply.json --result-id <resultId> --out <scratch>/apply-result.json`, then write `handoff/apply-result`.
 5. Reply with what was created, updated, skipped and failed. Remind the user to press **Forget the token** and revoke the token in Mitti.
 6. If the runner refuses (seat gate, validation errors, plan problems), it writes nothing; report exactly why.
 
 ## Cleaning up
 
+- The page deletes `handoff/secret` and `handoff/secret-emailless` (the default password for people without email, typed by the COM) when it opens and after an account read. Both expire after 30 minutes, and **Forget the token** removes both.
 - The page deletes `handoff/secret` when it opens and after an account read. The user can also press **Forget the token**.
 - My temporary copy of the token (`<scratch>/secret/...`) is a file I created. **Removing it is a deletion, and the user's standing rule is that I never delete anything without asking**, so ask once per session whether I may remove my own temporary token copy. Until then, leave it in the scratchpad and say where it is.
 - Snapshots and plans hold names and emails. The user clears them with **Forget the snapshot** and **Clear the saved plan and results**.

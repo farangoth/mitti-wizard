@@ -7,7 +7,7 @@
  *   result-doc     --report report.json --req-id R --plan-sha S --out F   the dry-run result the page shows
  *   apply-doc      --report report.json --result-id ID --out F            the apply result the page shows
  *   check-approval --approve A.json --result R.json --plan-meta M.json    exit 0 only if the button approved THIS result
- *   with-token     --secret S.json -- <command...>                        run a command with MITTI_TOKEN set, token never printed
+ *   with-token     --secret S.json [--emailless P.json] -- <command...>   run a command with MITTI_TOKEN (and MITTI_EMAILLESS_PASSWORD) set, never printed
  */
 import { readFileSync, writeFileSync, readdirSync, statSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -19,7 +19,7 @@ const [cmd, ...rest] = process.argv.slice(2);
 const dd = rest.indexOf('--');
 const { values: a } = parseArgs({
   args: dd >= 0 ? rest.slice(0, dd) : rest,
-  options: { snapshot: { type: 'string' }, 'out-dir': { type: 'string' }, 'req-id': { type: 'string' }, 'in-dir': { type: 'string' }, out: { type: 'string' }, report: { type: 'string' }, 'plan-sha': { type: 'string' }, 'result-id': { type: 'string' }, approve: { type: 'string' }, result: { type: 'string' }, 'plan-meta': { type: 'string' }, secret: { type: 'string' } },
+  options: { snapshot: { type: 'string' }, 'out-dir': { type: 'string' }, 'req-id': { type: 'string' }, 'in-dir': { type: 'string' }, out: { type: 'string' }, report: { type: 'string' }, 'plan-sha': { type: 'string' }, 'result-id': { type: 'string' }, approve: { type: 'string' }, result: { type: 'string' }, 'plan-meta': { type: 'string' }, secret: { type: 'string' }, emailless: { type: 'string' } },
 });
 const MAX_DOC = 180000; // characters of JSON per document (the store allows 256 KiB)
 const read = (f) => JSON.parse(readFileSync(f, 'utf8'));
@@ -87,10 +87,12 @@ if (cmd === 'snapshot-docs') {
   if (why.length) fail('NOT APPROVED: ' + why.join('; '), 3);
   console.log(`APPROVED ACK_SEATS=${Number(rs.extraSeats)}`);
 } else if (cmd === 'with-token') {
-  if (!a.secret || dd < 0 || dd === rest.length - 1) fail('Usage: with-token --secret S.json -- <command...>');
+  if (!a.secret || dd < 0 || dd === rest.length - 1) fail('Usage: with-token --secret S.json [--emailless P.json] -- <command...>');
   const sec = body(read(a.secret)); const token = String(sec.token || '');
   if (token.length < 20) fail('The secret file has no usable token.');
   const [exe, ...argv] = rest.slice(dd + 1);
-  const child = spawn(exe, argv, { stdio: 'inherit', env: { ...process.env, MITTI_TOKEN: token } });
+  const env = { ...process.env, MITTI_TOKEN: token };
+  if (a.emailless) { const pw = String(body(read(a.emailless)).password || ''); if (!pw) fail('The email-less password file has no password.'); env.MITTI_EMAILLESS_PASSWORD = pw; }
+  const child = spawn(exe, argv, { stdio: 'inherit', env });
   child.on('close', (c) => process.exit(c ?? 1));
 } else fail('Commands: snapshot-docs, assemble-plan, result-doc, apply-doc, check-approval, with-token');

@@ -545,6 +545,32 @@ function roleHint(title){ const t=normKey(title); if(!t) return null;
   if(RH_LEAD.test(t)&&!/chef de partie|commis/.test(t)) return {role:'Lead',text:'Looks like a lead or manager. Full is the paid seat: only if they inspect or manage.'};
   return null; }
 
+/* ---- Decision ledger: what the calls and notes said, checked against the file. Extraction is Claude; every check below is code. ---- */
+const LEDGER_TOPICS=['sites','groups','roles','users','migration'];
+const LEDGER_KINDS=['siteCount','groupCount','userCount','emailless','groupsFrom','migration','none']; // kinds code can check; "none" is a free-text decision
+const lgNum=(v)=>{ const n=Number(String(v).replace(/[^0-9.]/g,'')); return isFinite(n)&&n>0?n:0; };
+const lgFar=(said,got,tol,min)=>said>0&&Math.abs(said-got)>=min&&Math.abs(said-got)/said>tol;
+/* rows: [{id,topic,kind,value,statement,status}]; f: facts about the built plan. Returns conflicts the user must settle: [{id,rowId,text}] */
+function ledgerChecks(rows,f){
+  const out=[]; const add=(r,text)=>out.push({id:'c-'+r.id,rowId:r.id,text});
+  for(const r of (rows||[])){
+    if(r.status==='rejected') continue; const v=r.value;
+    if(r.kind==='siteCount'){ const n=lgNum(v); if(n&&f.sites>0&&lgFar(n,f.sites,0.25,3)) add(r,'The call says about '+n+' sites; the file gives '+f.sites+'.'); }
+    else if(r.kind==='groupCount'){ const n=lgNum(v); if(n&&lgFar(n,f.groups,0.25,3)) add(r,'The call says about '+n+' groups; the plan has '+f.groups+'.'); }
+    else if(r.kind==='userCount'){ const n=lgNum(v); if(n&&f.users>0&&lgFar(n,f.users,0.2,5)) add(r,'The call says about '+n+' people; the file has '+f.users+'.'); }
+    else if(r.kind==='emailless'){ const y=/^(yes|true|some)/i.test(String(v)); if(y&&f.emailless===0) add(r,'The call says some people have no email; every person in the file has one.'); if(!y&&f.emailless>0) add(r,'The call says everyone has an email; '+f.emailless+' people in the file have none.'); }
+    else if(r.kind==='groupsFrom'){ const g=String(v).toLowerCase(); if(g==='none'&&f.groups>0) add(r,'The call says no groups; the plan has '+f.groups+'.'); else if((g==='teams'&&f.groupSource==='jobs')||(g==='jobs'&&f.groupSource==='teams')) add(r,'The call says groups come from '+g+'; the plan builds them from '+f.groupSource+'.'); }
+    else if(r.kind==='migration'){ const m=String(v).toLowerCase();
+      if((m==='restructure'||m==='replace')&&f.mode!=='migration') add(r,'The call talks about changing the existing structure, but the account has none to change.');
+      if(m==='restructure'&&f.mode==='migration'&&!f.allowRestructure) add(r,'The call asks to rename or move existing sites; that optional step is off.');
+      if(m==='replace'&&f.mode==='migration'&&!f.moveUsers) add(r,'The call asks to move people off their old sites; that optional step is off.'); }
+  }
+  return out;
+}
+/* what the file says, in the same terms (shown beside the call rows, never needs a confirmation) */
+function ledgerFileRows(f){ const r=[]; const a=(topic,statement)=>r.push({id:'f-'+topic,topic,statement,source:'File',status:'fact'});
+  a('sites',f.sites+' sites in the plan ('+f.leaves+' working locations)'); a('groups',f.groups+' groups ('+(f.groupSource||'none')+')'); a('users',f.users+' people'+(f.emailless?', '+f.emailless+' without email':'')); return r; }
+
 /* ========================================================================
    State
    ======================================================================== */
@@ -553,7 +579,7 @@ const S={
   reqs:{list:[],loaded:false,loading:false,tried:false,error:'',q:'',idx:0},
   levelCheck:{busy:false,levels:[],summary:'',err:'',sig:'',at:''},
   topWrap:true, ccGroup:false, groupSource:'both', claudeTree:true, claudeExtras:true, manyGroups:{}, skipped:{}, mqueue:[], reTouched:false, pedit:'', siteFromTeams:false, moveUsers:false, siteChanges:[], allowRestructure:false, info:null, catNotes:{}, treeOpen:{}, desc:{sites:{},groups:{},asked:{},busy:false,err:'',triedSig:''},
-  ctx:{url:'',sel:null,manual:'',raw:{},summary:null,status:[],dec:{sites:'',groups:'',roles:'',users:''}},
+  ctx:{url:'',sel:null,manual:'',raw:{},summary:null,status:[],dec:{sites:'',groups:'',roles:'',users:''},ledger:[],migDec:''},
   api:{base:'https://api.mitti.com',token:'',transport:'',connected:false,status:''},
   account:null, mode:'new', modeOverride:'',
   files:[], sheets:[], mapping:null,
@@ -1022,6 +1048,7 @@ function planJson(stamp){
   return JSON.stringify({
     schema:'mitti-onboarding-plan/1', generatedAt:stamp===undefined?new Date().toISOString():stamp, mode:S.mode, customer:(S.ctx.summary&&S.ctx.summary.customer)||'', apiBase:S.api.base, rootLabel:S.rootLabel||'',
     decisions:S.ctx.dec,
+    ledger:{used:ledgerUsed().map(r=>({topic:r.topic,statement:r.statement,source:r.source})),migration:migEff()},
     changes:(S.allowRestructure?[...(S.siteChanges||[]),...topWrapMoves()]:[]).filter(c=>c&&c.id&&c.type).map(c=>({type:c.type,id:c.id,name:c.name||'',from:c.from||'',newParentId:c.newParentId||'',newParentPath:c.newParentPath||undefined})),
     sites:flatSites().map(f=>{ const lv=LM.get(normKey(f.key)); return {path:f.path,description:f.n.description||'',status:f.n.status,level:lv||null,metaLabel:lv?LADDER[lv-1]:''}; }),
     groups:P.groups.map(g=>({name:g.name,description:g.description,status:g.status})),
@@ -1199,8 +1226,41 @@ async function gatherContext(){
       S.ctx.summary=await SAMPLE.json('You are preparing a Mitti (SafetyCulture) onboarding. Read the raw sources below and return JSON only: {"customer":string,"industry":string,"useCases":[string],"discussion":[string],"decisions":[string],"openQuestions":[string],"structureHints":[string],"bestPractices":[string],"admins":[{"name":string,"evidence":string}],"sources":[{"title":string,"url":string}],'+INTERP+'}. Only include facts present in the sources. Keep each summary item under 160 characters.'+INTERP_RULES+ADMIN_RULE+'\n\n'+trunc(blob,40000),{modelTier:'default',cache:false});
       fillDec(); st('Summary',true,'built');
     }catch(e){ st('Summary',false,e.message||'failed'); }
+    try{ await buildLedger(); }catch(e){ st('Decision ledger',false,e.message||'failed'); }
   }
   S.busy=''; render();
+}
+/* Full call transcripts (not search snippets), then one structured extraction. Rows keep a quote and a source so the user can check them. */
+async function buildLedger(){
+  const calls=[...new Set((String(S.ctx.raw['Gong calls']||'')+' '+String(S.ctx.raw['Gong calls (request name)']||'')).match(/https:\/\/[^\s"'<>)\]\\]+/g)||[])].filter(u=>/gong/i.test(u)).slice(0,4);
+  let full=''; let n=0;
+  for(const u of calls){ try{ const o=await Promise.race([mcpCall('Glean','read_document',{urls:[u],_user_goal:'Full transcript of a customer call about users, sites and groups'}),new Promise((_,rej)=>setTimeout(()=>rej(new Error('timed out')),45000))]); full+='\n## CALL '+u+'\n'+trunc(o,12000); n++; }catch(e){} }
+  S.ctx.status.push({name:'Call transcripts',ok:n>0,note:n+' of '+calls.length+' read in full'}); render();
+  const blob=(full||'')+'\n## Notes from the user\n'+S.ctx.manual+'\n## Other sources\n'+trunc(Object.entries(S.ctx.raw).filter(([k])=>!/Gong/.test(k)).map(([k,v])=>'### '+k+'\n'+v).join('\n'),12000);
+  if(blob.trim().length<80) return;
+  const out=await SAMPLE.json('Extract the decisions about a Mitti onboarding from the calls and notes below. Return JSON only: {"rows":[{"topic":"sites|groups|roles|users|migration","kind":"'+LEDGER_KINDS.join('|')+'","value":string,"statement":string,"quote":string,"source":string,"status":"decided|proposed|open"}]}. "kind" says what code can check: siteCount (value = the number of sites or locations said), groupCount, userCount (number of people), emailless (value yes or no: do some people have no email), groupsFrom (value teams, jobs, both or none), migration (value add = only add what is missing, restructure = rename or move existing sites, replace = move people off their old sites), none (a decision code cannot check; value empty). "quote" is a short exact quote (under 200 characters) and "source" the call title or URL, copied from the text. Only decisions the customer or the team actually said; "open" for a question left unanswered. Never invent a number. Scope: groups, sites, roles and users only.\n\n'+trunc(blob,40000),{modelTier:'default',cache:false});
+  S.ctx.ledger=(out.rows||[]).filter(r=>r&&LEDGER_TOPICS.includes(r.topic)&&r.statement).slice(0,40).map((r,i)=>({id:'l'+i,topic:r.topic,kind:LEDGER_KINDS.includes(r.kind)?r.kind:'none',value:String(r.value==null?'':r.value).slice(0,40),statement:String(r.statement).slice(0,240),quote:String(r.quote||'').slice(0,240),source:String(r.source||'').slice(0,200),status:r.status==='open'?'open':'proposed'}));
+  const mg=S.ctx.ledger.find(r=>r.kind==='migration'&&['add','restructure','replace'].includes(r.value)); if(mg&&!S.ctx.migDec) S.ctx.migDecHint=mg.value;
+  S.ctx.status.push({name:'Decision ledger',ok:true,note:S.ctx.ledger.length+' rows'});
+}
+function ledgerFacts(){ const P=S.plan; if(!P) return null; const f=flatSites(); return {sites:f.length,leaves:f.filter(x=>!x.n.children.length).length,groups:P.groups.length,users:P.users.length,emailless:P.users.filter(u=>u.emailless).length,groupSource:S.groupSource||'both',mode:S.mode,allowRestructure:!!S.allowRestructure,moveUsers:!!S.moveUsers}; }
+const ledgerConflicts=()=>{ const f=ledgerFacts(); return f?ledgerChecks(S.ctx.ledger,f):[]; };
+const ledgerUsed=()=>S.ctx.ledger.filter(r=>r.status!=='rejected'&&r.status!=='open');
+const migEff=()=>S.ctx.migDec||'add';
+const MIGDEC=[['add','Add only: create what is missing and add memberships (default)'],['restructure','Also rename or move existing sites (separate step, own dry run)'],['replace','Also move people off their old sites (separate step, lists who loses what)']];
+function ledgerCard(){
+  const L=S.ctx.ledger; const f=ledgerFacts(); const mig=S.mode==='migration';
+  if(!L.length) return '';
+  const conf=f?ledgerChecks(L,f):[]; const byRow={}; for(const c of conf) (byRow[c.rowId]=byRow[c.rowId]||[]).push(c);
+  const pill=(r)=>r.status==='rejected'?'<span class="pill">removed</span>':r.status==='open'?'<span class="pill warn">open question</span>':'<span class="pill ok">used</span>';
+  const rows=L.map(r=>{ const cs=byRow[r.id]||[];
+    return '<tr><td>'+esc(r.topic)+'</td><td><b>'+esc(r.statement)+'</b>'+(r.quote?'<div class="small muted">“'+esc(r.quote)+'”</div>':'')+(r.source?'<div class="small muted">'+(/^https:\/\//.test(r.source)?'<a href="'+esc(r.source)+'" target="_blank" rel="noopener">source</a>':esc(r.source))+'</div>':'')+cs.map(c=>'<div class="alert warn small" style="margin-top:4px">'+esc(c.text)+' Worth checking with the customer.</div>').join('')+'</td><td>'+pill(r)+'</td><td>'+(r.status==='open'?'':r.status==='rejected'?'<button class="btn sec sm" data-act="ledger" data-id="'+esc(r.id)+'" data-v="proposed">Use again</button>':'<button class="btn sec sm" data-act="ledger" data-id="'+esc(r.id)+'" data-v="rejected">Remove</button>')+'</td></tr>'; }).join('');
+  const fr=f?ledgerFileRows(f).map(r=>'<li><b>'+esc(r.topic)+'</b>: '+esc(r.statement)+'</li>').join(''):'';
+  const showMig=mig&&!!S.ctx.migDecHint&&S.ctx.migDecHint!=='add';
+  return '<div class="card" id="ledger"><div class="row"><h3 class="grow">Call decisions checked against the file</h3></div><p class="small muted">Each row is something said on a call or in your notes, with the quote and its source. Rows are used unless you remove them; open questions are not used. A row that disagrees with the file is flagged in Review, nothing is blocked.</p>'+
+   (L.length?'<div class="tbl"><table><thead><tr><th>Area</th><th>What was said</th><th>Status</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div>':'<p class="small muted">No decisions were found in the calls yet. Gather context, or add notes from calls.</p>')+
+   (fr?'<details class="sec" style="margin-top:8px"><summary class="small">What the file says</summary><ul class="clean small">'+fr+'</ul></details>':'')+
+   (showMig?'<div style="margin-top:10px"><label class="f" for="migdec">The calls point to changing the existing structure</label><select id="migdec">'+MIGDEC.map(([v,l])=>'<option value="'+v+'" '+(migEff()===v?'selected':'')+'>'+esc(l)+'</option>').join('')+'</select><p class="small muted">Default is add only. Rename, move and move-people steps stay off unless you turn them on in the Hand-off step.</p></div>':'')+'</div>';
 }
 function fileDigest(){
   return S.sheets.map(sh=>{
@@ -1216,7 +1276,7 @@ function accountDigest(){
   const A=S.account; if(!A) return 'No account connected: treat as a new account.';
   return JSON.stringify({sites:A.sites.slice(0,300).map(s=>s.path.join(' > ')),groups:A.groups.map(g=>g.name),userCount:A.users.length,permissionSets:A.permissionSets.map(p=>p.name)});
 }
-function ctxDigest(){ const dec=Object.entries(S.ctx.dec).filter(([,v])=>v).map(([k,v])=>k+': '+v); const s=S.ctx.summary?JSON.stringify(Object.assign({},S.ctx.summary,{buildDecisions:undefined})):(S.ctx.manual||'No customer context provided.'); return (dec.length?'CONFIRMED DECISIONS (follow these):\n'+dec.join('\n')+'\n\n':'')+catNotesText()+s; }
+function ctxDigest(){ const dec=Object.entries(S.ctx.dec).filter(([,v])=>v).map(([k,v])=>k+': '+v); const s=S.ctx.summary?JSON.stringify(Object.assign({},S.ctx.summary,{buildDecisions:undefined})):(S.ctx.manual||'No customer context provided.'); const lg=ledgerUsed().map(r=>r.topic+': '+r.statement); if(S.ctx.migDec) lg.push('migration: '+S.ctx.migDec); return (dec.length||lg.length?'CONFIRMED DECISIONS (follow these):\n'+[...dec,...lg].join('\n')+'\n\n':'')+catNotesText()+s; }
 let INFER_CLOCK=null;
 async function inferWithClaude(){
   if(!SAMPLE){ toast('Claude is not available in this view'); return; }
@@ -1365,7 +1425,7 @@ function stepContext(){
   '<details class="sec" style="margin-top:10px" '+(c.url?'open':'')+'><summary class="small muted">Use a Salesforce link instead</summary><label class="f" for="sfurl" style="margin-top:8px">Salesforce link</label><input type="url" id="sfurl" placeholder="https://…lightning.force.com/lightning/r/…/view" value="'+esc(c.url)+'"></details>'+
   (!MCP?'<p class="small muted" style="margin-top:8px">Connectors are not available here. Write the decisions below, or add notes.</p>':'')+
   '<div style="margin-top:10px" class="chips">'+c.status.map(s=>'<span class="pill '+(s.ok?'ok':'warn')+'" title="'+esc(s.note)+'">'+esc(s.name)+(s.ok?'':' · '+esc(trunc(s.note,40)))+'</span>').join('')+'</div></div>'+
-  decisionCards()+
+  decisionCards()+ledgerCard()+
   '<details class="card" '+(c.manual?'open':'')+'><summary><b>Notes from calls</b> <span class="muted small">optional, read together with the sources</span></summary><textarea id="ctxnotes" style="margin-top:8px" placeholder="e.g. 14 depots in the UK and Ireland, supervisors manage their own teams, HQ audit sees everything…">'+esc(c.manual)+'</textarea><div class="row" style="margin-top:8px"><button class="btn sec sm" data-act="ctxnotes" '+(SAMPLE&&c.manual&&!S.busy?'':'disabled')+'>Get recommendations from these notes</button></div></details>'+
   (c.summary?'<details class="card"><summary><b>What the sources said</b></summary><div style="margin-top:8px">'+ctxSummary(c.summary)+'</div></details>':'')+skipRow(0)+nav(null,1);
 }
@@ -1870,7 +1930,11 @@ function stepReview(){
 function emaillessBlock(){
   const n=S.plan.users.filter(u=>u.emailless&&!u.existing).length; if(!n) return '';
   const ps=(S.account?S.account.permissionSets:[]).filter(p=>p.emailless); if(!S.psEmailless&&ps[0]) S.psEmailless=ps[0].id;
-  return '<div class="alert warn" style="margin-top:10px"><b>'+n+' new user'+(n>1?'s have':' has')+' no email.</b> Their employee ID becomes the username, so they need a permission set that supports email-less users.'+(ps.length?'<div style="margin-top:6px"><label class="f" for="psnoemail">Permission set for people without email</label><select id="psnoemail">'+ps.map(p=>'<option value="'+esc(p.id)+'" '+(S.psEmailless===p.id?'selected':'')+'>'+esc(p.name)+'</option>').join('')+'</select></div>':'<div class="small">No email-less permission set found, or the account is not connected. The validation run reports what is missing.</div>')+'</div>';
+  return '<div class="alert warn" style="margin-top:10px"><b>'+n+' new user'+(n>1?'s have':' has')+' no email.</b> Their employee ID becomes the username, so they need a permission set that supports email-less users.'+(ps.length?'<div style="margin-top:6px"><label class="f" for="psnoemail">Permission set for people without email</label><select id="psnoemail">'+ps.map(p=>'<option value="'+esc(p.id)+'" '+(S.psEmailless===p.id?'selected':'')+'>'+esc(p.name)+'</option>').join('')+'</select></div>':'<div class="small">No email-less permission set found, or the account is not connected. The validation run reports what is missing.</div>')+'<div class="small" style="margin-top:6px">You type their default password in the Hand-off step.</div></div>';
+}
+function pwBox(){
+  if(!needPw()) return ''; const n=S.plan.users.filter(u=>u.emailless&&!u.existing).length;
+  return '<div class="card ask" id="pwbox" style="margin-top:10px"><p class="askhint">Needs your input</p><label class="f" for="hpw">Default password for the '+n+' new '+(n>1?'people':'person')+' without email</label><input type="password" id="hpw" autocomplete="new-password" placeholder="'+(HAND.pwLen?'Saved ('+HAND.pwLen+' characters). Type again to replace it':'Choose a password')+'" style="max-width:460px"><p class="small muted">Every person without email starts with this same password, so choose one you can give them safely and ask them to change it. Needs at least 3 of: uppercase, lowercase, number, symbol. It is kept with the token for 30 minutes, never in the plan or the report.'+(HAND.pwLen?' <button class="btn sec sm" data-act="forgetpw">Forget the password</button>':'')+'</p></div>';
 }
 const keyOfName=normKey;
 function checks(){
@@ -1880,6 +1944,7 @@ function checks(){
   const lc=[...new Map([...codeLevels(),...S.levelCheck.levels].filter(x=>!x.consistent).map(x=>[x.level,x])).values()]; if(lc.length) out.push({cls:'warn',t:'Check',m:'Level'+(lc.length>1?'s':'')+' '+lc.map(x=>x.level).join(', ')+' mix more than one type of site'});
   const overL=flatAll().filter(v=>v.over); if(overL.length) out.push({cls:'bad',t:'Fix',m:overL.length+' site'+(overL.length>1?'s':'')+' would go below level 5 ('+levelName(5)+'): '+overL.slice(0,4).map(v=>v.name).join(', ')});
   const sg=S.issues.filter(i=>i.type==='sitegroup').length; out.push({cls:sg?'bad':'ok',t:sg?'Fix':'OK',m:sg?sg+' site-based groups remain':'No site-based groups'});
+  { const lc=ledgerConflicts(); if(lc.length) out.push({cls:'warn',t:'Check',m:lc.length+' decision'+(lc.length>1?'s':'')+' from the calls disagree with the file: '+lc.slice(0,2).map(c=>c.text).join(' ')}); }
   { const stc=f.find(x=>keyOfName(x.n.name)==='site to confirm'); if(stc){ const n=P.users.filter(u=>u.sites.some(x=>normKey(x).startsWith('site to confirm'))).length; out.push({cls:'bad',t:'Fix',m:n+' people are on "Site to confirm": move them to their real site, then remove that site'}); } }
   const bad=[...f.map(x=>x.n.name),...P.groups.map(g=>g.name),...P.roles.map(r=>r.name)].filter(n=>/["|]/.test(n)||cleanName(n).name!==n&&cleanName(n).ids.length);
   out.push({cls:bad.length?'bad':'ok',t:bad.length?'Fix':'OK',m:bad.length?bad.length+' names still contain quotes, pipes or ID-like text':'All names are clean'});
@@ -2018,7 +2083,7 @@ async function loadFiles(list){
    and writes the results back to the same collection. The Apply button is the confirmation for any write.
    ======================================================================== */
 let DB=null,COMMENTS=null;
-const HAND={queued:null,noSince:0,fb:false,expiresAt:0,waitSince:0,can:'',busy:'',msg:'',hint:'',readReq:'',checkReq:'',snap:null,snapLoaded:'',planMeta:null,result:null,approve:null,apply:null,curJson:'',curSha:'',unsubs:[]};
+const HAND={queued:null,noSince:0,fb:false,expiresAt:0,waitSince:0,can:'',busy:'',msg:'',hint:'',pwLen:0,readReq:'',checkReq:'',snap:null,snapLoaded:'',planMeta:null,result:null,approve:null,apply:null,curJson:'',curSha:'',unsubs:[]};
 const curStages=()=>(S.structureOnly?'sites,groups':'sites,groups,users,roles')+((S.allowRestructure&&((S.siteChanges||[]).length||S.topWrap))?',restructure':'')+((S.moveUsers&&S.mode==='migration'&&!S.structureOnly)?',removeold':'');
 const stagesKey=(x)=>String(Array.isArray(x)?x.join(','):x||'').split(',').filter(Boolean).sort().join(',');
 const SCOPE_TXT='Scope: talk only about the groups, sites, roles and users of this account. Do not give advice or information about anything else.';
@@ -2031,9 +2096,11 @@ async function initBridge(){
   try{ DB=await claude.use('db'); COMMENTS=await claude.use('comments'); }catch(e){}
   if(!DB){ render(); return; }
   try{ await DB.doc('handoff/secret').delete(); }catch(e){} // a token left from an earlier visit is forgotten when the page opens
+  try{ await DB.doc('handoff/secret-emailless').delete(); }catch(e){} // and so is a default password
   const setIf=(k,v)=>{ if(JSON.stringify(HAND[k])!==JSON.stringify(v)){ HAND[k]=v; return true; } return false; };
   const sub=(path,fn)=>{ try{ HAND.unsubs.push(DB.doc(path).onSnapshot((snap)=>fn(snap.exists?snap.data():null),()=>{})); }catch(e){} };
   sub('handoff/secret',(d)=>{ HAND.expiresAt=d&&d.expiresAt?Date.parse(d.expiresAt):0; if(setIf('hint',(d&&d.hint)||'')) render(); }); // only the last 4 characters are kept in memory
+  sub('handoff/secret-emailless',(d)=>{ if(setIf('pwLen',(d&&d.length)||0)) render(); }); // only the length is kept in memory
   sub('handoff/snap-meta',(d)=>{ if(setIf('snap',d)){ if(d&&HAND.readReq&&d.reqId===HAND.readReq&&HAND.snapLoaded!==d.reqId&&HAND.busy!=='load') loadSnapshot(d); else render(); } });
   sub('handoff/plan-meta',(d)=>{ if(setIf('planMeta',d)) render(); });
   sub('handoff/plan-result',(d)=>{ if(setIf('result',d)) render(); });
@@ -2045,6 +2112,11 @@ async function initBridge(){
   render();
 }
 const TOKEN_TTL=30*60*1000; // R5: a token waiting in the page database is removed after 30 minutes
+/* A default password for the people without email, typed by the Customer Onboarding Manager. Kept in its own document with the same 30-minute life as the token; never in the plan, the comment or the report. */
+const PW_CLASSES=[/[A-Z]/,/[a-z]/,/[0-9]/,/[^A-Za-z0-9]/];
+function pwProblem(pw){ if(PW_CLASSES.filter(re=>re.test(pw)).length<3) return 'at least 3 of: uppercase, lowercase, number, symbol'; return ''; }
+async function putPw(pw){ const now=Date.now(); await DB.doc('handoff/secret-emailless').set({password:pw,length:pw.length,savedAt:new Date(now).toISOString(),expiresAt:new Date(now+TOKEN_TTL).toISOString()}); }
+const needPw=()=>!S.structureOnly&&!!S.plan&&S.plan.users.some(u=>u.emailless&&!u.existing);
 async function putSecret(tok){ const now=Date.now(); await DB.doc('handoff/secret').set({token:tok,hint:tok.slice(-4),savedAt:new Date(now).toISOString(),expiresAt:new Date(now+TOKEN_TTL).toISOString()}); }
 /* R1: is a Claude session listening? Asked again every 15 s, when the tab comes back, and on demand. R4: after 30 s without one, the other routes open by themselves. */
 const CAN_TXT={available:'connected',no_session:'not listening',writers_only:'only editors can message it',off:'not offered in this view'};
@@ -2055,7 +2127,7 @@ async function refreshCan(){
   if(c==='available'&&HAND.queued){ await flushQueue(); return; }
   if(was!==c||wasFb!==HAND.fb) render();
 }
-async function expireToken(){ if(!DB||!HAND.hint||!HAND.expiresAt||Date.now()<HAND.expiresAt) return; try{ await DB.doc('handoff/secret').delete(); HAND.queued=null; HAND.waitSince=0; HAND.msg='The saved token expired after 30 minutes and was removed. Paste it again when Claude is ready.'; render(); }catch(e){} }
+async function expireToken(){ if(!DB||!HAND.hint||!HAND.expiresAt||Date.now()<HAND.expiresAt) return; try{ await DB.doc('handoff/secret').delete(); await DB.doc('handoff/secret-emailless').delete(); HAND.queued=null; HAND.waitSince=0; HAND.msg='The saved token expired after 30 minutes and was removed. Paste it again when Claude is ready.'; render(); }catch(e){} }
 /* R2: the request is saved first; the comment that wakes Claude goes out now if a session listens, otherwise as soon as one does */
 async function flushQueue(){ const q=HAND.queued; if(!q) return; try{ const anchor=await COMMENTS.anchorFor(document.querySelector('[data-act="'+q.btn+'"]')||document.body); await COMMENTS.sendToClaude({anchor,text:q.text}); HAND.queued=null; HAND.waitSince=Date.now(); waitClock(); HAND.msg=q.kind==='read'?'Request sent. Claude reads the account (read-only) and this page loads the result by itself.':'Plan sent. Claude runs a dry run (nothing is written). The result appears below.'; }catch(e){ HAND.msg=explain(e); } render(); }
 function sessionLine(){ const c=HAND.can; return '<p class="small"><span class="pill '+(c==='available'?'ok':c?'warn':'')+'">Claude session: '+esc(CAN_TXT[c]||c||'checking…')+'</span> <button class="btn sec sm" data-act="cancheck">Check again</button>'+(c&&c!=='available'?' <span class="muted">You can still save the token: the request waits and is sent as soon as a session opens.</span>':'')+'</p>'; }
@@ -2100,6 +2172,7 @@ async function loadSnapshot(meta){
     S.api.status='Read by Claude: '+sites.length+' sites, '+A.groups.length+' groups, '+users.length+' users.';
     if(S.plan) buildPlan(); else S.mode=(sites.length||A.groups.length||users.length>1)?'migration':'new';
     try{ await DB.doc('handoff/secret').delete(); }catch(e){} // the token is forgotten once the account is read
+    try{ await DB.doc('handoff/secret-emailless').delete(); }catch(e){}
     HAND.msg='Account loaded. The token was forgotten.'; HAND.waitSince=0; clearInterval(HAND_CLOCK);
   }catch(e){ HAND.msg='Could not load the snapshot: '+(e.message||e.code||e); }
   HAND.busy=''; render();
@@ -2114,6 +2187,8 @@ async function checkPlan(btn){
   const el=$('#htok'); const tok=(el&&el.value||'').trim();
   if(tok&&!TOKEN_RE.test(tok)){ HAND.msg='That does not look like an API token. Nothing was saved.'; render(); return; }
   if(!tok&&!HAND.hint){ HAND.msg='Paste the API token first: it was forgotten after the account was read.'; render(); return; }
+  const pwEl=$('#hpw'); const pw=(pwEl&&pwEl.value||'');
+  if(needPw()){ if(pw){ const pr=pwProblem(pw); if(pr){ HAND.msg='The default password needs '+pr+'. Nothing was saved.'; render(); return; } } else if(!HAND.pwLen){ HAND.msg='Type the default password for the people without email first.'; render(); return; } }
   HAND.msg='';
   try{
     await refreshCan(); const avail=HAND.can==='available'; const reqId=newReq();
@@ -2121,6 +2196,7 @@ async function checkPlan(btn){
     HAND.busy='check'; render();
     const json=planJson(''); const sha=await sha256Hex(json);
     if(tok){ await putSecret(tok); if(el) el.value=''; }
+    if(needPw()&&pw){ await putPw(pw); if(pwEl) pwEl.value=''; }
     for(const d of ['plan-result','approve','apply-result']) await DB.doc('handoff/'+d).delete();
     const CH=120000, n=Math.max(1,Math.ceil(json.length/CH));
     for(let i=0;i<n;i++) await DB.doc('handoff/plan-'+i).set({i,text:json.slice(i*CH,(i+1)*CH)});
@@ -2129,7 +2205,7 @@ async function checkPlan(btn){
     await DB.doc('handoff/plan-meta').set({sha256:sha,chunks:n,stages:curStages(),reqId,savedAt:new Date().toISOString(),counts:{sites:f.length,groups:S.plan.groups.length,users:S.plan.users.length}});
     await DB.doc('handoff/request').set({kind:'check',reqId,at:new Date().toISOString(),queued:!avail});
     HAND.checkReq=reqId;
-    const text='Mitti plan check '+reqId+': DRY RUN. Write nothing to Mitti.\nPlan saved in handoff/plan-meta + plan-0..'+(n-1)+' (sha256 '+sha.slice(0,12)+'...): '+f.length+' sites, '+S.plan.groups.length+' groups, '+S.plan.users.length+' users. SCOPE: '+(S.structureOnly?'sites and groups only (no users, no seats)':'everything')+', so use --stages '+curStages()+' (plan-meta.stages). The token is in handoff/secret (ends ...'+(tok?tok.slice(-4):HAND.hint)+').\nFollow docs/runbook.md, section "Check the plan": assemble the plan, run runner.mjs WITHOUT --confirm, write handoff/plan-result (reqId '+reqId+'), then reply with the counts, billed seats and blockers.';
+    const text='Mitti plan check '+reqId+': DRY RUN. Write nothing to Mitti.\nPlan saved in handoff/plan-meta + plan-0..'+(n-1)+' (sha256 '+sha.slice(0,12)+'...): '+f.length+' sites, '+S.plan.groups.length+' groups, '+S.plan.users.length+' users. SCOPE: '+(S.structureOnly?'sites and groups only (no users, no seats)':'everything')+', so use --stages '+curStages()+' (plan-meta.stages). The token is in handoff/secret (ends ...'+(tok?tok.slice(-4):HAND.hint)+').'+(needPw()?' The default password for people without email is in handoff/secret-emailless: never print it.':'')+'\nFollow docs/runbook.md, section "Check the plan": assemble the plan, run runner.mjs WITHOUT --confirm, write handoff/plan-result (reqId '+reqId+'), then reply with the counts, billed seats and blockers.';
     if(avail){ await COMMENTS.sendToClaude({anchor,text}); HAND.msg='Plan sent. Claude runs a dry run (nothing is written). The result appears below.'; }
     else { HAND.queued={kind:'check',reqId,text,btn:'checkplan'}; HAND.msg='Saved. No Claude session is listening yet, so the dry run is waiting. It is sent as soon as a session opens for this artifact.'; }
   }catch(e){ HAND.msg=explain(e); }
@@ -2141,11 +2217,14 @@ async function approvePlan(btn){
   const el=$('#htok'); const tok=(el&&el.value||'').trim();
   if(tok&&!TOKEN_RE.test(tok)){ HAND.msg='That does not look like an API token. Nothing was saved.'; render(); return; }
   if(!tok&&!HAND.hint){ HAND.msg='Paste the API token again: Apply needs it.'; render(); return; }
+  const pwEl=$('#hpw'); const pw=(pwEl&&pwEl.value||'');
+  if(needPw()){ if(pw){ const pr=pwProblem(pw); if(pr){ HAND.msg='The default password needs '+pr+'. Nothing was saved.'; render(); return; } } else if(!HAND.pwLen){ HAND.msg='Type the default password again: Apply needs it.'; render(); return; } }
   HAND.msg='';
   try{
     const anchor=await readyToSend(btn);
     HAND.busy='apply'; render();
     if(tok){ await putSecret(tok); if(el) el.value=''; }
+    if(needPw()&&pw){ await putPw(pw); if(pwEl) pwEl.value=''; }
     await DB.doc('handoff/apply-result').delete();
     await DB.doc('handoff/approve').set({resultId:r.resultId,pageSha:cur,stages:curStages(),ackSeats:r.extraSeats||0,at:new Date().toISOString()});
     await COMMENTS.sendToClaude({anchor,text:'Mitti apply APPROVED with the page button. resultId '+r.resultId+', plan sha256 '+cur.slice(0,12)+'..., scope '+curStages()+', extra paid seats accepted: '+(r.extraSeats||0)+'.\nFollow docs/runbook.md, section "Apply": run bridge.mjs check-approval first and STOP if it fails. Then runner.mjs --confirm (with --ack-seats only for the number checked), write handoff/apply-result, reply with the outcome.'});
@@ -2196,7 +2275,7 @@ function bridgeHandoff(f){
   const whyCheck=HAND.busy?'Sending to Claude.':!cur?'Preparing the plan…':'';
   return head+
   (HAND.hint?'<p class="small">Token saved (ends <span class="mono">'+esc(HAND.hint)+'</span>).'+tokenLeft()+' <button class="btn sec sm" data-act="forgettok" '+(HAND.busy?'disabled':'')+'>Forget the token</button></p>':'<label class="f" for="htok">API token (it was forgotten after the account was read)</label><input type="password" id="htok" autocomplete="off" placeholder="Same token, only for this upload" style="max-width:460px">')+
-  newRootsHtml()+
+  pwBox()+newRootsHtml()+
   '<label style="display:flex;gap:8px;align-items:flex-start;margin-top:10px"><input type="checkbox" id="structonly" '+(S.structureOnly?'checked':'')+'><span><b>Sites and groups only.</b> No users are created, so no seats are used or bought. Turn it off to include users.</span></label><div class="row" style="margin-top:8px"><button class="btn sec" data-act="checkplan" '+((HAND.busy||!cur)?'disabled':'')+'>'+(HAND.busy==='check'?'Sending…':'1. Ask Claude to check the plan (dry run)')+'</button></div>'+((HAND.busy||!cur)?why(whyCheck):'')+
   (COMMENTS?sessionLine():(note?'<div class="alert info" style="margin-top:8px">'+esc(note)+'</div>':''))+
   (r?'<div style="margin-top:10px">'+resultHtml(r,fresh)+'</div>':(HAND.planMeta?'<p class="small muted" style="margin-top:8px">Plan sent. Waiting for Claude\'s dry run…</p>':''))+
@@ -2326,7 +2405,9 @@ document.addEventListener('click',async(ev)=>{
     case 'clearreq': S.ctx.sel=null; S.reqs.q=''; render(); return;
     case 'reqretry': S.reqs.tried=false; S.reqs.loading=false; S.reqs.error=''; loadRequests(); return;
     case 'savetok': saveTokenAndRead(b); return;
-    case 'forgettok': clearDocs(['secret'],'Token forgotten.'); return;
+    case 'ledger': { const r=S.ctx.ledger.find(x=>x.id===b.dataset.id); if(r){ r.status=b.dataset.v; render(); } return; }
+    case 'forgettok': clearDocs(['secret'],'Token and password forgotten.'); return;
+    case 'forgetpw': clearDocs(['secret-emailless'],'Password forgotten.'); return;
     case 'loadsnap': if(HAND.snap) loadSnapshot(HAND.snap); return;
     case 'forgetsnap': clearDocs(['snap-'],'Saved snapshot removed.'); return;
     case 'checkplan': checkPlan(b); return;
@@ -2381,6 +2462,7 @@ document.addEventListener('change',async(ev)=>{
     render();
   }
   else if(t.id==='base'){ S.api.base=t.value; S.api.connected=false; S.api.transport=''; render(); }
+  else if(t.id==='migdec'){ S.ctx.migDec=t.value==='add'?'':t.value; render(); }
   else if(t.id==='mode'){ S.modeOverride=t.value; annotateMigration(); render(); }
   else if(t.id==='defseat'){ S.defaultSeat=t.value; render(); }
   else if(t.id==='structonly'){ S.structureOnly=t.checked; render(); }

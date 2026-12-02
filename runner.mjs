@@ -314,7 +314,7 @@ function build(acct) {
     if (row.emailless || !username.includes('@')) { row.noEmail = true; warnings.push(`User "${username}" has no email: gets the default password from MITTI_EMAILLESS_PASSWORD (shared by all email-less users).`); }
     if (!found) {
       if ((row.emailless || !username.includes('@')) && STAGES.has('users') && EMAILLESS_PW && [/[A-Z]/, /[a-z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((re) => re.test(EMAILLESS_PW)).length < 3 && !pwWarned++) prob('MITTI_EMAILLESS_PASSWORD is too weak: it needs at least 3 of uppercase, lowercase, number, symbol (the API rejects it otherwise).');
-      if ((row.emailless || !username.includes('@')) && STAGES.has('users') && !EMAILLESS_PW) prob(`User "${username}" has no email and needs a password. Set MITTI_EMAILLESS_PASSWORD (a default for all email-less users) in the environment.`);
+      if ((row.emailless || !username.includes('@')) && STAGES.has('users') && !EMAILLESS_PW) prob(`User "${username}" has no email and needs a password. In the wizard, type the default password in the Hand-off step; in the terminal, set MITTI_EMAILLESS_PASSWORD (a default for all email-less users).`);
       if (!/^SUBSCRIPTION_SEAT_TYPE_(PREMIUM|LITE|COLLABORATOR)$/.test(row.seat || '')) prob(`User "${username}" has unsupported seat "${row.seat}".`);
       else { const r = resolvePs(row); if (r.error) prob(`User "${username}": ${r.error}.`); else row.ps = r; }
     }

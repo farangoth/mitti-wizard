@@ -76,3 +76,16 @@ test('with-token injects MITTI_TOKEN for the child and never prints it', () => {
   assert.ok(!(r.stdout + r.stderr).includes(TOKEN));
   const none = run(['with-token', '--secret', sec]); assert.notEqual(none.status, 0);
 });
+
+test('with-token --emailless injects MITTI_EMAILLESS_PASSWORD and never prints it', () => {
+  const d = tmp(); const TOKEN = 'scapi_' + 'x'.repeat(40) + '-SECRET'; const PW = 'Acme-Start-2026!';
+  const sec = join(d, 'secret.json'); writeFileSync(sec, JSON.stringify({ data: { token: TOKEN, hint: 'CRET' } }));
+  const pw = join(d, 'pw.json'); writeFileSync(pw, JSON.stringify({ data: { password: PW, length: PW.length } }));
+  const r = run(['with-token', '--secret', sec, '--emailless', pw, '--', 'node', '-e', 'console.log("pwlen="+process.env.MITTI_EMAILLESS_PASSWORD.length)']);
+  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /pwlen=16/);
+  assert.ok(!(r.stdout + r.stderr).includes(PW));
+  const without = run(['with-token', '--secret', sec, '--', 'node', '-e', 'console.log("set="+("MITTI_EMAILLESS_PASSWORD" in process.env))'], { env: { ...process.env, MITTI_EMAILLESS_PASSWORD: undefined } });
+  assert.match(without.stdout, /set=false/);
+  const empty = join(d, 'empty.json'); writeFileSync(empty, JSON.stringify({ data: {} }));
+  assert.notEqual(run(['with-token', '--secret', sec, '--emailless', empty, '--', 'node', '-e', '0']).status, 0);
+});

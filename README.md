@@ -41,7 +41,13 @@ Claude's side chat proposes changes in a pane with Apply and Reject buttons; not
 
 The page saves the token and plan in the artifact's private database and sends a comment to Claude, who runs `runner.mjs` in the session through `bridge.mjs` (see `docs/runbook.md`). Claude first writes a dry-run result; the Apply button is enabled only while that result matches the current plan; `bridge.mjs check-approval` re-checks the approval before any write. The token is forgotten once the account is loaded.
 
+In the wizard, the COM types the default password for people without email in the Hand-off step. It is saved in `handoff/secret-emailless` (30 minutes, never in the plan or report) and `bridge.mjs with-token --emailless` passes it to the runner as `MITTI_EMAILLESS_PASSWORD`. The page requires only the verified rule: 3 of 4 character classes.
+
 Commands: `snapshot-docs`, `assemble-plan`, `result-doc`, `apply-doc`, `check-approval`, `with-token`.
+
+## Decision ledger (Context step)
+
+Gather context reads up to four Gong calls in full (Glean `read_document`), then Claude extracts rows: area, what was said, a short quote, its source, and a `kind` code can check (`siteCount`, `groupCount`, `userCount`, `emailless`, `groupsFrom`, `migration`, or `none`). Code (`ledgerChecks`) compares each row with the built plan and lists disagreements ("the call says 3 sites, the file gives 12"). Rows are used unless you remove them (open questions are not used) and go to Claude and into `plan.ledger`. A disagreement is a warning in Review, never a block. Migration defaults to add only; a choice appears only when the calls point to renaming, moving or moving people, and the optional runner stages stay off unless turned on in the Hand-off step.
 
 ## Runner
 
@@ -99,6 +105,7 @@ Mitti's ladder is country, state, region, area, location (level 1 to 5); an acco
 | Upsert response | `operation` is an object (`{ action, status }`). |
 | Seats | Billing shows as a per-user INFO `REASON_SEAT_LIMIT_REACHED`. The runner counts these and requires `--ack-seats`. |
 | Email-less users | Need a password with 3 of 4 character classes (`MITTI_EMAILLESS_PASSWORD`). Validation accepted; the write was not run. |
+
 | Organisation name | `GET /share/connections` returns the organisation (`type: organisation`). |
 | Rename a site | `PUT /structures/v1/structures/{id}` with `name`, `description`, `fields` (full replacement). |
 | Move a site | `POST /structures/v1/structures/{id}/move` with `new_parent_id`. Descendants move with it. |
