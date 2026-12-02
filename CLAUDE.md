@@ -10,6 +10,12 @@ Mitti onboarding wizard (`docs/mitti-onboarding-wizard.html`, one HTML file, pub
 
 The goal of this project is to make the Customer Onboarding Manager's work simpler, never more complicated. Do not add steps, inputs, validations, blocks or confirmations without a good reason and the user's validation first. Say what the addition removes or prevents, and what it costs the user in clicks or time. Prefer removing a step, a default, or doing it in code over asking the user. If a change makes the process longer, say so and ask before building it.
 
+## Improvement loop
+
+- When the user corrects something, does extra work the tool should have done, or a run hits a manual step, add one line under "Open" in `docs/improvements.md` (date, trigger, what the user had to do, proposed fix). Do not interrupt the user to do it, and do not act on it.
+- Review is by the user only, once a week to start. If "Last review" is more than 7 days old, offer the review in one line at the start of a session. Show the open lines, ranked by how often they recur, and let the user pick. Implement only what is approved, with a test, then move the line to "Done" and update "Last review".
+- Never delete lines: move them to "Done".
+
 ## Hard rules
 
 - **Never write to Mitti without the human gate.** The runner is read-only unless `--confirm`. In the bridge flow the page's Apply button is the confirmation, and `bridge.mjs check-approval` must print `APPROVED` first. If it does not, stop and write nothing.
