@@ -7,7 +7,8 @@
  *   result-doc     --report report.json --req-id R --plan-sha S --out F   the dry-run result the page shows
  *   apply-doc      --report report.json --result-id ID --out F            the apply result the page shows
  *   check-approval --approve A.json --result R.json --plan-meta M.json    exit 0 only if the button approved THIS result
- *   with-token     --secret S.json -- <command...>                        run a command with MITTI_TOKEN set, token never printed
+ *   whoami-doc     --report who.json --req-id R --out F                    the token check the page shows (organisation the token reaches)
+ *   with-token     --secret S.json [--emailless P.json] -- <command...>   run a command with MITTI_TOKEN (and MITTI_EMAILLESS_PASSWORD) set, never printed
  */
 import { readFileSync, writeFileSync, readdirSync, statSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -19,7 +20,7 @@ const [cmd, ...rest] = process.argv.slice(2);
 const dd = rest.indexOf('--');
 const { values: a } = parseArgs({
   args: dd >= 0 ? rest.slice(0, dd) : rest,
-  options: { snapshot: { type: 'string' }, 'out-dir': { type: 'string' }, 'req-id': { type: 'string' }, 'in-dir': { type: 'string' }, out: { type: 'string' }, report: { type: 'string' }, 'plan-sha': { type: 'string' }, 'result-id': { type: 'string' }, approve: { type: 'string' }, result: { type: 'string' }, 'plan-meta': { type: 'string' }, secret: { type: 'string' } },
+  options: { snapshot: { type: 'string' }, 'out-dir': { type: 'string' }, 'req-id': { type: 'string' }, 'in-dir': { type: 'string' }, out: { type: 'string' }, report: { type: 'string' }, 'plan-sha': { type: 'string' }, 'result-id': { type: 'string' }, approve: { type: 'string' }, result: { type: 'string' }, 'plan-meta': { type: 'string' }, secret: { type: 'string' }, emailless: { type: 'string' } },
 });
 const MAX_DOC = 180000; // characters of JSON per document (the store allows 256 KiB)
 const read = (f) => JSON.parse(readFileSync(f, 'utf8'));
@@ -66,12 +67,16 @@ if (cmd === 'snapshot-docs') {
 } else if (cmd === 'result-doc') {
   if (!a.report || !a['req-id'] || !a['plan-sha'] || !a.out) fail('Need --report, --req-id, --plan-sha, --out');
   const r = read(a.report), sm = r.summary || {};
-  const doc = { reqId: a['req-id'], resultId: randomBytes(6).toString('hex'), planSha: a['plan-sha'], at: new Date().toISOString(), ok: !(r.problems || []).length && !(r.errors || []).length && !!r.summary, problems: trimList(r.problems), warnings: trimList(r.warnings), errors: trimList(r.errors), counts: sm.counts || null, fullSeatNew: sm.fullSeatNew || 0, newRoots: sm.newRoots || [], extraSeats: sm.extraSeats || 0, seatFlags: (r.seat?.flags || []).length, host: sm.host || '', org: sm.org || '', stages: sm.stages || [], emailSends: !!sm.emailSends };
+  const doc = { reqId: a['req-id'], resultId: randomBytes(6).toString('hex'), planSha: a['plan-sha'], at: new Date().toISOString(), ok: !(r.problems || []).length && !(r.errors || []).length && !!r.summary, problems: trimList(r.problems), warnings: trimList(r.warnings), errors: trimList(r.errors), counts: sm.counts || null, fullSeatNew: sm.fullSeatNew || 0, fields: sm.fields ? { create: (sm.fields.create || []).length, exists: (sm.fields.exists || []).length, values: sm.fields.values || 0, manual: trimList(sm.fields.manual || []) } : null, newRoots: sm.newRoots || [], extraSeats: sm.extraSeats || 0, seatFlags: (r.seat?.flags || []).length, host: sm.host || '', org: sm.org || '', stages: sm.stages || [], emailSends: !!sm.emailSends };
   writeFileSync(a.out, JSON.stringify(doc)); console.log(`resultId ${doc.resultId} ok=${doc.ok} extraSeats=${doc.extraSeats}`);
+} else if (cmd === 'whoami-doc') {
+  if (!a.report || !a['req-id'] || !a.out) fail('Need --report, --req-id, --out');
+  const r = read(a.report); const doc = { reqId: a['req-id'], at: new Date().toISOString(), ok: !!r.ok && !!r.orgName, orgName: String(r.orgName || '').slice(0, 200), host: r.host || '' };
+  writeFileSync(a.out, JSON.stringify(doc)); console.log(`whoami written: ok=${doc.ok}${doc.ok ? ' org="' + doc.orgName + '"' : ''}`);
 } else if (cmd === 'apply-doc') {
   if (!a.report || !a['result-id'] || !a.out) fail('Need --report, --result-id, --out');
   const r = read(a.report);
-  const doc = { resultId: a['result-id'], at: new Date().toISOString(), ok: !(r.errors || []).length, created: r.created || {}, updated: r.updated || {}, roleAssignments: r.roleAssignments || 0, errors: trimList(r.errors, 50), skipped: trimList(r.skipped, 50), warnings: trimList(r.warnings, 20) };
+  const doc = { resultId: a['result-id'], at: new Date().toISOString(), ok: !(r.errors || []).length, created: r.created || {}, updated: r.updated || {}, roleAssignments: r.roleAssignments || 0, fields: r.fields || null, errors: trimList(r.errors, 50), skipped: trimList(r.skipped, 50), warnings: trimList(r.warnings, 20) };
   writeFileSync(a.out, JSON.stringify(doc)); console.log(`apply result written: ok=${doc.ok}`);
 } else if (cmd === 'check-approval') {
   if (!a.approve || !a.result || !a['plan-meta']) fail('Need --approve, --result, --plan-meta');
@@ -87,10 +92,12 @@ if (cmd === 'snapshot-docs') {
   if (why.length) fail('NOT APPROVED: ' + why.join('; '), 3);
   console.log(`APPROVED ACK_SEATS=${Number(rs.extraSeats)}`);
 } else if (cmd === 'with-token') {
-  if (!a.secret || dd < 0 || dd === rest.length - 1) fail('Usage: with-token --secret S.json -- <command...>');
+  if (!a.secret || dd < 0 || dd === rest.length - 1) fail('Usage: with-token --secret S.json [--emailless P.json] -- <command...>');
   const sec = body(read(a.secret)); const token = String(sec.token || '');
   if (token.length < 20) fail('The secret file has no usable token.');
   const [exe, ...argv] = rest.slice(dd + 1);
-  const child = spawn(exe, argv, { stdio: 'inherit', env: { ...process.env, MITTI_TOKEN: token } });
+  const env = { ...process.env, MITTI_TOKEN: token };
+  if (a.emailless) { const pw = String(body(read(a.emailless)).password || ''); if (!pw) fail('The email-less password file has no password.'); env.MITTI_EMAILLESS_PASSWORD = pw; }
+  const child = spawn(exe, argv, { stdio: 'inherit', env });
   child.on('close', (c) => process.exit(c ?? 1));
-} else fail('Commands: snapshot-docs, assemble-plan, result-doc, apply-doc, check-approval, with-token');
+} else fail('Commands: snapshot-docs, assemble-plan, result-doc, whoami-doc, apply-doc, check-approval, with-token');

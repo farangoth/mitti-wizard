@@ -65,21 +65,21 @@ async function browser_dark(b,STUB,DIR,ACCOUNT,plan){ const c=await b.newContext
  ok(lvl['Region North']===1&&lvl['Region North > Area A']===2&&lvl['Region North > Area A > Depot 9']===3,'existing sites keep their level and a new child goes one below its parent');
  const heads=await p.evaluate(()=>[...document.querySelectorAll('.hbands>span')].map(e=>e.textContent));
  ok(heads.join('|')==='Level 1 · Company|Level 2 · Country|Level 3 · Area|Level 4 · Shop|Level 5 · Dealer','band headers use this account\'s own level names: '+heads.join(' | '));
- ok(await p.evaluate(()=>/Company › Country › Area › Shop › Dealer/.test(document.querySelector('.card').innerText)),'the Sites header lists the level names too');
+ ok(await p.evaluate(()=>/Company › Country › Area › Shop › Dealer/.test(([...document.querySelectorAll('.card')].find(c=>/ sites · /.test(c.innerText))||{innerText:''}).innerText)),'the Sites header lists the level names too');
  const pj=await p.evaluate(()=>JSON.parse(planJson('')).sites.map(x=>x.path.join('>')+'='+x.metaLabel).join(';'));
  ok(/Spain=area/.test(pj)&&/Spain>Madrid=location/.test(pj),'the plan carries each site\'s level (Spain=area, Madrid=location): '+pj);
  ok(await p.evaluate(()=>{const c=[...document.querySelectorAll('.hcard')].find(x=>x.querySelector('.hc-name').textContent==='Spain');return c&&getComputedStyle(c.parentElement).marginLeft==='840px';}),'the Spain tree starts in the level-4 band (3 columns in)');
  // review: account-specific hierarchy text, no generic text, no off-topic advice
- await p.evaluate(()=>{S.step=5;S.demo=false;render();}); await p.waitForTimeout(300);
- const rv=await p.evaluate(()=>document.body.innerText);
- ok(/How the site hierarchy works in this account/.test(rv)&&/12 sites/.test(rv)&&/Spain/.test(rv)&&/Madrid/.test(rv)&&/Dealer/.test(rv),'Review explains the hierarchy with this account\'s sites and level names');
+ await p.evaluate(()=>{S.step=4;S.demo=false;render();}); await p.waitForTimeout(300);
+ const rv=await p.evaluate(()=>(document.querySelectorAll('details').forEach(d=>d.open=true),document.body.innerText));
+ ok(/How the site hierarchy works in this account/.test(rv)&&/12 sites/.test(rv)&&/Spain/.test(rv)&&/Madrid/.test(rv)&&/Dealer/.test(rv),'Structure explains the hierarchy with this account\'s sites and level names');
  ok(/Someone added to Area A \(Country\) also gets the 3 sites below it: Depot 9, Depot 1, Depot 2\. Someone added to Depot 9 \(Area\) gets only that site/.test(rv),'the access example uses a site this setup changes, with this account\'s level names');
  ok(!/Access flows down the tree|Where your people work/.test(rv),'no generic hierarchy text');
  ok(!/billing|charged|Early Access|auto-purchase/i.test(rv),'no billing advice on the Review page');
- await p.evaluate(()=>{S.demo=true;render();}); await p.waitForTimeout(300);
+ await p.evaluate(()=>{S.step=5;S.demo=true;render();}); await p.waitForTimeout(300);
  const dm=await p.evaluate(()=>({t:document.body.innerText,bands:document.querySelectorAll('.demo .hbands>span').length,cards:document.querySelectorAll('.demo .hcard').length,drag:document.querySelectorAll('.demo .hcard[draggable=true]').length}));
  ok(dm.bands===5&&dm.cards>=5&&dm.drag===0,'the customer demo shows the banded tree, read-only ('+dm.cards+' cards)');
- ok(/This account has 12 sites/.test(dm.t)&&!/Access flows down the tree/.test(dm.t),'the demo explains this account\'s hierarchy');
+ ok(/12 sites on \d+ levels/.test(dm.t)&&!/Access flows down the tree/.test(dm.t),'the demo says what the sites represent, with the numbers');
  await p.evaluate(()=>{S.demo=false;S.step=4;S.tab='sites';render();});
  // scope: nothing but groups, sites, roles and users
  const sc=await p.evaluate(()=>({rules:RULES,interp:INTERP,ir:INTERP_RULES,seat:Object.values(SEATS).map(x=>x.note).join(' ')}));
@@ -102,10 +102,10 @@ async function browser_dark(b,STUB,DIR,ACCOUNT,plan){ const c=await b.newContext
  await p.click('[data-act=levelcheck]'); await p.waitForTimeout(400);
  const lc2=await p.evaluate(()=>[...document.querySelectorAll('.card')].find(x=>/Levels check/.test(x.textContent)).textContent);
  ok(/1 level mixes site types/.test(lc2.replace(/\n/g,' '))&&/Level 3 · Area: depots mixed/.test(lc2.replace(/\n/g,' '))&&/Depot 9/.test(lc2)&&/Level 2 · Country: regions one type/.test(lc2.replace(/\n/g,' ')),'Claude\'s level check shows one type vs mixed per level, with the outliers');
- ok(await p.evaluate(()=>S.claudeNotes.some(n=>/Level 3 \(Area\) mixes types of site/.test(n))&&checks().some(c=>/Level 3 mix more than one type/.test(c.m))),'a mixed level also shows in the Claude notes and the Review checks');
+ ok(await p.evaluate(()=>S.claudeNotes.some(n=>/Level 3 \(Area\) mixes types of site/.test(n))&&checks().some(c=>/Levels?\b.*\b3\b.*mix more than one type/.test(c.m))),'a mixed level also shows in the Claude notes and the Review checks');
  // groups tab
  await p.evaluate(()=>{S.tab='groups';render();}); await p.waitForTimeout(400);
- const g=await p.evaluate(()=>({rows:document.querySelectorAll('tbody tr').length,inputs:document.querySelectorAll('tbody input[data-f=name]').length,chips:[...document.querySelectorAll('tbody .pill')].map(e=>e.textContent),txt:document.querySelector('.tbl').innerText}));
+ const g=await p.evaluate(()=>({rows:document.querySelector('.tbl').querySelectorAll('tbody tr').length,inputs:document.querySelector('.tbl').querySelectorAll('tbody input[data-f=name]').length,chips:[...document.querySelectorAll('tbody .pill')].map(e=>e.textContent),txt:document.querySelector('.tbl').innerText}));
  ok(g.rows===4&&g.inputs===2,'groups tab: 4 groups (2 plan + 2 account-only), only the plan ones editable');
  ok(g.chips.includes('modified')&&g.chips.includes('new')&&g.chips.filter(c=>c==='in account').length===2,'groups chips: '+g.chips.join(', '));
  ok(/Quality team/.test(g.txt)&&/12 in account/.test(g.txt)&&/Described i/.test(g.txt),'group descriptions: Mitti\'s own, member counts, and Claude\'s for the rest');
@@ -113,7 +113,7 @@ async function browser_dark(b,STUB,DIR,ACCOUNT,plan){ const c=await b.newContext
  await p.evaluate(()=>{S.tab='roles';render();}); await p.waitForTimeout(200);
  const r=await p.evaluate(()=>({t:document.body.innerText,n:document.querySelectorAll('.psrow').length}));
  ok(r.n===3&&/Permission sets in this account/.test(r.t)&&/default for premium/.test(r.t)&&/email-less ok/.test(r.t)&&/Everyday use/.test(r.t),'roles tab lists the account\'s permission sets as in account');
- ok(/Site Supervisor/.test(r.t)&&/Roles proposed for this customer/.test(r.t),'proposed roles stay below with their own chip');
+ ok(/Site Supervisor/.test(r.t)&&/Roles to create/.test(r.t),'roles still to create are listed below the account permission sets');
  ok(errs.length===0,'no page errors'+(errs.length?': '+errs.join(' | '):''));
  // phone width screenshots
  const ph=await ctx.newPage(); await ph.setViewportSize({width:400,height:860}); await ph.addInitScript(STUB); await ph.goto('file://'+DIR+'/page.html'); await ph.waitForTimeout(600);

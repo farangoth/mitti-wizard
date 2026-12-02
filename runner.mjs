@@ -34,6 +34,7 @@ const { values: args } = parseArgs({
     stages: { type: 'string', default: 'sites,groups,users,roles' },
     'root-label': { type: 'string' },
     snapshot: { type: 'string' },
+    whoami: { type: 'string' },
     'ignore-required-fields': { type: 'boolean', default: false },
     'site-type-id': { type: 'string' },
     'group-type-id': { type: 'string' },
@@ -54,7 +55,7 @@ const normKey = (s) =>
 const pathKey = (p) => p.map(normKey).join(' > ');
 const short = (s) => String(s).replace(SEAT, '');
 
-if (args.help || (!args.plan && !args.snapshot)) {
+if (args.help || (!args.plan && !args.snapshot && !args.whoami)) {
   log('Usage: MITTI_TOKEN=... node runner.mjs --snapshot mitti-account.json   (read-only, for the wizard)\n       MITTI_TOKEN=... node runner.mjs --plan mitti-plan.json [--confirm] [--ack-seats N] [--state state.json] [--out report.json] [--host https://api.mitti.com]');
   process.exit(args.help ? 0 : 2);
 }
@@ -64,7 +65,7 @@ const plan = args.plan ? JSON.parse(readFileSync(args.plan, 'utf8')) : null;
 if (plan && plan.schema !== 'mitti-onboarding-plan/1') { console.error('Unsupported plan schema: ' + plan.schema); process.exit(2); }
 const HOST = (args.host || plan?.apiBase || DEFAULT_HOST).replace(/\/+$/, '');
 const STAGES = new Set(args.stages.split(',').map((x) => x.trim()).filter(Boolean));
-for (const x of STAGES) if (!['sites', 'groups', 'users', 'roles', 'restructure', 'removeold'].includes(x)) { console.error('Unknown stage: ' + x); process.exit(2); }
+for (const x of STAGES) if (!['sites', 'groups', 'users', 'roles', 'restructure', 'removeold', 'fields'].includes(x)) { console.error('Unknown stage: ' + x); process.exit(2); }
 const planHash = createHash('sha256').update(JSON.stringify(plan || {})).digest('hex').slice(0, 16);
 const ROOT_LABEL = args['root-label'] || plan?.rootLabel || '';
 const UPSERT_LIMIT = Number(args['upsert-limit']);
@@ -314,7 +315,7 @@ function build(acct) {
     if (row.emailless || !username.includes('@')) { row.noEmail = true; warnings.push(`User "${username}" has no email: gets the default password from MITTI_EMAILLESS_PASSWORD (shared by all email-less users).`); }
     if (!found) {
       if ((row.emailless || !username.includes('@')) && STAGES.has('users') && EMAILLESS_PW && [/[A-Z]/, /[a-z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((re) => re.test(EMAILLESS_PW)).length < 3 && !pwWarned++) prob('MITTI_EMAILLESS_PASSWORD is too weak: it needs at least 3 of uppercase, lowercase, number, symbol (the API rejects it otherwise).');
-      if ((row.emailless || !username.includes('@')) && STAGES.has('users') && !EMAILLESS_PW) prob(`User "${username}" has no email and needs a password. Set MITTI_EMAILLESS_PASSWORD (a default for all email-less users) in the environment.`);
+      if ((row.emailless || !username.includes('@')) && STAGES.has('users') && !EMAILLESS_PW) prob(`User "${username}" has no email and needs a password. In the wizard, type the default password in the Hand-off step; in the terminal, set MITTI_EMAILLESS_PASSWORD (a default for all email-less users).`);
       if (!/^SUBSCRIPTION_SEAT_TYPE_(PREMIUM|LITE|COLLABORATOR)$/.test(row.seat || '')) prob(`User "${username}" has unsupported seat "${row.seat}".`);
       else { const r = resolvePs(row); if (r.error) prob(`User "${username}": ${r.error}.`); else row.ps = r; }
     }
@@ -382,6 +383,13 @@ const chunk = (a, n) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) =
 /* ------------------------------------------------------------------- main */
 async function main() {
   log(`Host: ${HOST}`);
+  if (args.whoami) { // read-only: which organisation does this token belong to?
+    const cn = await api('GET', '/share/connections');
+    const orgName = (cn.status === 200 ? (cn.json?.groups || []).find((g) => g.type === 'organisation')?.name : '') || '';
+    writeFileSync(args.whoami, redact(JSON.stringify({ ok: !!orgName, orgName, host: HOST, status: cn.status, generatedAt: new Date().toISOString() })));
+    log(orgName ? `Token reaches organisation "${orgName}".` : `Could not read the organisation (${cn.status}).`);
+    return orgName ? 0 : 1;
+  }
   log(`Mode: ${args.confirm ? 'WRITE (--confirm)' : 'read-only (no --confirm)'} | plan hash ${planHash} | customer: ${plan?.customer || '-'}`);
   log('Reading account (read-only)...');
   const acct = await readAccount();
@@ -487,7 +495,21 @@ async function main() {
     }
   }
   const premium = newUsers.filter((u) => u.seat === SEAT + 'PREMIUM').length;
+  /* optional stage "fields": user custom fields from columns with no home. Site and group fields cannot be created through the API: they are reported for the hand-off list. */
+  const fieldsInfo = { create: [], exists: [], values: 0, manual: [] }; const fieldDefs = [];
+  if (STAGES.has('fields') && Array.isArray(plan?.fields) && plan.fields.length) {
+    const lr = await api('POST', '/users/v1/fields/list', {});
+    if (lr.status !== 200) b.warnings.push(`Could not list the user fields (${lr.status}); they are not checked.`);
+    const have = new Map(((lr.json?.fields) || []).filter((f) => f.category !== 'FIELD_CATEGORY_SYSTEM_FIELD').map((f) => [normKey(f.name), f]));
+    for (const f of plan.fields) {
+      const why = f.place !== 'user' ? `${f.place} fields cannot be created through the API` : !['FIELD_VALUE_TYPE_STRING', 'FIELD_VALUE_TYPE_INTEGER', 'FIELD_VALUE_TYPE_SELECT'].includes(f.type) ? `type ${String(f.type).replace('FIELD_VALUE_TYPE_', '').toLowerCase()} is not supported by the runner yet` : '';
+      if (why) { fieldsInfo.manual.push({ name: f.name, place: f.place, type: f.type, why }); continue; }
+      const ex = have.get(normKey(f.name)); (ex ? fieldsInfo.exists : fieldsInfo.create).push(f.name);
+      fieldsInfo.values += Object.keys(f.values || {}).length; fieldDefs.push({ ...f, existing: ex || null });
+    }
+  }
   report.summary = { removeOld: { people: removal.people, memberships: removal.memberships, examples: removal.examples }, restructure: { rename: restr.rename, move: restr.move, skip: restr.skip }, host: HOST, org: acct.orgId, stages: [...STAGES], counts: { sites: { plan: b.sites.length, exists: b.sites.length - newSites.length, create: newSites.length }, groups: { plan: b.groups.length, exists: b.groups.length - newGroups.length, create: newGroups.length }, users: { plan: b.users.length, exists: oldUsers.length, create: newUsers.length } }, fullSeatNew: premium, extraSeats: 0, emailSends: !!plan.options?.sendEmail, newRoots: newSites.filter((x) => !x.parentKey).map((x) => ({ name: x.name, label: x.metaLabel || (parents.has(x.key) ? ROOT_LABEL : '') || 'location', levels: x.height })) };
+  report.summary.fields = fieldsInfo;
 
   log('\nStage A: diff (plan vs live account)');
   log('  item      plan  exists  to create');
@@ -646,6 +668,31 @@ async function main() {
     log(`  users processed ${Math.min(todo.indexOf(batch[batch.length - 1]) + 1, todo.length)}/${todo.length}`);
   }
   state.stages.users = 'done'; saveState();
+
+  // user custom fields (stage "fields"): create the missing ones, then set each person's value
+  if (fieldDefs.length) {
+    report.fields = { created: 0, valuesSet: 0 };
+    for (const f of fieldDefs) {
+      if (f.existing) continue;
+      const opts = f.type === 'FIELD_VALUE_TYPE_SELECT' ? (f.options || []).map((label, i) => ({ label, order: i })) : undefined;
+      const r = await api('POST', '/users/v1/fields', clean({ data_type: f.type, name: f.name, description: '', settings: { show_on_profile: true, allow_self_update: false }, select_options: opts }));
+      if (r.status !== 200 || !r.json?.field?.id) { addErr(`user field ${f.name}`, r.status, apiMsg(r)); continue; }
+      f.existing = r.json.field; report.fields.created++;
+    }
+    for (const u of STAGES.has('users') ? b.users : []) {
+      const id = uid[u.username.toLowerCase()]; if (!id) continue; const attrs = [];
+      for (const f of fieldDefs) {
+        const val = (f.values || {})[u.username.toLowerCase()]; if (val == null || !f.existing?.id) continue;
+        if (f.type === 'FIELD_VALUE_TYPE_SELECT') { const opt = (f.existing.select_options || []).find((x) => normKey(x.label) === normKey(val)); if (opt) attrs.push({ field_id: f.existing.id, attribute_values: [{ uuid_value: opt.id }] }); }
+        else attrs.push({ field_id: f.existing.id, attribute_values: [{ string_value: String(val) }] });
+      }
+      if (!attrs.length) continue;
+      const r = await api('POST', `/users/v1/users/${id}/attributes`, { attributes: attrs });
+      if (r.status !== 200) { addErr(`user fields for ${u.username}`, r.status, apiMsg(r)); continue; }
+      report.fields.valuesSet += attrs.length;
+    }
+    log(`  user fields created: ${report.fields.created}, values set: ${report.fields.valuesSet}`);
+  }
 
   // role assignments (only roles with a roleId)
   const byRole = {};

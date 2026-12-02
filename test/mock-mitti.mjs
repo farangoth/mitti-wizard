@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 
 export function startMock(opts = {}) {
   const o = { upsertLimit: 1000, windowMs: 1000, freeSeats: 1000, strictUsername: false, token: 'test-token', ...opts };
-  const db = { sites: [], groups: [], users: [], memberships: [], newSeen: 0, roleMembers: [], log: [], hits: [], upsertStamps: [] };
+  const db = { sites: [], groups: [], users: [], memberships: [], newSeen: 0, roleMembers: [], userFields: [], attrs: [], log: [], hits: [], upsertStamps: [] };
   const permsets = [
     { id: 'ps-std', name: 'Standard', seats: ['SUBSCRIPTION_SEAT_TYPE_PREMIUM'], def: ['SUBSCRIPTION_SEAT_TYPE_PREMIUM'], emailless: true },
     { id: 'ps-basic', name: 'Basic', seats: ['SUBSCRIPTION_SEAT_TYPE_LITE', 'SUBSCRIPTION_SEAT_TYPE_PREMIUM'], def: ['SUBSCRIPTION_SEAT_TYPE_LITE'], emailless: true },
@@ -70,6 +70,27 @@ export function startMock(opts = {}) {
       }
       if (path === '/share/connections') return send(200, { groups: [{ id: 'role_abc', name: 'Test Org Ltd', type: 'organisation' }] });
       if (path === '/directory/v1/organization/labels') return send(200, { custom_labels: { country: 'Company', location: 'Dealer' } });
+      if (path === '/users/v1/fields/list') return send(200, { fields: [{ id: 'sys-1', name: 'Job title', category: 'FIELD_CATEGORY_SYSTEM_FIELD', data_type: 'FIELD_VALUE_TYPE_STRING' }, ...db.userFields] });
+      if (path === '/users/v1/fields' && req.method === 'POST') {
+        const TYPES = ['FIELD_VALUE_TYPE_STRING', 'FIELD_VALUE_TYPE_INTEGER', 'FIELD_VALUE_TYPE_TIMESTAMP', 'FIELD_VALUE_TYPE_SELECT', 'FIELD_VALUE_TYPE_MULTI_SELECT'];
+        if (!TYPES.includes(body.data_type)) return send(400, { message: 'data_type is required' });
+        if (!body.name) return send(400, { message: 'name is required' });
+        if (typeof body.settings?.show_on_profile !== 'boolean' || typeof body.settings?.allow_self_update !== 'boolean') return send(400, { message: 'settings.show_on_profile and settings.allow_self_update are required' });
+        if (body.data_type === 'FIELD_VALUE_TYPE_SELECT' && !(body.select_options || []).length) return send(400, { message: 'select_options are required for a select field' });
+        write(); const f = { id: randomUUID(), name: body.name, data_type: body.data_type, category: 'FIELD_CATEGORY_CUSTOM_FIELD', select_options: (body.select_options || []).map((x) => ({ id: randomUUID(), label: x.label, order: x.order })) };
+        db.userFields.push(f); return send(200, { field: f });
+      }
+      const am = path.match(/^\/users\/v1\/users\/([^/]+)\/attributes$/);
+      if (am && req.method === 'POST') {
+        if (!db.users.some((x) => x.id === am[1])) return send(404, { message: 'user not found' });
+        if (!Array.isArray(body.attributes) || !body.attributes.length) return send(400, { message: 'attributes is required' });
+        for (const a of body.attributes) {
+          const f = db.userFields.find((x) => x.id === a.field_id); if (!f) return send(400, { message: 'unknown field_id' });
+          const v = a.attribute_values; if (!Array.isArray(v) || v.length !== 1 || Object.keys(v[0]).length !== 1 || !['string_value', 'uuid_value', 'timestamp_value'].includes(Object.keys(v[0])[0])) return send(400, { message: 'attribute_values needs exactly one value' });
+          if (f.data_type === 'FIELD_VALUE_TYPE_SELECT' && !f.select_options.some((x) => x.id === v[0].uuid_value)) return send(400, { message: 'uuid_value must be one of the select options' });
+        }
+        write(); for (const a of body.attributes) db.attrs.push({ user: am[1], field: a.field_id, value: a.attribute_values[0] }); return send(200, {});
+      }
       if (path === '/users/v1/users/list') {
         const off = Number(body.page_token || 0), n = body.page_size || 50;
         return send(200, { users: db.users.slice(off, off + n).map((u) => ({ user_id: u.id, org_id: 'org-test', username: u.username, email: u.email, seat_type: u.seat, status: 'USER_ACTIVE_STATUS_ACTIVE' })), next_page_token: off + n < db.users.length ? String(off + n) : '' });

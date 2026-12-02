@@ -17,13 +17,37 @@ Artifact: `https://claude.ai/artifact/STChEFWt43NiHUT6u2U1MF`. Work from the rep
 5. Use a scratch directory for files (the session's scratchpad), never the repo.
 6. Existing database documents need `if_version`: `list` the `handoff` collection first, then pin each write to the version you saw.
 7. Reply in the comment thread with counts and anything odd. Never put the token, or more than 4 characters of it, in a reply.
+8. A token has an `expiresAt` (30 minutes after it was saved). Never use one that has expired.
+
+## 0. A session has just opened for this artifact: pick up queued requests
+
+The page keeps working when no Claude session is listening: it saves the token and the request in `handoff` and waits.
+If the page is still open it sends its comment as soon as a session appears, so most of the time you are woken by that comment.
+If the page was closed in between, nobody woke you, so check once when a session starts or resumes for this artifact:
+
+1. `get` `handoff/request`. If it does not exist, or has no `queued: true`, there is nothing waiting: stop.
+2. For `kind: read`: if `handoff/snap-meta` already has the same `reqId`, it was handled: stop. Otherwise do section 1 as if the comment had arrived.
+3. For `kind: check`: if `handoff/plan-result` already has the same `reqId`, it was handled: stop. Otherwise do section 2.
+4. **Never** pick up an `apply` this way. Apply needs the approval document and a fresh comment from the page button (section 3).
+5. Before using the token, `get` `handoff/secret` with `out_dir` and read only `expiresAt`. If it is in the past, or missing, do **not** use the token: reply that it expired and ask the user to paste it again (the page removes it after 30 minutes).
+6. Say in the reply that the request had been waiting, and for how long (`handoff/request.at`).
+
+## 0. Check the token (read-only)
+
+Trigger: a comment "Mitti token check <reqId>: WHOAMI".
+
+1. `get` `handoff/request` and confirm `kind` is `whoami` and `reqId` matches the comment. If not, stop and say so.
+2. `get` `handoff/secret` with `out_dir: <scratch>/secret`. Do not print it. Check that its `hint` matches the 4 characters in the comment and that `expiresAt` has not passed.
+3. `node bridge.mjs with-token --secret <scratch>/secret/handoff/secret.json -- node runner.mjs --whoami <scratch>/who.json`
+4. `node bridge.mjs whoami-doc --report <scratch>/who.json --req-id <reqId> --out <scratch>/whoami.json`, then write `handoff/whoami` (`set` from file).
+5. Reply with the organisation name only. The page compares it with the onboarding request and the account read in step 2.
 
 ## 1. Read the account (read-only)
 
 Trigger: a comment "Mitti sync request <reqId>: READ the existing account".
 
 1. `get` `handoff/request` and confirm `kind` is `read` and `reqId` matches the comment. If not, stop and say so.
-2. `get` `handoff/secret` with `out_dir: <scratch>/secret` (writes `<scratch>/secret/handoff/secret.json`). Do not print it.
+2. `get` `handoff/secret` with `out_dir: <scratch>/secret` (writes `<scratch>/secret/handoff/secret.json`). Do not print it. Check that its `hint` matches the 4 characters in the comment and that `expiresAt` has not passed.
 3. Snapshot, read-only:
    `node bridge.mjs with-token --secret <scratch>/secret/handoff/secret.json -- node runner.mjs --snapshot <scratch>/mitti-account.json`
 4. `node bridge.mjs snapshot-docs --snapshot <scratch>/mitti-account.json --out-dir <scratch>/docs --req-id <reqId>`
@@ -37,9 +61,10 @@ Trigger: a comment "Mitti plan check <reqId>: DRY RUN".
 
 1. `get` `handoff/request` (`kind: check`, matching `reqId`), then `get` `handoff/plan-meta` and `plan-0..N-1` with `out_dir: <scratch>/handoff-docs`.
 2. `node bridge.mjs assemble-plan --in-dir <scratch>/handoff-docs --out <scratch>/mitti-plan.json`. It verifies the sha256; if it fails, stop and reply that the plan does not match.
-3. Dry run (no `--confirm`):
-   `node bridge.mjs with-token --secret <scratch>/secret/handoff/secret.json -- node runner.mjs --plan <scratch>/mitti-plan.json --state <scratch>/state.json --out <scratch>/report.json --manual-csv <scratch>/manual.csv`
-   Add `--stages <plan-meta.stages>` (the page's scope switch: `sites,groups` means sites and groups only, no users and no seats; otherwise omit it). Levels of new top-level sites come from the plan (`metaLabel`), so no `--root-label` is needed; add `--site-type-id` and `--group-type-id` only if the runner reports they are needed. In the reply, state the level each new top-level site is created at (the summary lists `newRoots`).
+3. If the comment says a default password for people without email is in `handoff/secret-emailless`, `get` it too with the same `out_dir` (writes `secret-emailless.json`) and pass `--emailless` to `with-token` as shown below. Never print it or quote it. If the comment does not mention it, leave `--emailless` out.
+   Dry run (no `--confirm`):
+   `node bridge.mjs with-token --secret <scratch>/secret/handoff/secret.json [--emailless <scratch>/secret/handoff/secret-emailless.json] -- node runner.mjs --plan <scratch>/mitti-plan.json --state <scratch>/state.json --out <scratch>/report.json --manual-csv <scratch>/manual.csv`
+   Add `--stages <plan-meta.stages>` (the page's scope switch: `sites,groups` means sites and groups only, no users and no seats; `fields` in the list means user custom fields are created and filled; otherwise omit it). Levels of new top-level sites come from the plan (`metaLabel`), so no `--root-label` is needed; add `--site-type-id` and `--group-type-id` only if the runner reports they are needed. In the reply, state the level each new top-level site is created at (the summary lists `newRoots`).
 4. `node bridge.mjs result-doc --report <scratch>/report.json --req-id <reqId> --plan-sha <sha256 from plan-meta> --out <scratch>/plan-result.json`
 5. Write `handoff/plan-result` (`set` from file; it replaces the earlier result).
 6. Reply with the counts, full-seat users, extra paid seats, and every problem. If `ok` is false, say what to fix. Do not suggest pressing Apply.
@@ -52,13 +77,14 @@ Trigger: a comment "Mitti apply APPROVED with the page button".
 2. `node bridge.mjs check-approval --approve <approve.json> --result <plan-result.json> --plan-meta <plan-meta.json>`.
    If it does not print `APPROVED ACK_SEATS=N`, **stop**: write nothing, and reply with the reason it printed.
 3. Run with the same plan file and flags as the dry run (including the same `--stages`), plus `--confirm` and, only when N is greater than 0, `--ack-seats N`:
-   `node bridge.mjs with-token --secret <scratch>/secret/handoff/secret.json -- node runner.mjs --plan <scratch>/mitti-plan.json --confirm [--ack-seats N] --state <scratch>/state-apply.json --out <scratch>/report-apply.json --manual-csv <scratch>/manual.csv`
+   `node bridge.mjs with-token --secret <scratch>/secret/handoff/secret.json [--emailless <scratch>/secret/handoff/secret-emailless.json] -- node runner.mjs --plan <scratch>/mitti-plan.json --confirm [--ack-seats N] --state <scratch>/state-apply.json --out <scratch>/report-apply.json --manual-csv <scratch>/manual.csv`
 4. `node bridge.mjs apply-doc --report <scratch>/report-apply.json --result-id <resultId> --out <scratch>/apply-result.json`, then write `handoff/apply-result`.
 5. Reply with what was created, updated, skipped and failed. Remind the user to press **Forget the token** and revoke the token in Mitti.
 6. If the runner refuses (seat gate, validation errors, plan problems), it writes nothing; report exactly why.
 
 ## Cleaning up
 
+- The page deletes `handoff/secret` and `handoff/secret-emailless` (the default password for people without email, typed by the COM) when it opens and after an account read. Both expire after 30 minutes, and **Forget the token** removes both.
 - The page deletes `handoff/secret` when it opens and after an account read. The user can also press **Forget the token**.
 - My temporary copy of the token (`<scratch>/secret/...`) is a file I created. **Removing it is a deletion, and the user's standing rule is that I never delete anything without asking**, so ask once per session whether I may remove my own temporary token copy. Until then, leave it in the scratchpad and say where it is.
 - Snapshots and plans hold names and emails. The user clears them with **Forget the snapshot** and **Clear the saved plan and results**.

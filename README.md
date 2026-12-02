@@ -15,7 +15,7 @@ Turns a customer's user file (Excel or CSV) into a clean structure of **sites, g
 ## Quick start
 
 ```bash
-npm test                 # offline: runner, wizard engine, bridge, headers, matcher (mock server, no network)
+npm test                 # offline: runner, wizard engine, bridge, headers, matcher, cleaning rules (mock server, no network)
 npm run test:e2e         # browser suites (needs Playwright)
 
 # terminal route: read-only dry run, then the real run
@@ -41,7 +41,17 @@ Claude's side chat proposes changes in a pane with Apply and Reject buttons; not
 
 The page saves the token and plan in the artifact's private database and sends a comment to Claude, who runs `runner.mjs` in the session through `bridge.mjs` (see `docs/runbook.md`). Claude first writes a dry-run result; the Apply button is enabled only while that result matches the current plan; `bridge.mjs check-approval` re-checks the approval before any write. The token is forgotten once the account is loaded.
 
+In the wizard, the COM types the default password for people without email in the Hand-off step. It is saved in `handoff/secret-emailless` (30 minutes, never in the plan or report) and `bridge.mjs with-token --emailless` passes it to the runner as `MITTI_EMAILLESS_PASSWORD`. The page requires only the verified rule: 3 of 4 character classes.
+
 Commands: `snapshot-docs`, `assemble-plan`, `result-doc`, `apply-doc`, `check-approval`, `with-token`.
+
+## Decision ledger (Context step)
+
+Gather context reads up to four Gong calls in full (Glean `read_document`), then Claude extracts rows: area, what was said, a short quote, its source, and a `kind` code can check (`siteCount`, `groupCount`, `userCount`, `emailless`, `groupsFrom`, `migration`, or `none`). Code (`ledgerChecks`) compares each row with the built plan and lists disagreements ("the call says 3 sites, the file gives 12"). Rows are used unless you remove them (open questions are not used) and go to Claude and into `plan.ledger`. A disagreement is a warning in Review, never a block. Migration defaults to add only; a choice appears only when the calls point to renaming, moving or moving people, and the optional runner stages stay off unless turned on in the Hand-off step.
+
+## Restructure helper (migration)
+
+`planSiteRestructure(existing, target)` compares the account with the new structure. A site keeps its level; every site above the bottom can be renamed or moved under another site on the level above. It returns what to keep, rename, move, create (padding sites with the same name as their parent are flagged) and what to retire. Sites that cannot reach their new level are retired and a new site is created. Old sites are never deleted: they are listed to empty and archive by hand. The Sites tab shows it in migration mode; accepting it adds the renames and moves to the plan's `changes`, which the optional `restructure` stage applies after its own dry run.
 
 ## Runner
 
@@ -49,6 +59,8 @@ Commands: `snapshot-docs`, `assemble-plan`, `result-doc`, `apply-doc`, `check-ap
 - `--stages sites,groups,users,roles` (default). Optional stages, off unless named:
   - `restructure`: rename or move existing sites (plan field `changes`). Refused for a site with custom field values; a moved site is matched, not created twice.
   - `removeold`: people the file puts on other sites lose their old **direct** site memberships. A parent or child of a planned site, inherited access and people not in the plan are never touched. The dry run lists who loses what.
+  - `fields`: user custom fields for the file columns that have no home. The dry run lists the fields it would create (text, number, list of choices) and what goes on the manual list (site and group fields, dates). With `--confirm` it creates the missing user fields and sets each person's value. Added only when the plan has such fields. Written from the developer docs and the mock; not yet run against the real API.
+- `--whoami file.json` reads only the organisation the token reaches (used by the Hand-off token check).
 - `--ack-seats N` is required when validation flags paid seats; N must be at least the number shown.
 - `--state state.json` makes a run resumable (refused for another plan or host).
 - Roles are assigned only when the plan carries a `roleId`; otherwise `role-assignments-manual.csv` is written.
@@ -56,6 +68,32 @@ Commands: `snapshot-docs`, `assemble-plan`, `result-doc`, `apply-doc`, `check-ap
 ## Matching rules
 
 One name matcher serves sites, groups and roles. A typo, accent, plural, translation (EN FR ES PT DE) or abbreviation of the same word matches; a different whole word never does ("Sales Ops" = "Sales Operations", not "Sales Managers"; "Depot 1" is not "Depot 2"). Typos are merged for you; translations and abbreviations are proposed. Roles matching an existing permission set are merged.
+
+## Cleaning rules (code, no Claude)
+
+`auto` = fixed by itself and listed. `proposed` = shown with a button, never applied alone. `review` = a flag, nothing changes.
+
+| Rule | Level |
+|---|---|
+| Emails: a rare typo of the company domain (`acme.cmo`, fewer than 2% of addresses) is corrected; a bigger near-copy or a free-provider typo (`gmial.com`) is shown | auto / review |
+| Invalid email with an employee ID becomes a username login and is said; without an ID the row is left out. More than 10 left-out rows become one message with the percentage | review |
+| One email, two different employee IDs: the first keeps the email, the next one gets a username login from the ID | auto, listed |
+| Same employee ID, names less than 60% alike; same site, names 90% alike: flagged, never merged | review |
+| A generic ending (`Office`, `Store`, `Depot`...) on a site name: "Leeds Office" is proposed as "Leeds". "Leeds Depot" and "Leeds Office" stay apart | proposed |
+| Initials (`HSE` = Health Safety Environment, `HR` = Human Resources) and job-title translations (EN FR ES PT DE) | proposed |
+| A seat name (Basic, Full, Lite, Guest...) in a job-title or group column is never a group; it is a hint on the person | auto |
+| A site without its upper levels takes them from the other rows when every other row with that site agrees | auto, listed |
+| A row with no site while others have one goes to `Site to confirm`; Review blocks the upload until it is gone | review |
+| No site column at all: one site named after the customer (low confidence). Optional: one site per team under it | review / proposed |
+| `PL - Ruda`: the code is removed; the sites of each code can be put under one country site | proposed |
+| Groups come from team columns, job titles, both (default) or none. The file check asks when both exist | proposed |
+| A new branch that ends above level 5 gets a site with the same name below it (one click, Undo). People stay where they are | proposed |
+| One type of site per level (country, continent, team, place) is checked by code. Claude is only asked on request (a region next to a city) | review |
+| A group that is a place (country, continent, or the name of a site) becomes a site; `Leeds - Cooks` becomes the team `Cooks`. A person already on or below the site is not given it | proposed |
+| Job title hint on the People page (lead, guest, possible admin). Never applied, no seat changed. Full is the paid seat | hint |
+| A new site whose people are at an account site is matched by people (60% or more, 2 or more people). Only when the account was imported with each person's sites; the API read gives counts only | proposed |
+
+Claude does: the customer context summary, one-line descriptions, the side chat, and the optional "Infer structure with Claude" step. After that step the file check lists Claude's site tree, groups and roles, each with a button to ignore them: the file alone then builds the plan. "Use rules only" builds the whole structure without it. Claude cannot overwrite a column the code already read, and its `valueMaps` are no longer used.
 
 ## Levels
 
@@ -73,6 +111,7 @@ Mitti's ladder is country, state, region, area, location (level 1 to 5); an acco
 | Upsert response | `operation` is an object (`{ action, status }`). |
 | Seats | Billing shows as a per-user INFO `REASON_SEAT_LIMIT_REACHED`. The runner counts these and requires `--ack-seats`. |
 | Email-less users | Need a password with 3 of 4 character classes (`MITTI_EMAILLESS_PASSWORD`). Validation accepted; the write was not run. |
+
 | Organisation name | `GET /share/connections` returns the organisation (`type: organisation`). |
 | Rename a site | `PUT /structures/v1/structures/{id}` with `name`, `description`, `fields` (full replacement). |
 | Move a site | `POST /structures/v1/structures/{id}/move` with `new_parent_id`. Descendants move with it. |
@@ -80,6 +119,17 @@ Mitti's ladder is country, state, region, area, location (level 1 to 5); an acco
 | Rule-based groups | Read-only: a structure reports `is_dynamic` and `membership_rule`; create has no rule fields. Rules are set in the web app. |
 | Scoped roles | `POST /permissions/v1/roles` returns 403 where scoped roles are not enabled. |
 
+## Read in the developer docs (2026-12-02), not yet run against the API
+
+- User fields: `POST /users/v1/fields` (`data_type`, `name`, `description`, `settings`, `select_options`), values with `POST /users/v1/users/{id}/attributes` (`field_id`, `attribute_values`). Used for the file columns that have no home.
+- Site and group fields: only `POST /structures/v1/fields/list` is documented, so those fields go on the hand-off list.
+- Level names: `GET /directory/v1/organization/labels` reads them; no write endpoint is documented, so renames go on the hand-off list.
+- Roles: `POST /permissions/v1/roles` (`name` 1-36, `description` 1-200, `permissions`, `structure_type_ids`); it returned 403 in the sandbox where scoped roles are off.
+- Deleting sites: only the legacy `DELETE /directory/v1/folders`, which cascades and cannot be undone. The runner never calls it; old branches are emptied and listed for you to archive or delete in Mitti.
+- Bulk user jobs (`initCreateOrUpdateUsersJob`, `start...`): not used; the synchronous upsert is enough for the sizes seen so far.
+
 ## Not verified
 
 Role assignment (`/structures/v1/roles/{id}/members`), email-less user write, upsert job endpoints, and a live rejection of a move that breaks a level rule (tested on the mock only).
+
+Salesforce `OpportunityContactRole` read (Role, IsPrimary, Contact.Name) used for the admin hint in the context step: standard object, best effort, not run against a live org.
