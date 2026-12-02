@@ -113,6 +113,15 @@ Mitti's ladder is country, state, region, area, location (level 1 to 5); an acco
 | Rule-based groups | Read-only: a structure reports `is_dynamic` and `membership_rule`; create has no rule fields. Rules are set in the web app. |
 | Scoped roles | `POST /permissions/v1/roles` returns 403 where scoped roles are not enabled. |
 
+## Read in the developer docs (2026-12-02), not yet run against the API
+
+- User fields: `POST /users/v1/fields` (`data_type`, `name`, `description`, `settings`, `select_options`), values with `POST /users/v1/users/{id}/attributes` (`field_id`, `attribute_values`). Used for the file columns that have no home.
+- Site and group fields: only `POST /structures/v1/fields/list` is documented, so those fields go on the hand-off list.
+- Level names: `GET /directory/v1/organization/labels` reads them; no write endpoint is documented, so renames go on the hand-off list.
+- Roles: `POST /permissions/v1/roles` (`name` 1-36, `description` 1-200, `permissions`, `structure_type_ids`); it returned 403 in the sandbox where scoped roles are off.
+- Deleting sites: only the legacy `DELETE /directory/v1/folders`, which cascades and cannot be undone. The runner never calls it; old branches are emptied and listed for you to archive or delete in Mitti.
+- Bulk user jobs (`initCreateOrUpdateUsersJob`, `start...`): not used; the synchronous upsert is enough for the sizes seen so far.
+
 ## Not verified
 
 Role assignment (`/structures/v1/roles/{id}/members`), email-less user write, upsert job endpoints, and a live rejection of a move that breaks a level rule (tested on the mock only).

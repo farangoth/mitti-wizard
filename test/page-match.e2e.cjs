@@ -65,7 +65,7 @@ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'match-')); fs.writeFileSync(path
  ok(await p.evaluate(()=>!JSON.parse(planJson('')).sites.some(x=>x.path.join()==='Acme')&&!/restructure/.test(curStages())),'the button turns it off: no organisation site, no restructure stage');
  await p.evaluate(()=>{ document.getElementById('tw').click(); }); await p.waitForTimeout(300);
  ok(await p.evaluate(()=>JSON.parse(planJson('')).sites.some(x=>x.path.join()==='Acme')),'and on again');
- await p.evaluate(()=>{ S.step=5; S.mode='migration'; render(); }); await p.evaluate(()=>{ const c=document.getElementById('moveusers'); c.checked=true; c.dispatchEvent(new Event('change',{bubbles:true})); }); await p.waitForTimeout(200);
+ await p.evaluate(()=>{ S.step=4; S.mode='migration'; render(); }); await p.evaluate(()=>{ const c=document.getElementById('moveusers'); c.checked=true; c.dispatchEvent(new Event('change',{bubbles:true})); }); await p.waitForTimeout(200);
  ok(await p.evaluate(()=>/removeold/.test(curStages())&&!/removeold/.test((S.structureOnly=true,curStages()))),'moving people adds the removeold stage, and never in a sites-and-groups-only run');
  ok(errs.length===0,'no page errors '+errs.join(' | '));
  await b.close(); console.log(fails?fails+' FAILED':'ALL PASSED'); process.exit(fails?1:0);

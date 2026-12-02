@@ -12,7 +12,7 @@ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'rev-')); fs.writeFileSync(path.j
  });
  await load();
  // new account
- await p.evaluate(()=>{ S.account=null; S.modeOverride=''; annotateMigration(); S.cleanOk=true; S.step=5; render(); });
+ await p.evaluate(()=>{ S.account=null; S.modeOverride=''; annotateMigration(); S.cleanOk=true; S.step=4; render(); });
  let t=await p.evaluate(()=>(document.querySelectorAll('details').forEach(d=>d.open=true),document.body.innerText));
  ok(/Executive summary/.test(t)&&/New account/.test(t)&&/Where people work and where work is recorded/.test(t)&&/Where the groups come from/.test(t)&&/“Département”/.test(t),'new account: summary says what each level is for and where the groups come from');
  ok(/sites\s*\n?\s*e\.g\./.test(t)&&/groups\s*\n?\s*e\.g\./.test(t)&&/roles\s*\n?\s*e\.g\./.test(t),'sites, groups and roles each show a count and an example');
@@ -20,7 +20,7 @@ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'rev-')); fs.writeFileSync(path.j
  await p.evaluate(()=>{ S.account={source:'bridge',orgId:'o',orgName:'Acme',typeIds:{site:'t',group:'g'},rootLabels:['region'],levelNames:{},
    sites:[{id:'1',name:'France',description:'',parentId:'',ancestors:[],members:0,path:['France'],label:'country'}],groups:[{id:'g1',name:'Ops',description:'',members:3}],users:[{id:'u1',email:'a@ex.fr',username:'a@ex.fr',groups:[],sites:[]}],
    permissionSets:[{id:'p1',name:'Administrator',description:'',seats:[],defaultFor:[],emailless:false},{id:'p2',name:'Standard',description:'',seats:[],defaultFor:[],emailless:false}]};
-   S.api.connected=true; annotateMigration(); S.step=5; render(); });
+   S.api.connected=true; annotateMigration(); S.step=4; render(); });
  const roles=await p.evaluate(()=>S.plan.roles.map(r=>r.name+':'+(r.mergedInto||'-')));
  ok(roles.some(x=>/^Administrateur:Administrator/.test(x))&&roles.some(x=>/^Standards?:Standard$/.test(x))&&roles.some(x=>/^Auditor:-$/.test(x)),'roles that match a permission set are merged, others are not: '+roles.join(' | '));
  t=await p.evaluate(()=>(document.querySelectorAll('details').forEach(d=>d.open=true),document.body.innerText));
