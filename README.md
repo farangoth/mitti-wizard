@@ -49,6 +49,10 @@ Commands: `snapshot-docs`, `assemble-plan`, `result-doc`, `apply-doc`, `check-ap
 
 Gather context reads up to four Gong calls in full (Glean `read_document`), then Claude extracts rows: area, what was said, a short quote, its source, and a `kind` code can check (`siteCount`, `groupCount`, `userCount`, `emailless`, `groupsFrom`, `migration`, or `none`). Code (`ledgerChecks`) compares each row with the built plan and lists disagreements ("the call says 3 sites, the file gives 12"). Rows are used unless you remove them (open questions are not used) and go to Claude and into `plan.ledger`. A disagreement is a warning in Review, never a block. Migration defaults to add only; a choice appears only when the calls point to renaming, moving or moving people, and the optional runner stages stay off unless turned on in the Hand-off step.
 
+## Restructure helper (migration)
+
+`planSiteRestructure(existing, target)` compares the account with the new structure. A site keeps its level; every site above the bottom can be renamed or moved under another site on the level above. It returns what to keep, rename, move, create (padding sites with the same name as their parent are flagged) and what to retire. Sites that cannot reach their new level are retired and a new site is created. Old sites are never deleted: they are listed to empty and archive by hand. The Sites tab shows it in migration mode; accepting it adds the renames and moves to the plan's `changes`, which the optional `restructure` stage applies after its own dry run.
+
 ## Runner
 
 - Add-only and idempotent by default: sites are matched by name path, groups by name, users by username. Nothing is removed or renamed.

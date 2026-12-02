@@ -571,6 +571,37 @@ function ledgerChecks(rows,f){
 function ledgerFileRows(f){ const r=[]; const a=(topic,statement)=>r.push({id:'f-'+topic,topic,statement,source:'File',status:'fact'});
   a('sites',f.sites+' sites in the plan ('+f.leaves+' working locations)'); a('groups',f.groups+' groups ('+(f.groupSource||'none')+')'); a('users',f.users+' people'+(f.emailless?', '+f.emailless+' without email':'')); return r; }
 
+/* ---- Restructure helper: sites that exist cannot change level, but every site above the bottom can be renamed or moved to a parent on the level above.
+   existing: [{id,name,path,level,members}]  target: [{path,level}] (every node, bottom sites on level 5, padded)  opts: {sim(a,b), minSim, key(s)}
+   Returns {keep, renames, moves, creates, retire, blocked}. Old sites are never deleted: retire lists what to empty and archive by hand. ---- */
+function planSiteRestructure(existing,target,o){
+  o=o||{}; const nk=o.key||((x)=>String(x==null?'':x).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim()); const sim=o.sim||(()=>0); const minSim=o.minSim||0.72;
+  const pk=(p)=>p.map(nk).join('>');
+  const T=target.map(t=>({path:t.path,level:t.level,k:pk(t.path),name:t.path[t.path.length-1],m:null}));
+  const E=existing.map(e=>({id:e.id,name:e.name,path:e.path,level:e.level,members:e.members||0,k:pk(e.path),m:null}));
+  const parentOf=(e)=>E.find(x=>x.path.length===e.path.length-1&&pk(x.path)===pk(e.path.slice(0,-1)));
+  const desiredParent=(t)=>pk(t.path.slice(0,-1));
+  const effParent=(e)=>{ const ep=parentOf(e); return ep?(ep.m?ep.m.k:ep.k):pk(e.path.slice(0,-1)); };
+  const pair=(e,t)=>{ e.m=t; t.m=e; };
+  for(let lv=1;lv<=5;lv++){
+    const Ea=()=>E.filter(e=>e.level===lv&&!e.m), Ta=()=>T.filter(t=>t.level===lv&&!t.m);
+    for(const e of Ea()){ const t=Ta().find(t=>t.k===e.k); if(t) pair(e,t); }                                  // same place, same name
+    for(const e of Ea()){ let c=Ta().filter(t=>nk(t.name)===nk(e.name)); if(c.length>1){ const pn=nk(e.path[e.path.length-2]||''); const c2=c.filter(t=>nk(t.path[t.path.length-2]||'')===pn); if(c2.length) c=c2; } if(c.length===1) pair(e,c[0]); } // same name, other place
+    const pairs=[]; for(const e of Ea()) for(const t of Ta()){ if(effParent(e)!==desiredParent(t)) continue; const sc=sim(e.name,t.name); if(sc>=minSim) pairs.push([sc,e,t]); }
+    pairs.sort((a,b)=>b[0]-a[0]); for(const [,e,t] of pairs) if(!e.m&&!t.m) pair(e,t);                          // renamed in place
+  }
+  const out={keep:0,renames:[],moves:[],creates:[],retire:[],blocked:[]};
+  for(const e of E.filter(e=>e.m).sort((a,b)=>a.level-b.level)){ const t=e.m; let changed=false;
+    if(nk(e.name)!==nk(t.name)){ out.renames.push({id:e.id,from:e.name,name:t.name,level:e.level}); changed=true; }
+    if(effParent(e)!==desiredParent(t)){ const pt=T.find(x=>x.k===desiredParent(t)); out.moves.push({id:e.id,name:t.name,level:e.level,fromPath:e.path,newParentPath:t.path.slice(0,-1),newParentId:pt&&pt.m?pt.m.id:''}); changed=true; }
+    if(!changed) out.keep++; }
+  for(const t of T.filter(t=>!t.m)){ const par=t.path[t.path.length-2]; out.creates.push({path:t.path,level:t.level,pad:!!par&&nk(par)===nk(t.name)}); }
+  for(const e of E.filter(e=>!e.m)){ const wrong=T.find(t=>nk(t.name)===nk(e.name)&&t.level!==e.level);
+    const r={id:e.id,path:e.path,level:e.level,members:e.members,reason:wrong?'Its level cannot change (it is level '+e.level+', the new structure needs it on level '+wrong.level+')':'Not in the new structure'};
+    out.retire.push(r); if(wrong) out.blocked.push({id:e.id,path:e.path,level:e.level,wantLevel:wrong.level}); }
+  return out;
+}
+
 /* ========================================================================
    State
    ======================================================================== */
@@ -1050,6 +1081,7 @@ function planJson(stamp){
     schema:'mitti-onboarding-plan/1', generatedAt:stamp===undefined?new Date().toISOString():stamp, mode:S.mode, customer:(S.ctx.summary&&S.ctx.summary.customer)||'', apiBase:S.api.base, rootLabel:S.rootLabel||'',
     decisions:S.ctx.dec,
     levelLabels:levelLabelChanges(),
+    retire:(S.retireList||[]).map(r=>({id:r.id,path:r.path,members:r.members||0,reason:r.reason})),
     fields:fieldList(),
     ledger:{used:ledgerUsed().map(r=>({topic:r.topic,statement:r.statement,source:r.source})),migration:migEff()},
     changes:(S.allowRestructure?[...(S.siteChanges||[]),...topWrapMoves()]:[]).filter(c=>c&&c.id&&c.type).map(c=>({type:c.type,id:c.id,name:c.name||'',from:c.from||'',newParentId:c.newParentId||'',newParentPath:c.newParentPath||undefined})),
@@ -1799,11 +1831,26 @@ function levelLabelCard(){
   return '<details class="card flat" id="lvlcard" '+(P?'open':'')+'><summary><b>Level names</b> <span class="muted small">'+(Object.keys(ch).length?Object.keys(ch).length+' to rename in Mitti':'optional')+'</span></summary><div style="margin-top:8px"><p class="small muted">A site\'s level cannot change, but each level can have a name in this account. Mitti\'s API can read these names, not set them: the proposal goes on the hand-off list and you set it in Mitti.</p>'+
    '<div class="tbl"><table><thead><tr><th>Level</th><th>Now</th><th>Proposed</th></tr></thead><tbody>'+lv.map(n=>'<tr><td>'+n+'</td><td>'+esc(levelName(n))+'</td><td><input type="text" data-lvl="'+n+'" value="'+esc(P&&P.labels[n]!=null?P.labels[n]:'')+'" placeholder="'+(P?'':'Press Propose')+'" aria-label="Proposed name for level '+n+'"></td></tr>').join('')+'</tbody></table></div>'+(P&&P.why?'<p class="small muted" style="margin-top:6px">'+esc(P.why)+'</p>':'')+
    '<div class="row" style="margin-top:8px"><button class="btn sec sm" data-act="proplevels" '+(S.busy||!SAMPLE?'disabled':'')+'>'+(S.busy==='lvl'?'Proposing…':'Propose level names')+'</button></div></div></details>'; }
+/* Restructure existing sites (migration): the helper proposes renames and moves; old sites are emptied and listed for you to archive or delete in Mitti, never deleted here. */
+function restructureInput(){ const all=flatAll(); return {existing:all.filter(v=>v.acct).map(v=>({id:v.acct.id,name:v.acct.name,path:v.acct.path||[v.acct.name],level:v.level,members:v.acct.members||0})),target:all.filter(v=>v.node).map(v=>({path:v.path,level:v.level}))}; }
+function proposeRestructure(){ const {existing,target}=restructureInput(); S.restructure=planSiteRestructure(existing,target,{sim}); S.restructureApplied=false; render(); }
+function applyRestructure(){ const P=S.restructure; if(!P) return;
+  for(const r of P.renames) S.siteChanges=[...(S.siteChanges||[]).filter(c=>!(c.id===r.id&&c.type==='rename')),{type:'rename',id:r.id,from:r.from,name:r.name}];
+  for(const m of P.moves) acctChange({type:'move',id:m.id,name:m.name,newParentId:m.newParentId||'',newParentPath:m.newParentId?undefined:m.newParentPath,newParentName:m.newParentPath.join(' › ')});
+  S.retireList=P.retire.slice(); S.allowRestructure=true; S.restructureApplied=true; render(); }
+function restructureCard(){
+  if(!S.account||!S.account.sites.length||S.mode!=='migration') return ''; const P=S.restructure; const L=(a,f,n=6)=>a.slice(0,n).map(x=>'<li>'+f(x)+'</li>').join('')+(a.length>n?'<li class="muted">…and '+(a.length-n)+' more</li>':'');
+  const body=P?'<div class="kpis"><div class="kpi"><b>'+P.keep+'</b>unchanged</div><div class="kpi"><b>'+P.renames.length+'</b>renamed</div><div class="kpi"><b>'+P.moves.length+'</b>moved</div><div class="kpi"><b>'+P.creates.length+'</b>new</div><div class="kpi"><b>'+P.retire.length+'</b>to empty</div></div>'+
+    (P.renames.length?'<h3>Rename</h3><ul class="clean small">'+L(P.renames,r=>esc(r.from)+' → <b>'+esc(r.name)+'</b>')+'</ul>':'')+(P.moves.length?'<h3>Move</h3><ul class="clean small">'+L(P.moves,m=>esc(m.fromPath.join(' › '))+' → under <b>'+esc(m.newParentPath.join(' › ')||'the top')+'</b>')+'</ul>':'')+
+    (P.creates.some(c=>c.pad)?'<p class="small muted">'+P.creates.filter(c=>c.pad).length+' site'+(P.creates.filter(c=>c.pad).length>1?'s are':' is')+' padding: a site with the same name as its parent, so the branch reaches level 5.</p>':'')+
+    (P.retire.length?'<h3>Old sites to empty</h3><p class="small muted">Their people are not moved by this step. Empty them, then archive or delete them in Mitti yourself: this tool never deletes a site.</p><ul class="clean small">'+L(P.retire,r=>esc(r.path.join(' › '))+(r.members?' <span class="pill warn">'+r.members+' people</span>':'')+' <span class="muted">'+esc(r.reason)+'</span>')+'</ul>':'')+
+    '<div class="row" style="margin-top:8px"><button class="btn" data-act="applyrestructure" '+(S.restructureApplied||(!P.renames.length&&!P.moves.length&&!P.retire.length)?'disabled':'')+'>'+(S.restructureApplied?'Added to the plan':'Add the renames and moves to the plan')+'</button></div>':'';
+  return '<details class="card flat" id="restructurecard" '+(P?'open':'')+'><summary><b>Restructure the existing sites</b> <span class="muted small">optional</span></summary><div style="margin-top:8px"><p class="small muted">A site keeps its level, but every site above the bottom level can be renamed or moved under another site on the level above. This proposes the renames and moves that turn the account into the structure on this page. Moves run in their own step with their own dry run.</p>'+body+'<div class="row" style="margin-top:8px"><button class="btn sec sm" data-act="proprestructure">'+(P?'Propose again':'Propose a restructure')+'</button></div></div></details>'; }
 function tabSites(){
   setTimeout(ensureDescriptions,0);
   const view=siteView(), all=flatView(view); const deep=Math.max(0,...all.map(x=>x.depth));
   const cnt=(st)=>all.filter(x=>x.status===st).length;
-  return matchCard()+levelLabelCard()+'<div class="card"><div class="row"><div class="grow"><b>'+all.length+' sites</b> · '+deep+' level'+(deep===1?'':'s')+' deep'+(S.account?' · '+cnt('exists')+' in account · '+cnt('modified')+' modified · '+(cnt('new')+cnt('similar'))+' new':'')+'<div class="small muted">Click a card to edit it. Drag a card onto another to move it inside, or onto its top or bottom edge to place it before or after. Cards without a handle are in the account only. Each colour band is one level, named as in this account: '+[1,2,3,4,5].map(n=>levelName(n)).join(' › ')+'. New sites are placed from the bottom up, so the deepest sites land on level 5.</div>'+legendHtml()+'</div><button class="btn sec sm" data-act="expand">Expand all</button><button class="btn sec sm" data-act="collapse">Collapse all</button><button class="btn sm" data-act="sadd" data-p="root">+ Top-level site</button></div></div>'+descBar()+levelsCard()+editPanel()+
+  return matchCard()+restructureCard()+levelLabelCard()+'<div class="card"><div class="row"><div class="grow"><b>'+all.length+' sites</b> · '+deep+' level'+(deep===1?'':'s')+' deep'+(S.account?' · '+cnt('exists')+' in account · '+cnt('modified')+' modified · '+(cnt('new')+cnt('similar'))+' new':'')+'<div class="small muted">Click a card to edit it. Drag a card onto another to move it inside, or onto its top or bottom edge to place it before or after. Cards without a handle are in the account only. Each colour band is one level, named as in this account: '+[1,2,3,4,5].map(n=>levelName(n)).join(' › ')+'. New sites are placed from the bottom up, so the deepest sites land on level 5.</div>'+legendHtml()+'</div><button class="btn sec sm" data-act="expand">Expand all</button><button class="btn sec sm" data-act="collapse">Collapse all</button><button class="btn sm" data-act="sadd" data-p="root">+ Top-level site</button></div></div>'+descBar()+levelsCard()+editPanel()+
   '<div id="droproot" class="droproot">Drop here to make a site top-level</div>'+(all.length?treeHtml('edit'):'<div class="htree">'+bandsHtml()+'<div class="hroot bands"><span class="muted">No sites in the file or the account. If the customer works from one location, add it here.</span></div></div>');
 }
 function tabGroups(){
@@ -2491,6 +2538,8 @@ document.addEventListener('click',async(ev)=>{
     case 'reqretry': S.reqs.tried=false; S.reqs.loading=false; S.reqs.error=''; loadRequests(); return;
     case 'savetok': saveTokenAndRead(b); return;
     case 'proplevels': proposeLevels(); return;
+    case 'proprestructure': proposeRestructure(); return;
+    case 'applyrestructure': applyRestructure(); return;
     case 'ledger': { const r=S.ctx.ledger.find(x=>x.id===b.dataset.id); if(r){ r.status=b.dataset.v; render(); } return; }
     case 'forgettok': clearDocs(['secret'],'Token and password forgotten.'); return;
     case 'forgetpw': clearDocs(['secret-emailless'],'Password forgotten.'); return;
