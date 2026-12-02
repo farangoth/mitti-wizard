@@ -89,3 +89,14 @@ test('with-token --emailless injects MITTI_EMAILLESS_PASSWORD and never prints i
   const empty = join(d, 'empty.json'); writeFileSync(empty, JSON.stringify({ data: {} }));
   assert.notEqual(run(['with-token', '--secret', sec, '--emailless', empty, '--', 'node', '-e', '0']).status, 0);
 });
+
+test('whoami-doc turns the runner token check into the page document, and result-doc carries the fields summary', () => {
+  const d = tmp(); const who = join(d, 'who.json'); writeFileSync(who, JSON.stringify({ ok: true, orgName: 'Acme Ltd', host: 'https://api.mitti.com' }));
+  const out = join(d, 'w.json'); const r = run(['whoami-doc', '--report', who, '--req-id', 'r9', '--out', out]);
+  assert.equal(r.status, 0, r.stderr); const doc = JSON.parse(readFileSync(out, 'utf8'));
+  assert.equal(doc.reqId, 'r9'); assert.equal(doc.ok, true); assert.equal(doc.orgName, 'Acme Ltd');
+  writeFileSync(who, JSON.stringify({ ok: false, orgName: '' })); run(['whoami-doc', '--report', who, '--req-id', 'r10', '--out', out]); assert.equal(JSON.parse(readFileSync(out, 'utf8')).ok, false);
+  const rep = join(d, 'rep.json'); writeFileSync(rep, JSON.stringify({ summary: { counts: {}, stages: ['sites'], fields: { create: ['A', 'B'], exists: ['C'], values: 7, manual: [{ name: 'X', place: 'site', why: 'w' }] } }, problems: [], errors: [] }));
+  run(['result-doc', '--report', rep, '--req-id', 'r1', '--plan-sha', 'S', '--out', out]); const rd = JSON.parse(readFileSync(out, 'utf8'));
+  assert.deepEqual([rd.fields.create, rd.fields.exists, rd.fields.values, rd.fields.manual.length], [2, 1, 7, 1]);
+});

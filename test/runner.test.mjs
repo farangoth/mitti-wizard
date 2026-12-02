@@ -470,3 +470,57 @@ test('removeold: --confirm removes the unrelated old membership only (a parent o
   assert.ok(keeper.sites.includes(P.id), 'keeper stays on the parent of the planned site'); assert.ok(plain.sites.includes(A.id), 'a person not in the plan is untouched');
   assert.equal(r.report.removed, 1); await m.close();
 });
+
+test('--whoami reads only the organisation name, writes nothing, and never prints the token', async () => {
+  const m = await fresh();
+  const dir = mkdtempSync(join(tmpdir(), 'who-'));
+  const r = await run(m, basePlan(), ['--no-plan', '--whoami', join(dir, 'who.json')], dir);
+  assert.equal(r.code, 0, r.out + r.err);
+  const who = JSON.parse(readFileSync(join(dir, 'who.json'), 'utf8'));
+  assert.equal(who.ok, true); assert.equal(who.orgName, 'Test Org Ltd'); assert.ok(who.host.includes('127.0.0.1'));
+  assert.equal(m.db.log.length, 0, 'no write');
+  assert.ok(m.db.hits.every((h) => h.method === 'GET' || /search|list/.test(h.path)) && m.db.hits.length <= 2, 'only the connections read: ' + JSON.stringify(m.db.hits.map((h) => h.path)));
+  assert.ok(!(r.out + r.err + JSON.stringify(who)).includes(TOKEN));
+  await m.close();
+});
+
+const fieldsPlan = () => basePlan({ fields: [
+  { name: 'Contract type', place: 'user', type: 'FIELD_VALUE_TYPE_SELECT', options: ['Permanent', 'Temp'], values: { 'ann@example.com': 'Permanent', 'bob@example.com': 'Temp' } },
+  { name: 'Badge', place: 'user', type: 'FIELD_VALUE_TYPE_STRING', options: [], values: { 'ann@example.com': 'B-1' } },
+  { name: 'Start date', place: 'user', type: 'FIELD_VALUE_TYPE_TIMESTAMP', options: [], values: { 'ann@example.com': '2026-01-02' } },
+  { name: 'Regional manager', place: 'site', type: 'FIELD_VALUE_TYPE_STRING', options: [], values: { France: 'Dana' } },
+] });
+
+test('fields stage, dry run: says what it would create and what goes on the manual list, writes nothing', async () => {
+  const m = await fresh();
+  const r = await run(m, fieldsPlan(), ['--stages', 'sites,groups,users,fields']);
+  assert.equal(r.code, 0, r.out + r.err);
+  const f = r.report.summary.fields;
+  assert.deepEqual(f.create.sort(), ['Badge', 'Contract type']); assert.equal(f.values, 3);
+  assert.deepEqual(f.manual.map((x) => x.name).sort(), ['Regional manager', 'Start date']);
+  assert.match(f.manual.find((x) => x.name === 'Regional manager').why, /cannot be created through the API/);
+  assert.equal(m.db.userFields.length, 0); assert.equal(m.db.log.length, 0);
+  await m.close();
+});
+
+test('fields stage, confirmed: creates the user fields once, sets each value with the verified shapes, rerun creates nothing', async () => {
+  const m = await fresh();
+  const dir = mkdtempSync(join(tmpdir(), 'fld-'));
+  const r = await run(m, fieldsPlan(), ['--confirm', '--stages', 'sites,groups,users,fields'], dir);
+  assert.equal(r.code, 0, r.out + r.err); assert.deepEqual(r.report.errors, []);
+  assert.equal(m.db.userFields.length, 2); assert.equal(r.report.fields.created, 2); assert.equal(r.report.fields.valuesSet, 3);
+  const ct = m.db.userFields.find((x) => x.name === 'Contract type'); const ann = m.db.users.find((u) => u.username === 'ann@example.com');
+  const a = m.db.attrs.find((x) => x.user === ann.id && x.field === ct.id);
+  assert.equal(a.value.uuid_value, ct.select_options.find((o) => o.label === 'Permanent').id, 'a choice is sent as the option id');
+  assert.equal(m.db.attrs.find((x) => x.field === m.db.userFields.find((f) => f.name === 'Badge').id).value.string_value, 'B-1');
+  const again = await run(m, fieldsPlan(), ['--confirm', '--stages', 'sites,groups,users,fields']);
+  assert.equal(again.report.fields.created, 0); assert.equal(m.db.userFields.length, 2, 'no duplicate field');
+  await m.close();
+});
+
+test('without the fields stage in --stages, nothing about fields happens', async () => {
+  const m = await fresh();
+  const r = await run(m, fieldsPlan(), ['--confirm']);
+  assert.equal(r.code, 0); assert.equal(m.db.userFields.length, 0); assert.ok(!m.db.hits.some((h) => /users\/v1\/fields/.test(h.path)));
+  await m.close();
+});

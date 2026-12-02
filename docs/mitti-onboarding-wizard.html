@@ -620,7 +620,7 @@ const S={
   chat:{msgs:[],busy:false}, undo:[], demo:false, demoUser:'',
   rootLabel:'', structureOnly:false, preflight:null, confirm:false, cleanOk:false, structured:false, psEmailless:'', csv:{sep:';',seatName:{PREMIUM:'Full',LITE:'Lite',COLLABORATOR:'Collaborator'},ps:{PREMIUM:'',LITE:'',COLLABORATOR:'',EMAILLESS:''}}, verify:null, reviewed:{}, drag:null, uploadLog:[], uploadReport:null, claudeNotes:[], dirty:false
 };
-S.tabOk={}; S.levelProp=null; S.fieldPlan={};
+S.tabOk={}; S.levelProp=null; S.fieldPlan={}; S.ho={ack:'',override:false};
 let SAMPLE=null,MCP=null,DESKTOP=null,DOWNLOADS=null;
 
 /* ========================================================================
@@ -2209,8 +2209,8 @@ async function loadFiles(list){
    and writes the results back to the same collection. The Apply button is the confirmation for any write.
    ======================================================================== */
 let DB=null,COMMENTS=null;
-const HAND={queued:null,noSince:0,fb:false,expiresAt:0,waitSince:0,can:'',busy:'',msg:'',hint:'',pwLen:0,readReq:'',checkReq:'',snap:null,snapLoaded:'',planMeta:null,result:null,approve:null,apply:null,curJson:'',curSha:'',unsubs:[]};
-const curStages=()=>(S.structureOnly?'sites,groups':'sites,groups,users,roles')+((S.allowRestructure&&((S.siteChanges||[]).length||S.topWrap))?',restructure':'')+((S.moveUsers&&S.mode==='migration'&&!S.structureOnly)?',removeold':'');
+const HAND={queued:null,noSince:0,fb:false,expiresAt:0,waitSince:0,can:'',busy:'',msg:'',hint:'',pwLen:0,who:null,whoReq:'',readReq:'',checkReq:'',snap:null,snapLoaded:'',planMeta:null,result:null,approve:null,apply:null,curJson:'',curSha:'',unsubs:[]};
+const curStages=()=>(S.structureOnly?'sites,groups':'sites,groups,users,roles'+(fieldList().some(f=>f.place==='user'&&/STRING|INTEGER|SELECT/.test(f.type))?',fields':''))+((S.allowRestructure&&((S.siteChanges||[]).length||S.topWrap))?',restructure':'')+((S.moveUsers&&S.mode==='migration'&&!S.structureOnly)?',removeold':'');
 const stagesKey=(x)=>String(Array.isArray(x)?x.join(','):x||'').split(',').filter(Boolean).sort().join(',');
 const SCOPE_TXT='Scope: talk only about the groups, sites, roles and users of this account. Do not give advice or information about anything else.';
 const TOKEN_RE=/^[A-Za-z0-9_\-.]{30,400}$/;
@@ -2223,13 +2223,15 @@ async function initBridge(){
   if(!DB){ render(); return; }
   try{ await DB.doc('handoff/secret').delete(); }catch(e){} // a token left from an earlier visit is forgotten when the page opens
   try{ await DB.doc('handoff/secret-emailless').delete(); }catch(e){} // and so is a default password
+  try{ await DB.doc('handoff/whoami').delete(); }catch(e){}
   const setIf=(k,v)=>{ if(JSON.stringify(HAND[k])!==JSON.stringify(v)){ HAND[k]=v; return true; } return false; };
   const sub=(path,fn)=>{ try{ HAND.unsubs.push(DB.doc(path).onSnapshot((snap)=>fn(snap.exists?snap.data():null),()=>{})); }catch(e){} };
   sub('handoff/secret',(d)=>{ HAND.expiresAt=d&&d.expiresAt?Date.parse(d.expiresAt):0; if(setIf('hint',(d&&d.hint)||'')) render(); }); // only the last 4 characters are kept in memory
   sub('handoff/secret-emailless',(d)=>{ if(setIf('pwLen',(d&&d.length)||0)) render(); }); // only the length is kept in memory
+  sub('handoff/whoami',(d)=>{ if(setIf('who',d)){ if(d&&d.reqId===HAND.whoReq){ HAND.waitSince=0; clearInterval(HAND_CLOCK); } render(); } });
   sub('handoff/snap-meta',(d)=>{ if(setIf('snap',d)){ if(d&&HAND.readReq&&d.reqId===HAND.readReq&&HAND.snapLoaded!==d.reqId&&HAND.busy!=='load') loadSnapshot(d); else render(); } });
   sub('handoff/plan-meta',(d)=>{ if(setIf('planMeta',d)) render(); });
-  sub('handoff/plan-result',(d)=>{ if(setIf('result',d)) render(); });
+  sub('handoff/plan-result',(d)=>{ if(setIf('result',d)){ if(d&&d.reqId===HAND.checkReq){ HAND.waitSince=0; clearInterval(HAND_CLOCK); } render(); } });
   sub('handoff/approve',(d)=>{ if(setIf('approve',d)) render(); });
   sub('handoff/apply-result',(d)=>{ if(setIf('apply',d)) render(); });
   try{ HAND.can=COMMENTS?await COMMENTS.canSendToClaude():'off'; }catch(e){ HAND.can='off'; }
@@ -2255,7 +2257,7 @@ async function refreshCan(){
 }
 async function expireToken(){ if(!DB||!HAND.hint||!HAND.expiresAt||Date.now()<HAND.expiresAt) return; try{ await DB.doc('handoff/secret').delete(); await DB.doc('handoff/secret-emailless').delete(); HAND.queued=null; HAND.waitSince=0; HAND.msg='The saved token expired after 30 minutes and was removed. Paste it again when Claude is ready.'; render(); }catch(e){} }
 /* R2: the request is saved first; the comment that wakes Claude goes out now if a session listens, otherwise as soon as one does */
-async function flushQueue(){ const q=HAND.queued; if(!q) return; try{ const anchor=await COMMENTS.anchorFor(document.querySelector('[data-act="'+q.btn+'"]')||document.body); await COMMENTS.sendToClaude({anchor,text:q.text}); HAND.queued=null; HAND.waitSince=Date.now(); waitClock(); HAND.msg=q.kind==='read'?'Request sent. Claude reads the account (read-only) and this page loads the result by itself.':'Plan sent. Claude runs a dry run (nothing is written). The result appears below.'; }catch(e){ HAND.can='unreachable'; HAND.msg='Still no answer from Claude ('+((e&&(e.code||e.message))||'no answer')+'). The request stays saved and is tried again in 15 seconds.'; } render(); }
+async function flushQueue(){ const q=HAND.queued; if(!q) return; try{ const anchor=await COMMENTS.anchorFor(document.querySelector('[data-act="'+q.btn+'"]')||document.body); await COMMENTS.sendToClaude({anchor,text:q.text}); HAND.queued=null; HAND.waitSince=Date.now(); waitClock(); HAND.msg=q.kind==='read'?'Request sent. Claude reads the account (read-only) and this page loads the result by itself.':q.kind==='whoami'?'Request sent. Claude checks which organisation the token reaches (read-only).':'Plan sent. Claude runs a dry run (nothing is written). The result appears below.'; }catch(e){ HAND.can='unreachable'; HAND.msg='Still no answer from Claude ('+((e&&(e.code||e.message))||'no answer')+'). The request stays saved and is tried again in 15 seconds.'; } render(); }
 function sessionLine(){ const c=HAND.can; return '<p class="small"><span class="pill '+(c==='available'?'ok':c?'warn':'')+'">Claude session: '+esc(CAN_TXT[c]||c||'checking…')+'</span> <button class="btn sec sm" data-act="cancheck">Check again</button>'+(c&&c!=='available'?' <span class="muted">You can still save the token: the request waits and is sent as soon as a session opens.</span>':'')+'</p>'; }
 const tokenLeft=()=>{ if(!HAND.hint||!HAND.expiresAt) return ''; const m=Math.max(0,Math.ceil((HAND.expiresAt-Date.now())/60000)); return ' It expires in '+m+' min.'; };
 const fbOpen=()=>!(DB&&COMMENTS)||HAND.fb||!!HAND.queued;
@@ -2272,6 +2274,33 @@ async function unreachable(kind,reqId,text,btn,e){
   HAND.can='unreachable'; HAND.queued={kind,reqId,text,btn};
   try{ await DB.doc('handoff/request').set({kind,reqId,at:new Date().toISOString(),queued:true}); }catch(x){}
   HAND.msg='Claude could not be reached just now ('+((e&&(e.code||e.message))||'no answer')+'). Your request is saved and is sent again by itself; nothing to redo. The token is removed after 30 minutes.';
+}
+/* Hand-off, pane 1: which organisation does this token reach, and is it the one on the request and in step 2? */
+function orgNameRel(a,b){ const x=normKey(a),y=normKey(b); if(!x||!y) return 'unknown'; return (x===y||(x.length>=4&&y.includes(x))||(y.length>=4&&x.includes(y)))?'match':'differs'; }
+function whoStatus(w){ const ctxName=(S.ctx.sel&&S.ctx.sel.team)||(S.ctx.summary&&S.ctx.summary.customer)||''; const acctName=(S.account&&S.account.orgName)||''; return {name:w.orgName||'',ctxName,acctName,ctx:orgNameRel(w.orgName,ctxName),acct:orgNameRel(w.orgName,acctName)}; }
+function whoOk(){ const w=HAND.who&&HAND.who.reqId===HAND.whoReq?HAND.who:null; if(!w||!w.ok) return false; const st=whoStatus(w); return (st.ctx!=='differs'&&st.acct!=='differs')||S.ho.override; }
+async function checkToken(btn){
+  const el=$('#htok'); const tok=(el&&el.value||'').trim();
+  if(!HAND.hint&&!TOKEN_RE.test(tok)){ HAND.msg='That does not look like an API token. Nothing was saved.'; render(); return; }
+  HAND.msg='';
+  try{
+    await refreshCan(); const avail=HAND.can==='available'; const reqId=newReq();
+    const anchor=avail?await readyToSend(btn):null;
+    HAND.busy='who'; render();
+    if(tok){ await putSecret(tok); if(el) el.value=''; }
+    await DB.doc('handoff/whoami').delete(); HAND.whoReq=reqId; S.ho.override=false;
+    await DB.doc('handoff/request').set({kind:'whoami',reqId,at:new Date().toISOString(),queued:!avail});
+    const text='Mitti token check '+reqId+': WHOAMI. Read-only: write nothing to Mitti.\nThe token is in handoff/secret (ends ...'+(tok?tok.slice(-4):HAND.hint)+'). Never print it.\nFollow docs/runbook.md, section "Check the token": run runner.mjs --whoami through bridge.mjs with-token, write handoff/whoami (reqId '+reqId+') with bridge.mjs whoami-doc, then reply with the organisation name.';
+    if(avail){ try{ await COMMENTS.sendToClaude({anchor,text}); HAND.msg='Request sent. Claude checks which organisation the token reaches (read-only).'; HAND.waitSince=Date.now(); waitClock(); }catch(e){ await unreachable('whoami',reqId,text,'checktok',e); } }
+    else { HAND.queued={kind:'whoami',reqId,text,btn:'checktok'}; HAND.msg='Saved. No Claude session is listening yet, so the check is waiting and is sent as soon as one opens.'; HAND.waitSince=Date.now(); waitClock(); }
+  }catch(e){ HAND.msg=explain(e); }
+  HAND.busy=''; render();
+}
+async function confirmHandoff(){
+  const pwEl=$('#hpw'); const pw=(pwEl&&pwEl.value||'');
+  if(needPw()){ if(pw){ const pr=pwProblem(pw); if(pr){ HAND.msg='The default password needs '+pr+'. Nothing was saved.'; render(); return; } } else if(!HAND.pwLen){ HAND.msg='Type the default password for the people without email first.'; render(); return; } }
+  try{ if(needPw()&&pw){ await putPw(pw); if(pwEl) pwEl.value=''; } S.ho.ack=curPlanSha(); HAND.msg=''; }catch(e){ HAND.msg=explain(e); }
+  render();
 }
 async function saveTokenAndRead(btn){
   const el=$('#htok'); const tok=(el&&el.value||'').trim();
@@ -2338,7 +2367,7 @@ async function checkPlan(btn){
     await DB.doc('handoff/request').set({kind:'check',reqId,at:new Date().toISOString(),queued:!avail});
     HAND.checkReq=reqId;
     const text='Mitti plan check '+reqId+': DRY RUN. Write nothing to Mitti.\nPlan saved in handoff/plan-meta + plan-0..'+(n-1)+' (sha256 '+sha.slice(0,12)+'...): '+f.length+' sites, '+S.plan.groups.length+' groups, '+S.plan.users.length+' users. SCOPE: '+(S.structureOnly?'sites and groups only (no users, no seats)':'everything')+', so use --stages '+curStages()+' (plan-meta.stages). The token is in handoff/secret (ends ...'+(tok?tok.slice(-4):HAND.hint)+').'+(needPw()?' The default password for people without email is in handoff/secret-emailless: never print it.':'')+'\nFollow docs/runbook.md, section "Check the plan": assemble the plan, run runner.mjs WITHOUT --confirm, write handoff/plan-result (reqId '+reqId+'), then reply with the counts, billed seats and blockers.';
-    if(avail){ try{ await COMMENTS.sendToClaude({anchor,text}); HAND.msg='Plan sent. Claude runs a dry run (nothing is written). The result appears below.'; }catch(e){ await unreachable('check',reqId,text,'checkplan',e); } }
+    if(avail){ try{ await COMMENTS.sendToClaude({anchor,text}); HAND.msg='Plan sent. Claude runs a dry run (nothing is written). The result appears below.'; HAND.waitSince=Date.now(); waitClock(); }catch(e){ await unreachable('check',reqId,text,'checkplan',e); } }
     else { HAND.queued={kind:'check',reqId,text,btn:'checkplan'}; HAND.msg='Saved. No Claude session is listening yet, so the dry run is waiting. It is sent as soon as a session opens for this artifact.'; }
   }catch(e){ HAND.msg=explain(e); }
   HAND.busy=''; render();
@@ -2396,25 +2425,46 @@ function bridgeCard(){
   (sn?'<p class="small" style="margin-top:8px">Saved snapshot '+esc(String(sn.at||'').replace('T',' ').slice(0,16))+': '+esc(sn.counts&&sn.counts.sites)+' sites, '+esc(sn.counts&&sn.counts.groups)+' groups, '+esc(sn.counts&&sn.counts.users)+' users. <button class="btn sec sm" data-act="loadsnap" '+(HAND.busy?'disabled':'')+'>Load it</button> <button class="btn sec sm" data-act="forgetsnap" '+(HAND.busy?'disabled':'')+'>Forget the snapshot</button></p><p class="small muted">The snapshot holds names and emails. Forget it when you are done.</p>':'')+
   '</div>';
 }
+/* Hand-off in four panes: token, before the dry run, dry run, result. The current pane is open, finished ones fold. */
+function hoPane(n,title,state,open,body){ return '<details class="card'+(state==='done'?' done':state==='ask'?' ask':'')+'" id="hopane-'+n+'" '+(open?'open':'')+'><summary><b>'+n+'. '+esc(title)+'</b> '+(state==='done'?'<span class="pill ok">done</span>':state==='ask'?'<span class="pill warn">needs you</span>':'')+'</summary><div style="margin-top:8px">'+body+'</div></details>'; }
+function manualLists(){
+  const out=[]; const fl=fieldList().filter(f=>f.place!=='user'||!/STRING|INTEGER|SELECT/.test(f.type)); if(fl.length) out.push('<b>Custom fields to create by hand</b> (the API only creates user fields of type text, number and choice): '+fl.slice(0,8).map(f=>esc(f.name)+' ('+f.place+')').join(', ')+(fl.length>8?' and '+(fl.length-8)+' more':''));
+  const lv=levelLabelChanges(); if(Object.keys(lv).length) out.push('<b>Level names to set in Mitti</b>: '+Object.entries(lv).map(([n,v])=>esc(levelName(Number(n)))+' → '+esc(v)).join(', '));
+  const rt=S.retireList||[]; if(rt.length) out.push('<b>Old sites to archive or delete by hand</b> after they are emptied: '+rt.slice(0,6).map(r=>esc(r.path.join(' › '))).join(', ')+(rt.length>6?' and '+(rt.length-6)+' more':''));
+  return out.length?'<div class="alert info"><ul class="clean small">'+out.map(x=>'<li>'+x+'</li>').join('')+'</ul></div>':''; }
 function bridgeHandoff(f){
-  const head='<div class="card"><h3>Apply with Claude <span class="pill info">default</span></h3><p class="small muted">Claude first runs a dry run and shows what it would write. The Apply button below is the confirmation: nothing is written to Mitti before you press it.</p>';
+  const head='<div class="card"><h3>Apply with Claude <span class="pill info">default</span></h3><p class="small muted">Four steps. Claude first runs a dry run and shows what it would write. Nothing is written to Mitti before you press Apply.</p>';
   if(!DB) return head+'<div class="alert info">This needs the artifact\'s database. Open it in claude.ai while signed in, or use the terminal route below.</div></div>';
-  const cur=curPlanSha(), r=HAND.result, fresh=!!(r&&cur&&r.planSha===cur&&stagesKey(r.stages)===stagesKey(curStages())), note=canNote();
-  const ap=HAND.apply&&r&&HAND.apply.resultId===r.resultId?HAND.apply:null;
-  const approved=!!(HAND.approve&&r&&HAND.approve.resultId===r.resultId);
-  const ok=fresh&&r.ok&&!HAND.busy&&!approved;
-  const whyApply=HAND.busy?busyText()||'Sending to Claude.':!r?'Run the dry run first.':!r.ok?'The dry run found problems: fix them, then check the plan again.':!fresh?'The plan or the scope changed after the dry run: check the plan again.':approved?'Approved: Claude is applying it.':'';
+  const cur=curPlanSha(), r=HAND.result, note=canNote(); const roles=S.plan.roles.filter(x=>!x.mergedInto);
+  const fresh=!!(r&&cur&&r.planSha===cur&&stagesKey(r.stages)===stagesKey(curStages()));
+  const ap=HAND.apply&&r&&HAND.apply.resultId===r.resultId?HAND.apply:null; const approved=!!(HAND.approve&&r&&HAND.approve.resultId===r.resultId);
+  const ok=fresh&&r&&r.ok&&!HAND.busy&&!approved;
+  const who=HAND.who&&HAND.who.reqId===HAND.whoReq?HAND.who:null; const tokenOk=whoOk(); const confirmed=!!(S.ho.ack&&S.ho.ack===cur&&(!needPw()||HAND.pwLen)); const sessionBits=(COMMENTS?sessionLine():(note?'<div class="alert info" style="margin-top:8px">'+esc(note)+'</div>':''));
+  const clock=()=>{ const sec=Math.floor((Date.now()-HAND.waitSince)/1000); return Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0'); };
+  const wait=(label)=>HAND.waitSince?'<p class="small" style="margin-top:8px">'+(HAND.queued?'Waiting for a Claude session to open':label)+' · <b class="waitclock" id="waitclock">'+clock()+'</b></p>':'';
+  /* 1. token */
+  let st=''; if(who){ if(!who.ok) st='<div class="alert bad" style="margin-top:8px">The token could not read an organisation. Check that it is a valid Mitti token and try again.</div>'; else { const w=whoStatus(who); const chip=(l,v)=>'<span class="pill '+(v==='match'?'ok':v==='differs'?'bad':'')+'">'+l+': '+(v==='match'?'matches':v==='differs'?'differs':'not known')+'</span> ';
+    st='<div style="margin-top:8px"><p><b>Reaches the organisation “'+esc(w.name)+'”.</b></p><p class="small">'+chip('Onboarding request'+(w.ctxName?' ('+esc(w.ctxName)+')':''),w.ctx)+chip('Account read in step 2'+(w.acctName?' ('+esc(w.acctName)+')':''),w.acct)+'</p>'+((w.ctx==='differs'||w.acct==='differs')?'<div class="alert warn"><label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="hoover" '+(S.ho.override?'checked':'')+'><span>The names differ, but this is the right account.</span></label></div>':'')+'</div>'; } }
+  const p1=(HAND.hint?'<p class="small">Token saved (ends <span class="mono">'+esc(HAND.hint)+'</span>).'+tokenLeft()+' <button class="btn sec sm" data-act="forgettok" '+(HAND.busy?'disabled':'')+'>Forget the token</button></p>':'<label class="f" for="htok">Mitti API token</label><input type="password" id="htok" autocomplete="off" placeholder="Same token as step 2, only for this upload" style="max-width:460px">')+
+   '<div class="row" style="margin-top:8px"><button class="btn" data-act="checktok" '+(HAND.busy?'disabled':'')+'>'+(HAND.busy==='who'?'Sending…':who?'Check the token again':'Check the token')+'</button></div>'+sessionBits+(HAND.whoReq&&!who?wait('Waiting for Claude'):'')+st;
+  /* 2. before the dry run */
+  const p2=(roles.length?'<h3>Roles to create</h3><p class="small muted">Mitti creates roles by hand: create each one, then paste its ID in Structure › Roles so people can be assigned. '+roles.length+' role'+(roles.length>1?'s':'')+':</p><ul class="clean small">'+roles.slice(0,12).map(x=>'<li><b>'+esc(x.name)+'</b>'+(S.roleIds[x.id]?' <span class="pill ok">ID pasted</span>':'')+' <span class="muted">'+esc(x.description)+'</span></li>').join('')+'</ul><button class="btn sec sm" data-act="dlroles">Download roles.csv</button>':'<p class="small muted">No roles to create.</p>')+
+   manualLists()+pwBox()+newRootsHtml()+'<label style="display:flex;gap:8px;align-items:flex-start;margin-top:10px"><input type="checkbox" id="structonly" '+(S.structureOnly?'checked':'')+'><span><b>Sites and groups only.</b> No users are created, so no seats are used or bought.</span></label>'+
+   '<div class="row" style="margin-top:10px"><button class="btn" data-act="hoconfirm" '+(confirmed?'disabled':'')+'>'+(confirmed?'Confirmed':'Confirm')+'</button></div>';
+  /* 3. dry run */
   const whyCheck=HAND.busy?'Sending to Claude.':!cur?'Preparing the plan…':'';
-  return head+
-  (HAND.hint?'<p class="small">Token saved (ends <span class="mono">'+esc(HAND.hint)+'</span>).'+tokenLeft()+' <button class="btn sec sm" data-act="forgettok" '+(HAND.busy?'disabled':'')+'>Forget the token</button></p>':'<label class="f" for="htok">API token (it was forgotten after the account was read)</label><input type="password" id="htok" autocomplete="off" placeholder="Same token, only for this upload" style="max-width:460px">')+
-  pwBox()+newRootsHtml()+
-  '<label style="display:flex;gap:8px;align-items:flex-start;margin-top:10px"><input type="checkbox" id="structonly" '+(S.structureOnly?'checked':'')+'><span><b>Sites and groups only.</b> No users are created, so no seats are used or bought. Turn it off to include users.</span></label><div class="row" style="margin-top:8px"><button class="btn sec" data-act="checkplan" '+((HAND.busy||!cur)?'disabled':'')+'>'+(HAND.busy==='check'?'Sending…':'1. Ask Claude to check the plan (dry run)')+'</button></div>'+((HAND.busy||!cur)?why(whyCheck):'')+
-  (COMMENTS?sessionLine():(note?'<div class="alert info" style="margin-top:8px">'+esc(note)+'</div>':''))+
-  (r?'<div style="margin-top:10px">'+resultHtml(r,fresh)+'</div>':(HAND.planMeta?'<p class="small muted" style="margin-top:8px">Plan sent. Waiting for Claude\'s dry run…</p>':''))+
-  (r?'<div class="row" style="margin-top:10px"><button class="btn danger" data-act="approve" '+(ok?'':'disabled')+'>'+(HAND.busy==='apply'?'Sending…':approved?'Approved, Claude is applying':'2. Apply to Mitti'+((r.extraSeats||0)>0?' and accept '+r.extraSeats+' extra paid seat'+(r.extraSeats>1?'s':''):''))+'</button></div>'+(ok?'':why(whyApply))+'<p class="small muted">Pressing Apply tells Claude to create exactly the items counted above in '+esc(String(r.host||'').replace('https://','')||'the account')+'. It adds only, removes nothing, and stops if anything differs from this check.</p>':'')+
-  (ap?'<div class="alert '+(ap.ok?'ok':'warn')+'" style="margin-top:10px"><b>'+(ap.ok?'Done.':'Finished with errors.')+'</b> Created '+esc((ap.created||{}).sites||0)+' sites, '+esc((ap.created||{}).groups||0)+' groups, '+esc((ap.created||{}).users||0)+' users; updated '+esc((ap.updated||{}).users||0)+' users; '+esc(ap.roleAssignments||0)+' role assignments.'+((ap.errors||[]).length?'<ul class="clean">'+ap.errors.slice(0,20).map((e)=>'<li>'+esc(trunc(itemText(e),240))+'</li>').join('')+'</ul>':'')+'</div><p class="small muted">Now press Forget the token.</p>':'')+
-  (HAND.msg?'<div class="alert '+(/^(Plan sent|Approved)/.test(HAND.msg)?'ok':'warn')+'" style="margin-top:8px">'+esc(HAND.msg)+'</div>':'')+
-  '<p class="small" style="margin-top:8px"><button class="btn sec sm" data-act="clearplan" '+(HAND.busy?'disabled':'')+'>Clear the saved plan and results</button></p></div>';
+  const p3='<p class="small muted">Claude reads the account and lists what it would create. Nothing is written.</p><div class="row"><button class="btn" data-act="checkplan" '+((HAND.busy||!cur)?'disabled':'')+'>'+(HAND.busy==='check'?'Sending…':r?'Run the dry run again':'Run the dry run')+'</button></div>'+((HAND.busy||!cur)?why(whyCheck):'')+sessionBits+((HAND.checkReq&&!(r&&r.reqId===HAND.checkReq))?wait('Claude is running the dry run'):'');
+  /* 4. result and apply */
+  const whyApply=HAND.busy?busyText()||'Sending to Claude.':!r?'Run the dry run first.':!r.ok?'The dry run found problems: fix them, then run it again.':!fresh?'The plan or the scope changed after the dry run: run it again.':approved?'Approved: Claude is applying it.':'';
+  const p4=(r?resultHtml(r,fresh)+(r.fields&&(r.fields.create||r.fields.manual)?'<p class="small muted">User fields: '+esc(r.fields.create)+' to create, '+esc(r.fields.exists)+' already exist, '+esc(r.fields.values)+' values to set'+((r.fields.manual||[]).length?'; '+r.fields.manual.length+' to create by hand':'')+'.</p>':''):'')+
+   (r?'<div class="row" style="margin-top:10px"><button class="btn danger" data-act="approve" '+(ok?'':'disabled')+'>'+(HAND.busy==='apply'?'Sending…':approved?'Approved, Claude is applying':'Apply to Mitti'+((r.extraSeats||0)>0?' and accept '+r.extraSeats+' extra paid seat'+(r.extraSeats>1?'s':''):''))+'</button></div>'+(ok?'':why(whyApply))+'<p class="small muted">Pressing Apply tells Claude to create exactly the items counted above in '+esc(String(r.host||'').replace('https://','')||'the account')+'. It adds only, removes nothing, and stops if anything differs from this check.</p>':'')+
+   (ap?'<div class="alert '+(ap.ok?'ok':'warn')+'" style="margin-top:10px"><b>'+(ap.ok?'Done.':'Finished with errors.')+'</b> Created '+esc((ap.created||{}).sites||0)+' sites, '+esc((ap.created||{}).groups||0)+' groups, '+esc((ap.created||{}).users||0)+' users; updated '+esc((ap.updated||{}).users||0)+' users; '+esc(ap.roleAssignments||0)+' role assignments.'+((ap.fields)?' User fields: '+esc(ap.fields.created||0)+' created, '+esc(ap.fields.valuesSet||0)+' values set.':'')+((ap.errors||[]).length?'<ul class="clean">'+ap.errors.slice(0,20).map((e)=>'<li>'+esc(trunc(itemText(e),240))+'</li>').join('')+'</ul>':'')+'</div><p class="small muted">Now press Forget the token.</p>':'');
+  return head+hoPane(1,'Token',tokenOk?'done':'ask',!tokenOk,p1)+
+   (tokenOk?hoPane(2,'Before the dry run',confirmed?'done':'ask',!confirmed,p2):'')+
+   (tokenOk&&confirmed?hoPane(3,'Dry run',r?'done':'ask',!r,p3):'')+
+   (r?hoPane(4,'Result and apply',ap?'done':'ask',true,p4):'')+
+   (HAND.msg?'<div class="alert '+(/^(Request sent|Plan sent|Approved)/.test(HAND.msg)?'ok':'warn')+'" style="margin-top:8px">'+esc(HAND.msg)+'</div>':'')+
+   '<p class="small" style="margin-top:8px"><button class="btn sec sm" data-act="clearplan" '+(HAND.busy?'disabled':'')+'>Clear the saved plan and results</button></p></div>';
 }
 async function connect(){
   S.busy='acct'; S.api.status=''; render();
@@ -2537,11 +2587,13 @@ document.addEventListener('click',async(ev)=>{
     case 'clearreq': S.ctx.sel=null; S.reqs.q=''; render(); return;
     case 'reqretry': S.reqs.tried=false; S.reqs.loading=false; S.reqs.error=''; loadRequests(); return;
     case 'savetok': saveTokenAndRead(b); return;
+    case 'checktok': checkToken(b); return;
+    case 'hoconfirm': confirmHandoff(); return;
     case 'proplevels': proposeLevels(); return;
     case 'proprestructure': proposeRestructure(); return;
     case 'applyrestructure': applyRestructure(); return;
     case 'ledger': { const r=S.ctx.ledger.find(x=>x.id===b.dataset.id); if(r){ r.status=b.dataset.v; render(); } return; }
-    case 'forgettok': clearDocs(['secret'],'Token and password forgotten.'); return;
+    case 'forgettok': S.ho={ack:'',override:false}; HAND.whoReq=''; clearDocs(['secret','whoami'],'Token and password forgotten.'); return;
     case 'forgetpw': clearDocs(['secret-emailless'],'Password forgotten.'); return;
     case 'loadsnap': if(HAND.snap) loadSnapshot(HAND.snap); return;
     case 'forgetsnap': clearDocs(['snap-'],'Saved snapshot removed.'); return;
@@ -2609,6 +2661,7 @@ document.addEventListener('change',async(ev)=>{
   else if(t.dataset.colmap){ const [si,ci]=t.dataset.colmap.split('|').map(Number); const m=S.mapping.sheets[si],sh=S.sheets[si],h=sh.headers[ci]; const val={as:t.value,rank:siteRank(h),dim:t.value==='flag'?(dimOf(h)||'group'):undefined}; const sig=sheetSig(sh); S.sheets.forEach((s2,i2)=>{ if(sheetSig(s2)===sig){ const h2=s2.headers[ci]; const m2=S.mapping.sheets[i2]; m2.cols[h2]={...val}; reKind(m2,s2); } }); S.cleanOk=false; buildPlan(); render(); }
   else if(t.dataset.lvl){ S.levelProp=S.levelProp||{labels:{},why:''}; S.levelProp.labels[t.dataset.lvl]=t.value.trim().slice(0,24); render(); }
   else if(t.dataset.fieldplace){ S.fieldPlan[t.dataset.fieldplace]={place:t.value}; render(); }
+  else if(t.id==='hoover'){ S.ho.override=t.checked; render(); }
   else if(t.dataset.tabok){ S.tabOk[t.dataset.tabok]=t.checked?tabSig(t.dataset.tabok):''; render(); }
   else if(t.dataset.pe==='seat'){ const u=S.plan.users.find(x=>x.email===S.pedit); if(u&&SEATS[t.value]){ snapshot(); u.seat=t.value; u.seatFromFile=true; render(); } }
   else if(t.dataset.peadd){ const u=S.plan.users.find(x=>x.email===S.pedit); const f=t.dataset.peadd; if(u&&t.value&&['sites','groups','roles'].includes(f)&&!u[f].some(x=>normKey(x)===normKey(t.value))){ snapshot(); u[f].push(t.value); annotateMigration(); } render(); }

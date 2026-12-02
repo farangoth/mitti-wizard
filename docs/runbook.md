@@ -32,6 +32,16 @@ If the page was closed in between, nobody woke you, so check once when a session
 5. Before using the token, `get` `handoff/secret` with `out_dir` and read only `expiresAt`. If it is in the past, or missing, do **not** use the token: reply that it expired and ask the user to paste it again (the page removes it after 30 minutes).
 6. Say in the reply that the request had been waiting, and for how long (`handoff/request.at`).
 
+## 0. Check the token (read-only)
+
+Trigger: a comment "Mitti token check <reqId>: WHOAMI".
+
+1. `get` `handoff/request` and confirm `kind` is `whoami` and `reqId` matches the comment. If not, stop and say so.
+2. `get` `handoff/secret` with `out_dir: <scratch>/secret`. Do not print it. Check that its `hint` matches the 4 characters in the comment and that `expiresAt` has not passed.
+3. `node bridge.mjs with-token --secret <scratch>/secret/handoff/secret.json -- node runner.mjs --whoami <scratch>/who.json`
+4. `node bridge.mjs whoami-doc --report <scratch>/who.json --req-id <reqId> --out <scratch>/whoami.json`, then write `handoff/whoami` (`set` from file).
+5. Reply with the organisation name only. The page compares it with the onboarding request and the account read in step 2.
+
 ## 1. Read the account (read-only)
 
 Trigger: a comment "Mitti sync request <reqId>: READ the existing account".
@@ -54,7 +64,7 @@ Trigger: a comment "Mitti plan check <reqId>: DRY RUN".
 3. If the comment says a default password for people without email is in `handoff/secret-emailless`, `get` it too with the same `out_dir` (writes `secret-emailless.json`) and pass `--emailless` to `with-token` as shown below. Never print it or quote it. If the comment does not mention it, leave `--emailless` out.
    Dry run (no `--confirm`):
    `node bridge.mjs with-token --secret <scratch>/secret/handoff/secret.json [--emailless <scratch>/secret/handoff/secret-emailless.json] -- node runner.mjs --plan <scratch>/mitti-plan.json --state <scratch>/state.json --out <scratch>/report.json --manual-csv <scratch>/manual.csv`
-   Add `--stages <plan-meta.stages>` (the page's scope switch: `sites,groups` means sites and groups only, no users and no seats; otherwise omit it). Levels of new top-level sites come from the plan (`metaLabel`), so no `--root-label` is needed; add `--site-type-id` and `--group-type-id` only if the runner reports they are needed. In the reply, state the level each new top-level site is created at (the summary lists `newRoots`).
+   Add `--stages <plan-meta.stages>` (the page's scope switch: `sites,groups` means sites and groups only, no users and no seats; `fields` in the list means user custom fields are created and filled; otherwise omit it). Levels of new top-level sites come from the plan (`metaLabel`), so no `--root-label` is needed; add `--site-type-id` and `--group-type-id` only if the runner reports they are needed. In the reply, state the level each new top-level site is created at (the summary lists `newRoots`).
 4. `node bridge.mjs result-doc --report <scratch>/report.json --req-id <reqId> --plan-sha <sha256 from plan-meta> --out <scratch>/plan-result.json`
 5. Write `handoff/plan-result` (`set` from file; it replaces the earlier result).
 6. Reply with the counts, full-seat users, extra paid seats, and every problem. If `ok` is false, say what to fix. Do not suggest pressing Apply.

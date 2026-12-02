@@ -39,7 +39,7 @@ node runner.mjs --plan mitti-plan.json            # dry run
 
 - Wizard logic and UI are in the one HTML file. Engine functions that are stringified for downloads (`mittiReadAccount`, `mittiUpload`) sit before the "Constants & small utils" banner; `test/wizard-engine.test.mjs` runs them against the mock.
 - Name matcher: `sim`, `nameRel`, `wordRel`, `NM_LEX` (translations and synonyms). Header detection: `guessCol` and the `L_*` vocabularies. File scan: end of `buildPlan` (`S.scan`).
-- Runner stages: `sites`, `groups`, `users`, `roles`, plus optional `restructure` and `removeold` (never default).
+- Runner stages: `sites`, `groups`, `users`, `roles`, plus optional `restructure`, `removeold` (never default) and `fields` (only when the plan has user fields).
 - Mock server: `test/mock-mitti.mjs` is strict about the request shapes verified on the real API. When the real API disagrees with the docs, fix the mock and add a row to the README table.
 
 ## Conventions

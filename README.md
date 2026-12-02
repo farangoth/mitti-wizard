@@ -59,6 +59,8 @@ Gather context reads up to four Gong calls in full (Glean `read_document`), then
 - `--stages sites,groups,users,roles` (default). Optional stages, off unless named:
   - `restructure`: rename or move existing sites (plan field `changes`). Refused for a site with custom field values; a moved site is matched, not created twice.
   - `removeold`: people the file puts on other sites lose their old **direct** site memberships. A parent or child of a planned site, inherited access and people not in the plan are never touched. The dry run lists who loses what.
+  - `fields`: user custom fields for the file columns that have no home. The dry run lists the fields it would create (text, number, list of choices) and what goes on the manual list (site and group fields, dates). With `--confirm` it creates the missing user fields and sets each person's value. Added only when the plan has such fields. Written from the developer docs and the mock; not yet run against the real API.
+- `--whoami file.json` reads only the organisation the token reaches (used by the Hand-off token check).
 - `--ack-seats N` is required when validation flags paid seats; N must be at least the number shown.
 - `--state state.json` makes a run resumable (refused for another plan or host).
 - Roles are assigned only when the plan carries a `roleId`; otherwise `role-assignments-manual.csv` is written.
