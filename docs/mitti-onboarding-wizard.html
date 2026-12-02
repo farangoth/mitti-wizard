@@ -1476,7 +1476,7 @@ function nav(prev,next,nextLabel,disabled,reason){ return '<div class="row" styl
 function stepContext(){
   const c=S.ctx;
   const SFID=/[a-zA-Z0-9]{15}(?:[a-zA-Z0-9]{3})?(?=[\/?#]|$)/; const picked=!!c.sel||(!!c.linkOk&&SFID.test(c.url.trim())); const reqOk=picked&&S.busy!=='ctx'&&c.status.some(x=>x.name==='Salesforce'&&x.ok); // green only after Gather context was pressed and Salesforce answered
-  return '<h2>Customer context</h2><p class="muted">One decision per area. Pick the onboarding request to get a recommendation from Salesforce, Gong calls and the GTM Atlas, then confirm or rewrite each one. Claude follows them when it shapes the structure.</p>'+
+  return '<h2>Customer context</h2>'+
   '<div class="card '+(reqOk?'done':'ask')+'" id="reqcard">'+(reqOk?'':'<p class="askhint">'+(picked||SFID.test(c.url.trim())?'Needs your input: press Gather context':'Needs your input: an onboarding request')+'</p>')+requestCard()+'<div class="row" style="margin-top:10px"><button class="btn" data-act="ctx" '+(S.busy==='ctx'||!MCP||(!c.sel&&!c.url.trim())?'disabled':'')+'>'+(S.busy==='ctx'?'Reading sources…':'Gather context')+'</button></div>'+why(!MCP?'Connectors are not available in this view.':S.busy==='ctx'?busyText():(!c.sel&&!c.url.trim())?'Choose an onboarding request above first.':'')+
   '<details class="sec" style="margin-top:10px" '+(c.url?'open':'')+'><summary class="small muted">Use a Salesforce link instead</summary><label class="f" for="sfurl" style="margin-top:8px">Salesforce link</label><input type="url" id="sfurl" placeholder="https://…lightning.force.com/lightning/r/…/view" value="'+esc(c.url)+'"></details>'+
   (!MCP?'<p class="small muted" style="margin-top:8px">Connectors are not available here. Write the decisions below, or add notes.</p>':'')+
@@ -1500,7 +1500,7 @@ function ctxSummary(x){
 }
 function stepAccount(){
   const A=S.account,a=S.api;
-  return '<h2>Mitti account</h2><p class="muted">Knowing what is already in the account lets the wizard tell a fresh setup from a migration, and merge new memberships with existing ones.</p>'+
+  return '<h2>Mitti account</h2>'+
   bridgeCard()+'<details class="sec" style="margin:14px 0" '+(fbOpen()?'open':'')+'><summary><b>Other ways to sync</b> <span class="muted small">terminal runner, in-page token, web-app exports</span></summary><div style="margin-top:10px">'+runnerRoute()+'<details class="card" '+(a.token||a.connected?'open':'')+'><summary><b>Alternative: connect with a token in this page</b> <span class="muted small">usually blocked (no CORS, locked-down frame); use the runner above</span></summary><div class="grid2" style="margin-top:8px"><div><label class="f" for="tok">API token</label><input type="password" id="tok" autocomplete="off" placeholder="Service user or user token" value="'+esc(a.token)+'"><p class="small muted">Kept in memory only. Needs Platform management for users, groups and permissions, and a full seat for user reads.</p></div>'+
   '<div><label class="f" for="base">API host</label><select id="base"><option value="https://api.mitti.com"'+(a.base==='https://api.mitti.com'?' selected':'')+'>api.mitti.com</option><option value="https://api.safetyculture.io"'+(a.base==='https://api.safetyculture.io'?' selected':'')+'>api.safetyculture.io (legacy host)</option></select>'+
   '<div style="margin-top:10px"><button class="btn" data-act="connect" '+(S.busy==='acct'||!a.token?'disabled':'')+'>'+(S.busy==='acct'?'Reading account…':'Connect and read structure')+'</button></div></div></div>'+
@@ -1530,7 +1530,7 @@ function runnerRoute(){
 function stepFile(){
   const loaded=S.sheets.length?'<div class="card"><h3>Detected content</h3><div class="tbl"><table><thead><tr><th>File</th><th>Sheet</th><th>Rows</th><th>Looks like</th><th>Columns</th></tr></thead><tbody>'+sheetGroups().map((g)=>{ const i=g.idx[0]; const m=S.mapping.sheets[i], sh=S.sheets[i]; const many=g.idx.length>1; return '<tr><td>'+esc(m.file)+'</td><td>'+(many?'<b>'+g.idx.length+' sheets</b>: '+esc(g.idx.map(k=>S.sheets[k].name).join(', ')):esc(m.name))+'</td><td>'+g.idx.reduce((n,k)=>n+S.sheets[k].rows.length,0)+'</td><td>'+kindLabel(m)+'</td><td>'+(many?'<div class="small muted">Same columns on every sheet, one map:</div>':'')+'<div class="chips">'+sh.headers.map(h=>{ const c=m.cols[h]||{as:'ignore'}; return '<span class="pill '+(c.as==='ignore'?'':'info')+'" title="'+esc(h)+'">'+esc(trunc(h,22))+' → '+esc(c.as==='flag'?'flag '+(c.dim||''):c.as)+'</span>'; }).join('')+'</div></td></tr>'; }).join('')+'</tbody></table></div>'+
     '<p class="small muted" style="margin-top:8px">Columns are recognised in English, French, Spanish, German and Portuguese. Next step: check how each column was read and clean the data.</p></div>':'';
-  return '<h2>Customer file</h2><p class="muted">CSV or Excel. One sheet or many: one row per user, one sheet per group, role or site, definition lists, or a matrix of x marks. Several files are fine.</p>'+
+  return '<h2>Customer file</h2>'+
   '<div class="drop" id="drop"><p><b>Drop files here</b></p><p class="small muted">or</p><input type="file" id="files" accept=".csv,.xlsx,.xls,.tsv" multiple></div>'+sampleCard()+loaded+
   nav(1,3,'Continue to cleaning',!S.plan,'Upload a customer file first.');
 }
@@ -1543,7 +1543,7 @@ function stepClean(){
   const found=[['Sites',has(['site'])],['Groups',has(['group','flag'])],['Roles',has(['role'])],['Job titles',has(['job'])]];
   const cmap=sheetGroups().map((g,gi)=>{ const si=g.idx[0]; const m=M[si]; const sh=S.sheets[si]; const rowsAll=g.idx.reduce((n,i)=>n+S.sheets[i].rows.length,0); const label=g.idx.length>1?'<b>'+g.idx.length+' sheets with the same columns</b> <span class="muted small">'+esc(g.idx.map(i=>S.sheets[i].name).join(', '))+' · '+rowsAll+' rows · one map for all</span> ':'<b>'+esc(m.name)+'</b> <span class="muted small">'+esc(m.file)+' · '+sh.rows.length+' rows</span> '; return '<details class="card" '+(gi<2?'open':'')+'><summary>'+label+kindLabel(m)+'</summary><div class="tbl" style="margin-top:8px"><table><thead><tr><th>Column</th><th>Examples (cleaned)</th><th>Read as</th></tr></thead><tbody>'+sh.headers.map((h,i)=>{ const c=m.cols[h]; const ex=[...new Set(sh.rows.slice(0,200).map(r=>String(r[i]).trim()).filter(Boolean))].slice(0,3).map(v=>/@/.test(v)?v.replace(/^(.).*(@.*)$/,'$1***$2'):(cleanName(v).name||v)); return '<tr><td>'+esc(h)+(c.maybe?' <span class="pill warn">unclear</span>':'')+'</td><td class="small muted">'+esc(ex.join(' · '))+'</td><td><select data-colmap="'+si+'|'+i+'" aria-label="Meaning of '+esc(h)+'">'+COLOPTS.map(([k,l])=>'<option value="'+k+'" '+(c.as===k?'selected':'')+'>'+esc(l)+'</option>').join('')+'</select></td></tr>'; }).join('')+'</tbody></table></div></details>'; }).join('');
   const catsC=cleanCats(); const merges=Object.values(catsC).filter(c=>!S.reviewed[c.key]).reduce((n,c)=>n+c.items.length,0); const openCats=Object.values(catsC).filter(c=>!S.reviewed[c.key]).length;
-  return '<h2>Clean the data</h2><p class="muted">Decisions about structure only make sense on a clean data set. Check what the wizard found, fix the column meanings if needed, and review the cleanup before moving on.</p>'+
+  return '<h2>Clean the data</h2>'+
   '<div class="card"><div class="chips">'+found.map(([l,ok])=>'<span class="pill '+(ok?'ok':'warn')+'">'+(ok?'✓ ':'? ')+l+(ok?' found':' not found')+'</span>').join('')+'</div>'+(found.some(f=>!f[1])?'<p class="small muted" style="margin-top:8px">Anything not found can be set in the column table below, or Claude can look for it in the next step.</p>':'')+
   '<div class="kpis"><div class="kpi"><b>'+S.sheets.reduce((n,s)=>n+s.rows.length,0)+'</b>rows read</div><div class="kpi"><b>'+P.users.length+'</b>people</div><div class="kpi"><b>'+P.users.filter(u=>u.emailless).length+'</b>without email</div><div class="kpi"><b>'+I.filter(i=>i.type==='clean').length+'</b>names cleaned</div><div class="kpi"><b>'+merges+'</b>matches to decide</div></div></div>'+
   scanCard()+'<h3>How each column was read</h3>'+cmap+fieldsCard()+'<h3 style="margin-top:14px">Cleanup</h3>'+cleanSections()+
@@ -1559,10 +1559,10 @@ function stepStructure(){
   const body={sites:tabSites,groups:tabGroups,roles:tabRoles,people:tabPeople}[S.tab||'sites']()+tabChecksHtml(S.tab||'sites');
   const gs=S.issues.filter(i=>i.type==='sitegroup');
   const sumCard='<details class="card flat" id="sumcard"><summary><b>Summary, hierarchy and options</b> <span class="muted small">what will be created, how the site levels work, migration options</span></summary><div style="margin-top:10px">'+execSummary()+(flatAll().length?'<div class="card"><h3>How the site hierarchy works in this account</h3>'+hierarchyExplain()+'</div>':'')+(((S.ctx.summary&&S.ctx.summary.openQuestions)||[]).length?'<div class="card"><h3>Open questions from context</h3><ul class="clean">'+S.ctx.summary.openQuestions.map(o=>'<li>'+esc(o)+'</li>').join('')+'</ul></div>':'')+'</div></details>';
-  return '<h2>Proposed structure</h2><p class="muted">Edit here or ask Claude in the side chat. Sites hold locations (max 5 levels), groups hold functions, roles are created by hand in Mitti.</p>'+
+  return '<h2>Proposed structure</h2>'+
   (S.claudeNotes.length?'<details class="card flat"><summary><b>Claude notes ('+S.claudeNotes.length+')</b></summary><ul class="clean">'+S.claudeNotes.map(n=>'<li>'+esc(n)+'</li>').join('')+'</ul></details>':'')+
   (gs.length?'<div class="alert bad"><b>'+gs.length+' group'+(gs.length>1?'s look':' looks')+' site-based.</b> Location belongs in the site tree. <button class="btn sm danger" data-act="fixsitegroups">Places become sites, teams stay groups</button><ul class="clean">'+gs.slice(0,5).map(i=>'<li>'+esc(i.note)+'</li>').join('')+'</ul></div>':'')+
-  '<div class="tabs" role="tablist">'+tabs.map(([k,l])=>'<button data-act="tab" data-k="'+k+'" aria-pressed="'+(S.tab===k)+'">'+esc(l)+(tabValid(k)?' ✓':'')+'</button>').join('')+'</div>'+body+sumCard+nav(3,5,'Go to the demo',!structureOk(),'Validate the four tabs first ('+TABS_ALL.filter(k=>!tabValid(k)).join(', ')+').');
+  '<div class="tabs" role="tablist">'+tabs.map(([k,l])=>'<button data-act="tab" data-k="'+k+'" aria-pressed="'+(S.tab===k)+'">'+esc(l)+(tabValid(k)?' ✓':'')+'</button>').join('')+'</div>'+body+sumCard+structNav();
 }
 function locate(node,arr,depth){ arr=arr||S.plan.sites; depth=depth||1; for(let i=0;i<arr.length;i++){ if(arr[i]===node) return {arr,i,depth}; const r=locate(node,arr[i].children,depth+1); if(r) return r; } return null; }
 function pathOf(node,arr,pre){ arr=arr||S.plan.sites; pre=pre||[]; for(const n of arr){ if(n===node) return [...pre,n.name]; const r=pathOf(node,n.children,[...pre,n.name]); if(r) return r; } return null; }
@@ -1996,6 +1996,12 @@ function tabSig(k){ const P=S.plan; if(!P) return '';
   return hashStr(JSON.stringify(P.users.map(u=>[u.email,u.seat,u.sites,u.groups,u.roles]))); }
 const tabValid=(k)=>!!S.plan&&S.tabOk[k]===tabSig(k);
 const structureOk=()=>TABS_ALL.every(tabValid);
+const TAB_NAMES={sites:'Sites',groups:'Groups',roles:'Roles',people:'People'};
+function structNav(){ // the bottom button walks through the four tabs, wrapping around, until all are checked; then it leads to the demo
+  if(structureOk()) return nav(3,5,'Go to the demo');
+  const cur=S.tab||'sites', nx=TABS_ALL[(TABS_ALL.indexOf(cur)+1)%TABS_ALL.length];
+  return '<div class="row" style="margin-top:14px"><button class="btn sec" data-act="step" data-i="3">Back</button><span class="grow"></span><button class="btn" data-act="nexttab" data-k="'+nx+'">Next: '+TAB_NAMES[nx]+'</button></div>'+why('Check the four tabs first ('+TABS_ALL.filter(k=>!tabValid(k)).map(k=>TAB_NAMES[k]).join(', ')+').');
+}
 function tabChecksHtml(k){
   const list=checks().filter(c=>c.tab===k); const bad=list.filter(c=>c.cls==='bad').length; const ok=tabValid(k);
   const ico=(c)=>'<span class="pill '+(c.cls==='bad'?'bad':c.cls==='warn'?'warn':'ok')+'">'+(c.cls==='bad'?'Fix':c.cls==='warn'?'Check':'OK')+'</span> ';
@@ -2050,7 +2056,7 @@ function decisionsCard(){
 }
 function stepReview(){
   if(!S.plan) return '<h2>Demo</h2><div class="alert info">Nothing to show yet.</div>'+nav(4,null);
-  return '<h2>Demo</h2><p class="muted">What the customer sees. Nothing to review or change here: checks and validation are in Structure.</p>'+decisionsCard()+demoView()+nav(4,6,'Go to hand-off');
+  return '<h2>Demo</h2>'+decisionsCard()+demoView()+nav(4,6,'Go to hand-off');
 }
 function emaillessBlock(){
   const n=S.plan.users.filter(u=>u.emailless&&!u.existing).length; if(!n) return '';
@@ -2176,7 +2182,7 @@ function stepUpload(){
   const bad=checks().filter(c=>c.cls==='bad'); const billable=P.users.filter(u=>!u.existing&&u.seat==='SUBSCRIPTION_SEAT_TYPE_PREMIUM').length;
   const dl=(act,label)=>'<button class="btn sec sm" data-act="'+act+'">'+label+'</button>';
   const v=S.verify;
-  return '<h2>Hand-off to Mitti</h2><p class="muted">This page writes nothing to the account itself. The default route is Claude with the token runner: it checks first and writes only after you press Apply. The terminal runner and the CSV files further down are the alternatives.</p>'+
+  return '<h2>Hand-off to Mitti</h2><p class="muted">Nothing is written to Mitti until you press Apply.</p>'+
   (bad.length?'<div class="alert bad"><b>Fix before uploading:</b> '+bad.map(b=>esc(b.m)).join('; ')+'</div>':'')+
   '<div class="kpis"><div class="kpi"><b>'+newSites+'</b>sites to add</div><div class="kpi"><b>'+newGroups+'</b>groups to add</div><div class="kpi"><b>'+newUsers+'</b>new users</div><div class="kpi"><b>'+upd+'</b>existing users updated</div><div class="kpi"><b>'+P.roles.length+'</b>roles by hand</div></div>'+
   (billable?'<div class="alert bad"><b>'+billable+' new user'+(billable>1?'s are':' is')+' on a full seat.</b></div>':'')+
@@ -2550,6 +2556,7 @@ document.addEventListener('click',async(ev)=>{
     case 'infer': inferWithClaude(); return;
     case 'infercode': S.inferred=true; S.step=4; break;
     case 'tab': S.tab=b.dataset.k; break;
+    case 'nexttab': S.tab=b.dataset.k; setTimeout(()=>window.scrollTo({top:0}),60); break;
     case 'expand': case 'collapse': (function w(arr){ arr.forEach(n=>{ n.open=a==='expand'; w(n.children); }); })(S.plan.sites); flatAll().forEach(v=>{ S.treeOpen[v.key]=a==='expand'; }); break;
     case 'sedit': S.edit={p}; S.info=null; break;
     case 'sinfo': S.info={k:b.dataset.k}; S.edit=null; break;

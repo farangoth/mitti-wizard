@@ -49,6 +49,18 @@ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'hdr-')); fs.writeFileSync(path.j
  // B5: undo never restores a plan from before a rebuild
  t=await p.evaluate(()=>{ S.undo.push(JSON.stringify({plan:{old:true},roleIds:{}})); buildPlan(); return S.undo.length; });
  ok(t===0,'B5: a rebuild clears the undo steps');
+ // step descriptions: no grey paragraph right under a step heading, on any step
+ await run(H,R(3,'Leeds'));
+ const desc=await p.evaluate(()=>{ const out={}; S.cleanOk=true; for(const i of [0,1,2,3,4,5,6]){ S.step=i; try{ render(); out[i]=[...document.querySelectorAll('h2 + p.muted')].filter(e=>!e.closest('.demo')).length; /* the demo's own subtitle is customer-facing content */ }catch(e){ out[i]='error: '+e.message; } } return out; });
+ ok(Object.entries(desc).every(([i,v])=>v===(i==='6'?1:0)),'no description under any step heading, except the one-liner on Hand-off: '+JSON.stringify(desc));
+
+ // Structure: the bottom right button walks the tabs, wrapping around, until all four are checked
+ const walk=await p.evaluate(()=>{ S.cleanOk=true; S.step=4; S.tab='sites'; S.tabOk={}; const seen=[]; const btn=()=>{ render(); const b=document.querySelector('[data-act="nexttab"]'); return b?b.textContent:null; };
+   for(let i=0;i<5;i++){ const label=btn(); seen.push(label); const b=document.querySelector('[data-act="nexttab"]'); if(!b) break; b.click(); }
+   const tabAfter=S.tab; return {seen,tabAfter}; });
+ ok(JSON.stringify(walk.seen)===JSON.stringify(['Next: Groups','Next: Roles','Next: People','Next: Sites','Next: Groups']),'the button goes Groups, Roles, People, then wraps to Sites: '+walk.seen.join(' | '));
+ const done=await p.evaluate(()=>{ S.tab='people'; for(const k of TABS_ALL) S.tabOk[k]=tabSig(k); render(); const next=document.querySelector('[data-act="nexttab"]'); const demo=[...document.querySelectorAll('button[data-act="step"]')].find(b=>b.textContent==='Go to the demo'); return {next:!!next,demo:!!demo,disabled:demo?demo.disabled:null}; });
+ ok(!done.next&&done.demo&&done.disabled===false,'once all four tabs are checked the button becomes "Go to the demo": '+JSON.stringify(done));
  ok(errs.length===0,'no page errors '+errs.join(' | '));
  await b.close(); console.log(fails?fails+' FAILED':'ALL PASSED'); process.exit(fails?1:0);
 })();

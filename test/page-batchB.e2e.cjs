@@ -22,7 +22,7 @@ const STUB=`(()=>{ window.__prompts=[]; const s=async()=>({text:''}); s.json=asy
  // Structure: validate each tab
  await p.evaluate(()=>{ S.step=4; S.tab='sites'; S.tabOk={}; render(); });
  ok(await p.evaluate(()=>!!document.querySelector('#tabcheck-sites [data-tabok=sites]')&&/Needs your input: validate this tab/.test(document.querySelector('#tabcheck-sites').innerText)),'each tab ends with live checks and a validation box, in the waiting colour');
- ok(await p.evaluate(()=>document.querySelector('.row [data-act=step][data-i="5"]').disabled),'the demo is locked until the four tabs are validated');
+ ok(await p.evaluate(()=>!document.querySelector('.row [data-act=step][data-i="5"]')&&!!document.querySelector('.row [data-act=nexttab]')),'the bottom button walks the tabs; the demo button only appears once the four tabs are validated');
  for(const k of ['sites','groups','roles','people']){ await p.evaluate((k)=>{ S.tab=k; render(); },k); await p.check('[data-tabok='+k+']'); }
  ok(await p.evaluate(()=>structureOk()&&!document.querySelector('.row [data-act=step][data-i="5"]').disabled&&stepDone(4)),'once all four are validated the step is done and the demo unlocks');
  await p.evaluate(()=>{ S.tab='groups'; S.plan.groups[0].description='Changed'; render(); }); ok(await p.evaluate(()=>!tabValid('groups')&&tabValid('sites')&&!structureOk()),'editing a tab removes only its validation');
