@@ -79,7 +79,7 @@ async function browser_dark(b,STUB,DIR,ACCOUNT,plan){ const c=await b.newContext
  await p.evaluate(()=>{S.demo=true;render();}); await p.waitForTimeout(300);
  const dm=await p.evaluate(()=>({t:document.body.innerText,bands:document.querySelectorAll('.demo .hbands>span').length,cards:document.querySelectorAll('.demo .hcard').length,drag:document.querySelectorAll('.demo .hcard[draggable=true]').length}));
  ok(dm.bands===5&&dm.cards>=5&&dm.drag===0,'the customer demo shows the banded tree, read-only ('+dm.cards+' cards)');
- ok(/This account has 12 sites/.test(dm.t)&&!/Access flows down the tree/.test(dm.t),'the demo explains this account\'s hierarchy');
+ ok(/12 sites on \d+ levels/.test(dm.t)&&!/Access flows down the tree/.test(dm.t),'the demo says what the sites represent, with the numbers');
  await p.evaluate(()=>{S.demo=false;S.step=4;S.tab='sites';render();});
  // scope: nothing but groups, sites, roles and users
  const sc=await p.evaluate(()=>({rules:RULES,interp:INTERP,ir:INTERP_RULES,seat:Object.values(SEATS).map(x=>x.note).join(' ')}));

@@ -112,12 +112,16 @@ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'rules2-')); fs.writeFileSync(pat
  await p.evaluate(()=>{ S.ctx.url='not a link'; render(); });
  ok(await p.evaluate(()=>document.getElementById('reqcard').classList.contains('ask')),'text that is not a Salesforce link keeps it waiting');
  await p.evaluate(()=>{ S.ctx.url='https://x.lightning.force.com/lightning/r/CSM_Requests__c/a0B5g00000AbCdEFGH/view'; render(); });
- ok(await p.evaluate(()=>{ const c=document.getElementById('reqcard'); return c.classList.contains('ask')&&!c.classList.contains('done')&&/press Gather context to check the link/.test(c.innerText); }),'a typed link stays waiting until the button has checked it, and says so');
+ ok(await p.evaluate(()=>{ const c=document.getElementById('reqcard'); return c.classList.contains('ask')&&!c.classList.contains('done')&&/Needs your input: press Gather context/.test(c.innerText); }),'a typed link stays waiting until Gather context has run, and says so');
  await p.evaluate(()=>{ S.ctx.linkOk=true; render(); });
+ ok(await p.evaluate(()=>document.getElementById('reqcard').classList.contains('ask')),'a valid link is still waiting until Gather context has run');
+ await p.evaluate(()=>{ S.ctx.status=[{name:'Salesforce',ok:true,note:''}]; render(); });
  ok(await p.evaluate(()=>{ const c=document.getElementById('reqcard'); return c.classList.contains('done')&&!c.classList.contains('ask')&&!/Needs your input/.test(c.innerText); }),'once Gather context has checked the link it turns green');
- await p.evaluate(()=>{ S.ctx.linkOk=false; });
+ await p.evaluate(()=>{ S.ctx.linkOk=false; S.ctx.status=[]; });
  await p.evaluate(()=>{ S.ctx.url=''; S.ctx.sel={id:'a',ac:'AC-1',team:'Acme',owner:'x',status:'Plan'}; render(); });
- ok(await p.evaluate(()=>document.getElementById('reqcard').classList.contains('done')),'a picked request turns it green');
+ ok(await p.evaluate(()=>document.getElementById('reqcard').classList.contains('ask')),'a picked request alone is not green');
+ await p.evaluate(()=>{ S.ctx.status=[{name:'Salesforce',ok:true,note:''}]; render(); });
+ ok(await p.evaluate(()=>document.getElementById('reqcard').classList.contains('done')),'a picked request turns green once Gather context has run');
  await p.evaluate(()=>{ S.ctx.sel=null; render(); });
  ok(await p.evaluate(()=>document.getElementById('reqcard').classList.contains('ask')),'clearing the request puts it back to waiting');
  // groups above the limit: job titles are not turned into 750 groups unless asked

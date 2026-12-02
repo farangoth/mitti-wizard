@@ -958,7 +958,7 @@ function buildPlan(){
   S.plan={sites:root,groups:[...gmap.values()],roles:[...rmap.values()],users:[...users.values()]};
   /* people marked "all sites" get every top-level site (new ones and the account's own) */
   const allU=S.plan.users.filter(u=>u.allSites); let tops=[];
-  if(allU.length){ const seen=new Set(); for(const n of root){ if(!seen.has(keyOf(n.name))){ seen.add(keyOf(n.name)); tops.push(n.name); } } for(const x of accRoots){ if(!seen.has(keyOf(x.name))){ seen.add(keyOf(x.name)); tops.push(x.name); } }
+  if(allU.length){ const wrapNode=root.find(n=>n.wrapper); if(wrapNode) tops.push(wrapNode.name); else { const seen=new Set(); for(const n of root){ if(!seen.has(keyOf(n.name))){ seen.add(keyOf(n.name)); tops.push(n.name); } } for(const x of accRoots){ if(!seen.has(keyOf(x.name))){ seen.add(keyOf(x.name)); tops.push(x.name); } } }
     for(const u of allU) for(const t of tops) if(!u.sites.some(x=>keyOf(x)===keyOf(t))) u.sites.push(t); }
   S.scan=[];
   if(allU.length) S.scan.push({id:'allsites',title:'All-sites access',n:allU.length,line:allU.length+' people are marked "all sites" (a column, or the value ALL / TOUS). Resolution: I give them the top-level site'+(tops.length>1?'s':'')+': '+(tops.slice(0,3).join(', ')||'none yet')+(tops.length>3?' and '+(tops.length-3)+' more':'')+'.'});
@@ -1300,7 +1300,7 @@ async function inferWithClaude(){
     S.claudeNotes=[...(out.notes||[]),...(out.warnings||[]).map(w=>'Warning: '+w)];
     S.infer.stage='build'; render(); buildPlan();
     S.infer.stage='levels'; render(); // one type per level is checked by code (codeLevels); Claude only on request
-    S.step=4;
+    S.inferred=true; S.step=4;
   }catch(e){ toast('Claude inference failed: '+(e.message||e.code)); }
   clearInterval(INFER_CLOCK); S.busy=''; render();
 }
@@ -1419,9 +1419,9 @@ function nav(prev,next,nextLabel,disabled,reason){ return '<div class="row" styl
 
 function stepContext(){
   const c=S.ctx;
-  const SFID=/[a-zA-Z0-9]{15}(?:[a-zA-Z0-9]{3})?(?=[\/?#]|$)/; const reqOk=!!c.sel||(!!c.linkOk&&SFID.test(c.url.trim())); // a picked request, or a link with a Salesforce id
+  const SFID=/[a-zA-Z0-9]{15}(?:[a-zA-Z0-9]{3})?(?=[\/?#]|$)/; const picked=!!c.sel||(!!c.linkOk&&SFID.test(c.url.trim())); const reqOk=picked&&S.busy!=='ctx'&&c.status.some(x=>x.name==='Salesforce'&&x.ok); // green only after Gather context was pressed and Salesforce answered
   return '<h2>Customer context</h2><p class="muted">One decision per area. Pick the onboarding request to get a recommendation from Salesforce, Gong calls and the GTM Atlas, then confirm or rewrite each one. Claude follows them when it shapes the structure.</p>'+
-  '<div class="card '+(reqOk?'done':'ask')+'" id="reqcard">'+(reqOk?'':'<p class="askhint">'+(SFID.test(c.url.trim())?'Needs your input: press Gather context to check the link':'Needs your input: an onboarding request')+'</p>')+requestCard()+'<div class="row" style="margin-top:10px"><button class="btn" data-act="ctx" '+(S.busy==='ctx'||!MCP||(!c.sel&&!c.url.trim())?'disabled':'')+'>'+(S.busy==='ctx'?'Reading sources…':'Gather context')+'</button></div>'+why(!MCP?'Connectors are not available in this view.':S.busy==='ctx'?busyText():(!c.sel&&!c.url.trim())?'Choose an onboarding request above first.':'')+
+  '<div class="card '+(reqOk?'done':'ask')+'" id="reqcard">'+(reqOk?'':'<p class="askhint">'+(picked||SFID.test(c.url.trim())?'Needs your input: press Gather context':'Needs your input: an onboarding request')+'</p>')+requestCard()+'<div class="row" style="margin-top:10px"><button class="btn" data-act="ctx" '+(S.busy==='ctx'||!MCP||(!c.sel&&!c.url.trim())?'disabled':'')+'>'+(S.busy==='ctx'?'Reading sources…':'Gather context')+'</button></div>'+why(!MCP?'Connectors are not available in this view.':S.busy==='ctx'?busyText():(!c.sel&&!c.url.trim())?'Choose an onboarding request above first.':'')+
   '<details class="sec" style="margin-top:10px" '+(c.url?'open':'')+'><summary class="small muted">Use a Salesforce link instead</summary><label class="f" for="sfurl" style="margin-top:8px">Salesforce link</label><input type="url" id="sfurl" placeholder="https://…lightning.force.com/lightning/r/…/view" value="'+esc(c.url)+'"></details>'+
   (!MCP?'<p class="small muted" style="margin-top:8px">Connectors are not available here. Write the decisions below, or add notes.</p>':'')+
   '<div style="margin-top:10px" class="chips">'+c.status.map(s=>'<span class="pill '+(s.ok?'ok':'warn')+'" title="'+esc(s.note)+'">'+esc(s.name)+(s.ok?'':' · '+esc(trunc(s.note,40)))+'</span>').join('')+'</div></div>'+
@@ -1491,7 +1491,7 @@ function stepClean(){
   '<div class="card"><div class="chips">'+found.map(([l,ok])=>'<span class="pill '+(ok?'ok':'warn')+'">'+(ok?'✓ ':'? ')+l+(ok?' found':' not found')+'</span>').join('')+'</div>'+(found.some(f=>!f[1])?'<p class="small muted" style="margin-top:8px">Anything not found can be set in the column table below, or Claude can look for it in the next step.</p>':'')+
   '<div class="kpis"><div class="kpi"><b>'+S.sheets.reduce((n,s)=>n+s.rows.length,0)+'</b>rows read</div><div class="kpi"><b>'+P.users.length+'</b>people</div><div class="kpi"><b>'+P.users.filter(u=>u.emailless).length+'</b>without email</div><div class="kpi"><b>'+I.filter(i=>i.type==='clean').length+'</b>names cleaned</div><div class="kpi"><b>'+merges+'</b>matches to decide</div></div></div>'+
   scanCard()+'<h3>How each column was read</h3>'+cmap+'<h3 style="margin-top:14px">Cleanup</h3>'+cleanSections()+
-  '<div class="card'+(S.cleanOk?'':' ask')+'"><label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="cleanok" '+(S.cleanOk?'checked':'')+(openCats?' disabled':'')+'><span>The data is clean enough to build the structure from.'+(openCats?' <b>Decide '+openCats+' categor'+(openCats>1?'ies':'y')+' above first.</b>':'')+'</span></label>'+(()=>{ const rClean=S.busy?busyText():!S.cleanOk?(openCats?'Decide '+openCats+' categor'+(openCats>1?'ies':'y')+' above, then tick the box.':'Tick the box above to confirm the data is clean.'):''; const preOk=[0,1,2].every(stepDone); const rPre=preOk?'':'Check or skip steps 1 to 3 first (Context, Account, File).'; const rInfer=!SAMPLE?'Claude is not available in this view. Use "Use rules only" instead.':(rPre||rClean); return '<div class="row" style="margin-top:10px"><button class="btn'+(SAMPLE?'':' sec')+'" data-act="infer" '+(!S.cleanOk||S.busy||!SAMPLE||!preOk?'disabled title="'+esc(rInfer)+'"':'')+'>'+(S.busy==='infer'?'Claude is shaping the structure…':'Infer structure with Claude')+'</button><button class="btn'+(SAMPLE?' sec':'')+'" data-act="infercode" '+(!S.cleanOk||S.busy||!preOk?'disabled title="'+esc(rPre||rClean)+'"':'')+'>Use rules only</button></div>'+why(rInfer||rClean||rPre); })()+'</div>'+inferProgress()+(openCats?'<div class="stickybar"><span><b>'+openCats+'</b> categor'+(openCats>1?'ies are':'y is')+' waiting for your decision</span><button class="btn sm" data-act="jumpask">Go to the first</button></div>':'')+nav(2,null);
+  '<div class="card'+(S.cleanOk&&S.inferred?'':' ask')+'">'+(S.cleanOk&&!S.inferred?'<p class="askhint">Needs your input: infer the structure</p>':'')+'<label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="cleanok" '+(S.cleanOk?'checked':'')+(openCats?' disabled':'')+'><span>The data is clean enough to build the structure from.'+(openCats?' <b>Decide '+openCats+' categor'+(openCats>1?'ies':'y')+' above first.</b>':'')+'</span></label>'+(()=>{ const rClean=S.busy?busyText():!S.cleanOk?(openCats?'Decide '+openCats+' categor'+(openCats>1?'ies':'y')+' above, then tick the box.':'Tick the box above to confirm the data is clean.'):''; const preOk=[0,1,2].every(stepDone); const rPre=preOk?'':'Check or skip steps 1 to 3 first (Context, Account, File).'; const rInfer=!SAMPLE?'Claude is not available in this view. Use "Use rules only" instead.':(rPre||rClean); return '<div class="row" style="margin-top:10px"><button class="btn'+(SAMPLE?'':' sec')+'" data-act="infer" '+(!S.cleanOk||S.busy||!SAMPLE||!preOk?'disabled title="'+esc(rInfer)+'"':'')+'>'+(S.busy==='infer'?'Claude is shaping the structure…':'Infer structure with Claude')+'</button><button class="btn'+(SAMPLE?' sec':'')+'" data-act="infercode" '+(!S.cleanOk||S.busy||!preOk?'disabled title="'+esc(rPre||rClean)+'"':'')+'>Use rules only</button></div>'+why(rInfer||rClean||rPre); })()+'</div>'+inferProgress()+(openCats?'<div class="stickybar"><span><b>'+openCats+'</b> categor'+(openCats>1?'ies are':'y is')+' waiting for your decision</span><button class="btn sm" data-act="jumpask">Go to the first</button></div>':'')+nav(2,null);
 }
 function kindLabel(m){ return m.kind==='users'?'<span class="pill ok">People</span>'+(m.sheetValueAs?' <span class="pill info">sheet name = '+m.sheetValueAs+'</span>':''):m.kind==='definitions'?'<span class="pill info">'+(m.defDim)+' list</span>':'<span class="pill">Unclear</span>'; }
 
@@ -1839,7 +1839,7 @@ function tabPeople(){
   const P=S.plan,q=normKey(S.userFilter); const list=P.users.filter(u=>!q||normKey(u.email+' '+u.first+' '+u.last+' '+u.groups.join(' ')+' '+u.sites.join(' ')).includes(q)); const pg=S.userPage,size=40; const rows=list.slice(pg*size,pg*size+size);
   return adminPane()+'<div class="row" style="margin-bottom:8px"><input class="grow" type="text" id="ufilter" placeholder="Search people, groups, sites" value="'+esc(S.userFilter)+'"><span class="muted small">'+list.length+' people</span></div>'+
   '<div class="row" style="margin-bottom:8px"><span class="small"><b>Seat for the '+list.length+' people shown</b></span><select id="bulkseat" style="width:auto" aria-label="Seat for the people shown">'+Object.entries(SEATS).map(([k,v])=>'<option value="'+k+'">'+v.label+(k==='SUBSCRIPTION_SEAT_TYPE_PREMIUM'?' (paid)':'')+'</option>').join('')+'</select><button class="btn sec sm" data-act="bulkseat" '+(list.length?'':'disabled')+'>Apply</button><span class="small muted">Click Edit on a row to change one person.</span></div>'+personPane()+
-  '<div class="tbl"><table><thead><tr><th>Person</th><th>Seat</th><th>Sites</th><th>Groups</th><th>Roles</th><th>Hint</th><th></th></tr></thead><tbody>'+rows.map(u=>'<tr><td><b>'+esc((u.first+' '+u.last).trim()||'(no name)')+'</b>'+(u.emailless?'<div class="small"><span class="pill warn">no email</span> ID '+esc(u.email)+'</div>':'<div class="small muted">'+esc(u.email)+'</div>')+'</td><td>'+seatPill(u.seat,u)+(u.existing?'<div class="small muted">existing</div>':'')+'</td><td>'+u.sites.map(s=>'<div class="small">'+esc(s.split(' > ').join(' › '))+'</div>').join('')+'</td><td><div class="chips">'+u.groups.map(g=>'<span class="pill">'+esc(g)+'</span>').join('')+'</div></td><td><div class="chips">'+u.roles.map(g=>'<span class="pill info">'+esc(g)+'</span>').join('')+'</div></td><td>'+hintHtml(u)+'</td><td><button class="btn sec sm" data-act="peedit" data-e="'+esc(u.email)+'">Edit</button></td></tr>').join('')+'</tbody></table></div>'+
+  '<div class="tbl"><table><thead><tr><th>Person</th><th>Seat</th><th>Sites</th><th>Groups</th><th>Roles</th><th>Hint</th><th></th></tr></thead><tbody>'+rows.map(u=>'<tr><td><b>'+esc((u.first+' '+u.last).trim()||'(no name)')+'</b>'+(u.emailless?'<div class="small"><span class="pill warn">no email</span> ID '+esc(u.email)+'</div>':'<div class="small muted">'+esc(u.email)+'</div>')+(u.allSites?'<div class="small"><span class="pill info" title="Marked as having access to all sites in the file. They are members of the top site, so they see everything below it.">all sites</span></div>':'')+'</td><td>'+seatPill(u.seat,u)+(u.existing?'<div class="small muted">existing</div>':'')+'</td><td>'+u.sites.map(s=>'<div class="small">'+esc(s.split(' > ').join(' › '))+'</div>').join('')+'</td><td><div class="chips">'+u.groups.map(g=>'<span class="pill">'+esc(g)+'</span>').join('')+'</div></td><td><div class="chips">'+u.roles.map(g=>'<span class="pill info">'+esc(g)+'</span>').join('')+'</div></td><td>'+hintHtml(u)+'</td><td><button class="btn sec sm" data-act="peedit" data-e="'+esc(u.email)+'">Edit</button></td></tr>').join('')+'</tbody></table></div>'+
   '<div class="row" style="margin-top:8px"><button class="btn sec sm" data-act="pgprev" '+(pg?'':'disabled')+'>Previous</button><button class="btn sec sm" data-act="pgnext" '+((pg+1)*size<list.length?'':'disabled')+'>Next</button><span class="muted small">Page '+(pg+1)+' of '+Math.max(1,Math.ceil(list.length/size))+'</span></div>';
 }
 const CATL={site:'Sites',group:'Groups',role:'Roles'};
@@ -1979,13 +1979,25 @@ function groupsExplain(){
   const nNew=gv.filter(g=>g.status==='new'||g.status==='similar').length;
   return '<p class="small muted">'+gv.length+' group'+(gv.length>1?'s':'')+(S.account?' ('+nNew+' new)':'')+', separate from sites'+(top.length?': '+top.map(g=>esc(g.name)+' ('+g.count+')').join(', ')+' have the most people in this plan':'')+'.</p>';
 }
+/* Short legends for the customer demo: what each part represents, with the numbers. */
+function roleStats(r){ const us=S.plan.users.filter(u=>u.roles.some(x=>normKey(x)===normKey(r.name))); const c={}; for(const u of us) c[u.seat]=(c[u.seat]||0)+1; return {people:us.length,seats:Object.entries(c).map(([k,n])=>({n,label:(SEATS[k]||{label:k}).label,cls:(SEATS[k]||{cls:''}).cls==='bad'?'warn':'info'}))}; }
+function demoSitesLegend(){
+  const all=flatAll(); if(!all.length) return ''; const by={}; for(const v of all) (by[v.level]=by[v.level]||[]).push(v); const lv=Object.keys(by).map(Number).sort((a,b)=>a-b);
+  const eg=(a)=>a.slice(0,3).map(v=>esc(v.name)).join(', ')+(a.length>3?'…':'');
+  return '<p class="small muted">Where people work. '+all.length+' site'+(all.length>1?'s':'')+' on '+lv.length+' level'+(lv.length>1?'s':'')+'. Someone on a site also sees every site below it.</p><ul class="clean small">'+lv.map(n=>'<li><b>'+esc(levelName(n))+'</b> ('+by[n].length+'): '+eg(by[n])+'</li>').join('')+'</ul>';
+}
+function demoGroupsLegend(){
+  const gv=groupView().filter(g=>g.node); if(!gv.length) return ''; const top=gv.filter(g=>g.count).sort((a,b)=>b.count-a.count).slice(0,3);
+  return '<p class="small muted">What people do, whatever their site. '+gv.length+' group'+(gv.length>1?'s':'')+(top.length?': '+top.map(g=>esc(g.name)+' ('+g.count+')').join(', ')+'.':'.')+'</p>';
+}
+function demoRolesLegend(){ const P=S.plan; return '<p class="small muted">What people are allowed to do on their sites. '+P.roles.length+' role'+(P.roles.length>1?'s':'')+', with the people and seats attached to each.</p>'; }
 function demoView(){
   const P=S.plan; const q=S.demoUser; const u=P.users.find(x=>x.email===q);
   return '<div class="demo"><div class="small" style="letter-spacing:.08em;text-transform:uppercase;color:var(--horizon)">Proposed Mitti setup</div><h2>'+esc((S.ctx.summary&&S.ctx.summary.customer)||'Your organisation')+'</h2><p class="muted">How sites, groups and people will be organised, for your confirmation.</p>'+
    '<div class="kpis"><div class="kpi"><b>'+flatSites().length+'</b>sites</div><div class="kpi"><b>'+P.groups.length+'</b>groups</div><div class="kpi"><b>'+P.users.length+'</b>people</div></div>'+
-   '<div class="card"><h3>Sites</h3>'+hierarchyExplain()+treeHtml('demo')+'</div>'+
-   '<div class="card"><h3>Groups</h3>'+groupsExplain()+groupView().filter(g=>g.node).map(g=>'<div style="margin-bottom:8px"><b>'+esc(g.name)+'</b> <span class="pill">'+g.count+'</span> '+statusPill(g.status)+(g.acct&&g.acct.dynamic?' <span class="pill info" title="Members are set by rules in Mitti; people cannot be added by hand.">rule-based</span>':'')+'<div class="small muted">'+esc(descText('groups',g).text)+'</div></div>').join('')+'</div>'+
-   (P.roles.length?'<div class="card"><h3>Roles</h3><div class="grid2">'+P.roles.map(r=>'<div><b>'+esc(r.name)+'</b><div class="small muted">'+esc(r.description)+'</div></div>').join('')+'</div></div>':'')+
+   '<div class="card"><h3>Sites</h3>'+demoSitesLegend()+treeHtml('demo')+'</div>'+
+   '<div class="card"><h3>Groups</h3>'+demoGroupsLegend()+groupView().filter(g=>g.node).map(g=>'<div style="margin-bottom:8px"><b>'+esc(g.name)+'</b> <span class="pill">'+g.count+'</span> '+statusPill(g.status)+(g.acct&&g.acct.dynamic?' <span class="pill info" title="Members are set by rules in Mitti; people cannot be added by hand.">rule-based</span>':'')+'<div class="small muted">'+esc(descText('groups',g).text)+'</div></div>').join('')+'</div>'+
+   (P.roles.length?'<div class="card"><h3>Roles</h3>'+demoRolesLegend()+'<div class="grid2">'+P.roles.map(r=>{ const rs=roleStats(r); return '<div><b>'+esc(r.name)+'</b> <span class="pill">'+rs.people+' '+(rs.people===1?'person':'people')+'</span> '+rs.seats.map(x=>'<span class="pill '+x.cls+'">'+x.n+' × '+esc(x.label)+'</span>').join(' ')+'<div class="small muted">'+esc(r.description)+'</div></div>'; }).join('')+'</div></div>':'')+
    '<div class="card"><h3>See it for one person</h3><label class="f" for="demou">Choose a person</label><select id="demou"><option value="">Select…</option>'+P.users.slice(0,500).map(x=>'<option value="'+esc(x.email)+'" '+(x.email===q?'selected':'')+'>'+esc((x.first+' '+x.last).trim()||x.email)+'</option>').join('')+'</select>'+
    (u?'<div style="margin-top:10px"><b>'+esc((u.first+' '+u.last).trim()||u.email)+'</b><div class="small muted">'+esc(u.email)+'</div><p>Works at: '+(u.sites.map(s=>'<span class="pill info">'+esc(s.replace(/ > /g,' › '))+'</span>').join(' ')||'<span class="muted">no site</span>')+'</p><p>Groups: '+(u.groups.map(s=>'<span class="pill">'+esc(s)+'</span>').join(' ')||'<span class="muted">none</span>')+'</p><p>Roles: '+(u.roles.map(s=>'<span class="pill new">'+esc(s)+'</span>').join(' ')||'<span class="muted">none</span>')+'</p></div>':'')+'</div></div>';
 }
@@ -2073,7 +2085,7 @@ async function loadFiles(list){
   S.busy='file'; render();
   try{
     for(const f of list){ const sh=await readFile(f); S.sheets.push(...sh); }
-    S.cleanOk=false; S.reviewed={}; S.overrides={}; S.groupRuleOff=false; S.topSiteOff=false; S.topWrap=true; S.mqueue=[]; S.reTouched=false; S.siteChanges=[]; S.allowRestructure=false; S.moveUsers=false; S.mapping=profileSheets(); buildPlan(); toast('Read '+S.sheets.length+' sheets, built a first plan with rules');
+    S.inferred=false; S.cleanOk=false; S.reviewed={}; S.overrides={}; S.groupRuleOff=false; S.topSiteOff=false; S.topWrap=true; S.mqueue=[]; S.reTouched=false; S.siteChanges=[]; S.allowRestructure=false; S.moveUsers=false; S.mapping=profileSheets(); buildPlan(); toast('Read '+S.sheets.length+' sheets, built a first plan with rules');
   }catch(e){ toast('Could not read file: '+(e.message||e)); }
   S.busy=''; render();
 }
@@ -2119,7 +2131,7 @@ async function putPw(pw){ const now=Date.now(); await DB.doc('handoff/secret-ema
 const needPw=()=>!S.structureOnly&&!!S.plan&&S.plan.users.some(u=>u.emailless&&!u.existing);
 async function putSecret(tok){ const now=Date.now(); await DB.doc('handoff/secret').set({token:tok,hint:tok.slice(-4),savedAt:new Date(now).toISOString(),expiresAt:new Date(now+TOKEN_TTL).toISOString()}); }
 /* R1: is a Claude session listening? Asked again every 15 s, when the tab comes back, and on demand. R4: after 30 s without one, the other routes open by themselves. */
-const CAN_TXT={available:'connected',no_session:'not listening',writers_only:'only editors can message it',off:'not offered in this view'};
+const CAN_TXT={unreachable:'send failed, retrying',available:'connected',no_session:'not listening',writers_only:'only editors can message it',off:'not offered in this view'};
 async function refreshCan(){
   if(!COMMENTS) return; let c; try{ c=await COMMENTS.canSendToClaude(); }catch(e){ c='off'; }
   const was=HAND.can,wasFb=HAND.fb,now=Date.now(); HAND.can=c; if(c==='available') HAND.noSince=0; else if(!HAND.noSince) HAND.noSince=now;
@@ -2129,7 +2141,7 @@ async function refreshCan(){
 }
 async function expireToken(){ if(!DB||!HAND.hint||!HAND.expiresAt||Date.now()<HAND.expiresAt) return; try{ await DB.doc('handoff/secret').delete(); await DB.doc('handoff/secret-emailless').delete(); HAND.queued=null; HAND.waitSince=0; HAND.msg='The saved token expired after 30 minutes and was removed. Paste it again when Claude is ready.'; render(); }catch(e){} }
 /* R2: the request is saved first; the comment that wakes Claude goes out now if a session listens, otherwise as soon as one does */
-async function flushQueue(){ const q=HAND.queued; if(!q) return; try{ const anchor=await COMMENTS.anchorFor(document.querySelector('[data-act="'+q.btn+'"]')||document.body); await COMMENTS.sendToClaude({anchor,text:q.text}); HAND.queued=null; HAND.waitSince=Date.now(); waitClock(); HAND.msg=q.kind==='read'?'Request sent. Claude reads the account (read-only) and this page loads the result by itself.':'Plan sent. Claude runs a dry run (nothing is written). The result appears below.'; }catch(e){ HAND.msg=explain(e); } render(); }
+async function flushQueue(){ const q=HAND.queued; if(!q) return; try{ const anchor=await COMMENTS.anchorFor(document.querySelector('[data-act="'+q.btn+'"]')||document.body); await COMMENTS.sendToClaude({anchor,text:q.text}); HAND.queued=null; HAND.waitSince=Date.now(); waitClock(); HAND.msg=q.kind==='read'?'Request sent. Claude reads the account (read-only) and this page loads the result by itself.':'Plan sent. Claude runs a dry run (nothing is written). The result appears below.'; }catch(e){ HAND.can='unreachable'; HAND.msg='Still no answer from Claude ('+((e&&(e.code||e.message))||'no answer')+'). The request stays saved and is tried again in 15 seconds.'; } render(); }
 function sessionLine(){ const c=HAND.can; return '<p class="small"><span class="pill '+(c==='available'?'ok':c?'warn':'')+'">Claude session: '+esc(CAN_TXT[c]||c||'checking…')+'</span> <button class="btn sec sm" data-act="cancheck">Check again</button>'+(c&&c!=='available'?' <span class="muted">You can still save the token: the request waits and is sent as soon as a session opens.</span>':'')+'</p>'; }
 const tokenLeft=()=>{ if(!HAND.hint||!HAND.expiresAt) return ''; const m=Math.max(0,Math.ceil((HAND.expiresAt-Date.now())/60000)); return ' It expires in '+m+' min.'; };
 const fbOpen=()=>!(DB&&COMMENTS)||HAND.fb||!!HAND.queued;
@@ -2140,6 +2152,12 @@ async function readyToSend(btn){ // check first, so nothing is saved when Claude
   let el=btn&&btn.isConnected?btn:null;
   if(!el&&btn&&btn.dataset&&btn.dataset.act) el=document.querySelector('[data-act="'+btn.dataset.act+'"]');
   return COMMENTS.anchorFor(el||document.body);
+}
+/* The chip said "connected" but the send failed: keep the saved request, mark it queued so Claude's runbook picks it up, and try again by itself (every 15 s). No dead end. */
+async function unreachable(kind,reqId,text,btn,e){
+  HAND.can='unreachable'; HAND.queued={kind,reqId,text,btn};
+  try{ await DB.doc('handoff/request').set({kind,reqId,at:new Date().toISOString(),queued:true}); }catch(x){}
+  HAND.msg='Claude could not be reached just now ('+((e&&(e.code||e.message))||'no answer')+'). Your request is saved and is sent again by itself; nothing to redo. The token is removed after 30 minutes.';
 }
 async function saveTokenAndRead(btn){
   const el=$('#htok'); const tok=(el&&el.value||'').trim();
@@ -2155,7 +2173,7 @@ async function saveTokenAndRead(btn){
     await DB.doc('handoff/request').set({kind:'read',reqId,at:new Date().toISOString(),queued:!avail});
     HAND.readReq=reqId; HAND.snapLoaded='';
     const text='Mitti sync request '+reqId+': READ the existing account. Read-only: write nothing to Mitti.\nThe API token is in the page database doc handoff/secret (ends ...'+tok.slice(-4)+'). Never print it or paste it anywhere.\nFollow docs/runbook.md, section "Read the account": run the snapshot through bridge.mjs with-token, save the snap-* docs with reqId '+reqId+' (snap-meta last), then reply with the counts and anything odd.';
-    if(avail){ await COMMENTS.sendToClaude({anchor,text}); HAND.msg='Request sent. Claude reads the account (read-only) and this page loads the result by itself.'; }
+    if(avail){ try{ await COMMENTS.sendToClaude({anchor,text}); HAND.msg='Request sent. Claude reads the account (read-only) and this page loads the result by itself.'; }catch(e){ await unreachable('read',reqId,text,'savetok',e); } }
     else { HAND.queued={kind:'read',reqId,text,btn:'savetok'}; HAND.msg='Saved. No Claude session is listening yet, so the request is waiting. It is sent as soon as a session opens for this artifact. The token is removed after 30 minutes.'; }
     HAND.waitSince=Date.now(); waitClock();
   }catch(e){ HAND.waitSince=0; HAND.queued=null; if(saved){ try{ await DB.doc('handoff/secret').delete(); }catch(x){} } HAND.msg=explain(e); }
@@ -2206,7 +2224,7 @@ async function checkPlan(btn){
     await DB.doc('handoff/request').set({kind:'check',reqId,at:new Date().toISOString(),queued:!avail});
     HAND.checkReq=reqId;
     const text='Mitti plan check '+reqId+': DRY RUN. Write nothing to Mitti.\nPlan saved in handoff/plan-meta + plan-0..'+(n-1)+' (sha256 '+sha.slice(0,12)+'...): '+f.length+' sites, '+S.plan.groups.length+' groups, '+S.plan.users.length+' users. SCOPE: '+(S.structureOnly?'sites and groups only (no users, no seats)':'everything')+', so use --stages '+curStages()+' (plan-meta.stages). The token is in handoff/secret (ends ...'+(tok?tok.slice(-4):HAND.hint)+').'+(needPw()?' The default password for people without email is in handoff/secret-emailless: never print it.':'')+'\nFollow docs/runbook.md, section "Check the plan": assemble the plan, run runner.mjs WITHOUT --confirm, write handoff/plan-result (reqId '+reqId+'), then reply with the counts, billed seats and blockers.';
-    if(avail){ await COMMENTS.sendToClaude({anchor,text}); HAND.msg='Plan sent. Claude runs a dry run (nothing is written). The result appears below.'; }
+    if(avail){ try{ await COMMENTS.sendToClaude({anchor,text}); HAND.msg='Plan sent. Claude runs a dry run (nothing is written). The result appears below.'; }catch(e){ await unreachable('check',reqId,text,'checkplan',e); } }
     else { HAND.queued={kind:'check',reqId,text,btn:'checkplan'}; HAND.msg='Saved. No Claude session is listening yet, so the dry run is waiting. It is sent as soon as a session opens for this artifact.'; }
   }catch(e){ HAND.msg=explain(e); }
   HAND.busy=''; render();
@@ -2343,7 +2361,7 @@ document.addEventListener('click',async(ev)=>{
     case 'connect': connect(); return;
     case 'install': try{ await DESKTOP.install.request(); }catch(e){ toast('Install was not started'); } return;
     case 'infer': inferWithClaude(); return;
-    case 'infercode': S.step=4; break;
+    case 'infercode': S.inferred=true; S.step=4; break;
     case 'tab': S.tab=b.dataset.k; break;
     case 'expand': case 'collapse': (function w(arr){ arr.forEach(n=>{ n.open=a==='expand'; w(n.children); }); })(S.plan.sites); flatAll().forEach(v=>{ S.treeOpen[v.key]=a==='expand'; }); break;
     case 'sedit': S.edit={p}; S.info=null; break;
