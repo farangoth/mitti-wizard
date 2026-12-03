@@ -341,6 +341,9 @@ const RULES=`Mitti structure rules:
 - Sites and access: keep head-office users in their own site; add a level above sites so regional managers inherit access to the sites below; assign access by group rather than by person.
 - Subsites: if the file suggests several areas, floors or departments inside one site, propose them as child sites only when the context supports it.
 - Users have a seat type. Mention it only when the file gives one.
+- A job title is not a permission: never propose an admin role because someone is a manager. Propose roles from what each audience must do and see, least access first.
+- A mailbox shared by two or more people is a team mailbox, not a person: none of them uses it as a login.
+- A department is a group unless the customer says it is a place that rolls up. Never turn it into a site on your own. A site name that appears at two different levels is a question for the customer, not something to guess.
 - Scope: talk only about the groups, sites, roles and users of this account. Do not give advice or information about anything else (billing or pricing, integrations, SSO, templates, training, rollout, risks, change management). If something else comes up, leave it out.`;
 
 /* ========================================================================
@@ -669,10 +672,26 @@ const L_ROLE=W(['role','permission','access','access level','privilege','profile
 const L_JOB=W(['job title','job','title','position','occupation','designation','poste','intitule du poste','intitule','titre','emploi','fonction','metier','puesto','cargo','posicion','ocupacion','titulo','categoria profesional','categoria','stelle','berufsbezeichnung','taetigkeit','tatigkeit','jobtitel','funktion','stellenbezeichnung','beruf','funcao','funcion','posicao','ocupacao']);
 const SITE_RANK=[[/(^| )(company|brand|banner|entity|organi[sz]ation|org|societe|empresa|unternehmen|marca|enseigne)( |$)/,0],[/(^| )(country|nation|pays|pais|land|paese)( |$)/,1],[/(^| )(region|regiao|bundesland)( |$)/,2],[/(^| )(state|province|county|area|district|zone|market|territory|cluster|division|departement|provincia|zona|distrito|bezirk|kreis|secteur|gebiet)( |$)/,3],[/(^| )(city|town|suburb|ville|ciudad|stadt|cidade)( |$)/,4],[/(^| )(floor|line|room|bay|section|aisle|ward|unit|etage|salle|piso|raum|andar)( |$)/,6]];
 function siteRank(h){ const n=normKey(h); for(const [re,r] of SITE_RANK) if(re.test(n)) return r; return 5; }
+/* Header words give a first level order. The data corrects it when every value of one column sits under one value of another (every country inside one region) and the parent has fewer values. */
+const _ordMemo=new WeakMap();
+function orderSiteCols(sh,idx,cols){
+  if(cols.length<2||cols.length>8) return {cols,notes:[]};
+  const key=cols.join('\u0001'); const memo=_ordMemo.get(sh); if(memo&&memo.key===key) return memo.res;
+  const nk=(v)=>normKey(String(v==null?'':v)); const cache=new Map();
+  const col=(h)=>{ if(!cache.has(h)) cache.set(h,sh.rows.map(r=>nk(r[idx[h]]))); return cache.get(h); };
+  const isParent=(a,b)=>{ const ca=col(a),cb=col(b),up=new Map(),da=new Set(); let n=0;
+    for(let i=0;i<ca.length;i++){ const x=ca[i],y=cb[i]; if(!x||!y) continue; n++; da.add(x); if(!up.has(y)) up.set(y,x); else if(up.get(y)!==x) return false; }
+    return n>=8&&da.size>=2&&da.size<up.size; };
+  const out=cols.slice(), notes=[];
+  for(let pass=0;pass<out.length;pass++){ let moved=false;
+    for(let i=1;i<out.length&&!moved;i++) for(let j=0;j<i&&!moved;j++) if(isParent(out[i],out[j])){ notes.push('Column "'+out[i]+'" was placed above "'+out[j]+'": in the data every value of "'+out[j]+'" sits under one value of "'+out[i]+'", whatever the header words suggest.'); const [c]=out.splice(i,1); out.splice(j,0,c); moved=true; }
+    if(!moved) break; }
+  const res={cols:out,notes}; _ordMemo.set(sh,{key,res}); return res;
+}
 function dimOf(text){ const n=normKey(text); if(L_ROLE.test(n)) return 'role'; if(L_SITE.test(n)) return 'site'; if(L_JOB.test(n)||L_GROUP.test(n)) return 'group'; return null; }
 const FLAG=/^(x|y|yes|true|1|✓|✔|\*|oui|vrai|si|sí|ja|wahr|sim|verdadero)$/i;
 const ALLSITE_HDR=/(^| )(all|every|tous|toutes|tout|todos|todas|alle|alles)( (the|my|les|los|las|os|as|des|der|die|das|de|du|of))* ?(sites?|locations?|stores?|shops?|branch(es)?|magasins?|agences?|sitios?|tiendas?|sucursales|standorte?|filialen|lojas?|unidades|locais|company|companies|entreprises?|empresas?|unternehmen|societes?)( |$)/;
-const ALLSITE_VAL=/^(all|all sites?|every ?(thing|site)?|tous|toutes|tout|tous les sites|toutes les sites|tout le groupe|todos|todas|todos los sitios|alle|alle standorte|full company|whole company|company wide|toda la empresa|entreprise|global)$/;
+const ALLSITE_VAL=/^(all|all sites?|every ?(thing|site)?|tous|toutes|tout|tous les sites|toutes les sites|tous sites|toutes sites|all locations|tout le groupe|todos|todas|todos los sitios|alle|alle standorte|full company|whole company|company wide|toda la empresa|entreprise|global)$/;
 const isAllVal=(v)=>{ const t=String(v||'').trim(); return t==='*'||ALLSITE_VAL.test(normKey(t)); };
 const EMAIL=/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
 const TZ_RE=/^(?:(?:Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific|Etc)\/[A-Za-z0-9_+\-\/]+|UTC|GMT)$/;
@@ -684,7 +703,10 @@ function guessCol(h,vals){
   const emailShare=share(EMAIL);
   if(/(^| )(last (login|seen|active|modified|update|sign)|created|updated|modified|derniere connexion|ultimo acceso|letzter login)( |$)/.test(n)) return {as:'ignore'};
   if(/(^| )(manager|supervisor|superior|boss|approver|line manager|reports to|responsable|chef|vorgesetzter|gerente|jefe|superieur)( |$)/.test(n)&&/(^| )(e mail|email|courriel|correo|mail|upn)( |$)/.test(n)) return {as:'ignore'}; // "Manager Email" is the boss's address, never the person's
+  if(!ne.length) return {as:'ignore'}; // nothing in the column: it cannot be a site, group or role
   if(ALLSITE_HDR.test(n0)) return {as:'allsites'}; // "ALL SITES", "TOUS SITES", ... = access to the whole company
+  if(share(/^(all|tous|toutes|todos|todas|alle|\*)$/i)===1) return {as:'allsites'}; // a column whose only value is ALL ("ALL Acme")
+  if(share(/^user_[0-9a-f]{16,}$/i)>=0.6) return {as:'ignore'}; // a Mitti user ID from an account export, not an employee ID
   if(emailShare>=0.6||(/(^| )(e mail|email|courriel|correo|mail|adresse mail|upn)( |$)/.test(n)&&emailShare>0.2)) return {as:'email'};
   if(/(^| )(matricule|employee id|employee number|employee no|emp id|emp no|emp number|staff id|staff number|staff no|personnel number|personnel no|payroll|badge|worker id|user id|userid|username|login|id employe|numero employe|numero de salarie|numero salarie|id empleado|numero de empleado|no de empleado|n de empleado|nro de empleado|num de empleado|numero de funcionario|legajo|mitarbeiternummer|personalnummer|pers nr|personal nr|matricula|numero de colaborador|id colaborador|id utilisateur|matricule|matr|mat|identifiant|id personnel|numero personnel|cedula|dni|nif|codigo de empleado|codigo empleado|numero de matricula|numero do colaborador|codigo do colaborador|registro|mitarbeiter id|mitarbeiter nr|personalnr|ausweisnummer)( |$)/.test(n)) return {as:'empid'};
   if(/(^| )(nom et prenom|nom prenom|prenom et nom|prenom nom|nombre y apellido|apellido y nombre|nome e sobrenome|first and last name|first last name|name und vorname|vorname nachname|nachname vorname|vorname und nachname)( |$)/.test(n)) return {as:'full'};
@@ -744,7 +766,7 @@ function sheetGroups(){ // sheets with identical headers share one column map; r
 function profileSheets(){
   const mapping={sheets:[]};
   for(const sh of S.sheets){
-    const cols={}; sh.headers.forEach((h,i)=>{ cols[h]=guessCol(h,sh.rows.slice(0,400).map(r=>r[i])); });
+    const cols={}; sh.headers.forEach((h,i)=>{ let cv=sh.rows.slice(0,400).map(r=>r[i]); if(!cv.some(x=>String(x).trim()!=='')) cv=sh.rows.filter(r=>String(r[i]).trim()!=='').slice(0,400).map(r=>r[i]); cols[h]=guessCol(h,cv); });
     const hasFirst=Object.values(cols).some(c=>c.as==='first');
     const hasLast=Object.values(cols).some(c=>c.as==='last');
     for(const h of Object.keys(cols)) if(cols[h].as==='last_or_full'||(cols[h].as==='full'&&hasFirst&&!hasLast)) cols[h]={as:hasFirst?'last':'full'};
@@ -791,7 +813,7 @@ function buildPlan(){
     return r;
   };
   /* pass 1: gather records */
-  let recs=[]; let vals={site:{},group:{},role:{}}; let defs={site:[],group:[],role:[]}; const srcJob=new Set(),srcCol=new Set(); // where each group name came from (job titles or team columns), for the group limit
+  let recs=[]; let vals={site:{},group:{},role:{}}; let defs={site:[],group:[],role:[]}; const srcJob=new Set(),srcCol=new Set(),srcEx=new Set(),srcColH=new Map(); // where each group name came from (job titles or team columns), for the group limit
   const bump=(dim,col,raw)=>{ const c=clean(raw,dim); if(!c.name) return null; const key=dim==='site'?col:'*'; (vals[dim][key]=vals[dim][key]||{}); vals[dim][key][c.name]=(vals[dim][key][c.name]||0)+1; return c; };
   const issues0=issues.length; const keptNums=[], keptLong=[];
   /* different names that differ only by a removed number (Store 1042 / Store 1043, Warehouse (2) / (3)) are different places: gather again keeping the numbers. Two long role names cut to the same 36 characters are numbered. */
@@ -806,7 +828,7 @@ function buildPlan(){
         if(names.length) keptLong.push(names.slice(0,2).join(' | ')); } }
     return any; };
   for(let pass=0;pass<2;pass++){
-  if(pass){ nameCache={}; recs=[]; vals={site:{},group:{},role:{}}; defs={site:[],group:[],role:[]}; srcJob.clear(); srcCol.clear(); issues.length=issues0; }
+  if(pass){ nameCache={}; recs=[]; vals={site:{},group:{},role:{}}; defs={site:[],group:[],role:[]}; srcJob.clear(); srcCol.clear(); srcEx.clear(); srcColH.clear(); issues.length=issues0; }
   for(const sh of S.sheets){
     const m=M.sheets.find(x=>x.name===sh.name&&x.file===sh.file); if(!m||m.kind==='other') continue;
     const idx={}; sh.headers.forEach((h,i)=>idx[h]=i);
@@ -823,7 +845,7 @@ function buildPlan(){
     }
     const sheetVal=m.sheetValueAs?clean(sh.name,m.sheetValueAs):null;
     if(m.sheetValueAs&&!dimOf(sh.name)) issues.push({id:uid(),type:'sheet',sev:'warn',note:'Sheet name "'+sh.name+'" is used as a '+m.sheetValueAs+' name. Confirm it, or ask Claude to re-read the file.'});
-    const siteCols=colsAs('site').sort((a,b)=>(m.cols[a].rank??5)-(m.cols[b].rank??5));
+    const so=orderSiteCols(sh,idx,colsAs('site').sort((a,b)=>(m.cols[a].rank??5)-(m.cols[b].rank??5))); const siteCols=so.cols; so.notes.forEach(note=>issues.push({id:uid(),type:'level',sev:'info',note}));
     for(const r of sh.rows){
       const e0=String(r[idx[colsAs('email')[0]]]||'').trim().toLowerCase().split(/[;,\s]/)[0];
       const eid=colsAs('empid')[0]; const empid=eid?String(r[idx[eid]]||'').trim().toLowerCase().replace(/\s+/g,''):'';
@@ -836,9 +858,9 @@ function buildPlan(){
       const sc=colsAs('seat')[0]; if(sc) rec.seat=seatFromText(r[idx[sc]]);
       for(const h of colsAs('allsites')){ const v=String(r[idx[h]]||'').trim(); if(v&&!/^(0|no|non|n|false|faux|nein|nao|não|-)$/i.test(v)) rec.allSites=true; }
       for(const h of siteCols){ const v=String(r[idx[h]]||'').trim(); if(!v) continue; if(isAllVal(v)){ rec.allSites=true; continue; } const c=bump('site',h,v); if(c){ rec.site.push({v:c.name,col:h,cc:c.cc||''}); if(c.hints.length) rec.hints.push(...c.hints); } }
-      for(const dim of ['group','role']){ if(dim==='group'&&(GS==='titles'||GS==='none')) continue; for(const h of colsAs(dim)){ String(r[idx[h]]||'').split(/[;,\n\/]+/).map(x=>x.trim()).filter(Boolean).forEach(x=>{ if(dim==='group'&&isSeatWord(x)){ rec.seatHint=rec.seatHint||seatFromText(x); return; } const c=bump(dim,'*',x); if(c){ rec[dim].push(c.name); if(dim==='group') srcCol.add(c.name); } }); } }
+      for(const dim of ['group','role']){ if(dim==='group'&&(GS==='titles'||GS==='none')) continue; for(const h of colsAs(dim)){ String(r[idx[h]]||'').split(/[;,\n\/]+/).map(x=>x.trim()).filter(Boolean).forEach(x=>{ const exId=dim==='group'&&/\|\|role_[0-9a-f]{8,}"?$/i.test(x); if(exId) x=x.replace(/\|\|[^|]*$/,'').trim(); /* an account export writes Name||role_id: the id is dropped and the group is a real one */ if(dim==='group'&&isSeatWord(x)){ rec.seatHint=rec.seatHint||seatFromText(x); return; } const c=bump(dim,'*',x); if(c){ rec[dim].push(c.name); if(dim==='group'){ srcCol.add(c.name); if(exId) srcEx.add(c.name); if(!srcColH.has(h)) srcColH.set(h,new Set()); srcColH.get(h).add(c.name); } } }); } }
       for(const h of colsAs('job')){ String(r[idx[h]]||'').split(/[;\n]+/).map(x=>x.trim()).filter(Boolean).forEach(x=>{ if(isSeatWord(x)){ rec.seatHint=rec.seatHint||seatFromText(x); return; } if(GS==='columns'||GS==='none'){ rec.job.push(cleanName(x).name); return; } const c=bump('group','*',x); if(c){ rec.group.push(c.name); rec.job.push(c.name); srcJob.add(c.name); } }); }
-      for(const h of colsAs('flag')){ if(FLAG.test(String(r[idx[h]]||'').trim())){ const dim=m.cols[h].dim||'group'; const c=bump(dim,dim==='site'?h:'*',h); if(c){ if(dim==='site') rec.site.push({v:c.name,col:h}); else { rec[dim].push(c.name); if(dim==='group') srcCol.add(c.name); } } } }
+      for(const h of colsAs('flag')){ if(FLAG.test(String(r[idx[h]]||'').trim())){ const dim=m.cols[h].dim||'group'; const c=bump(dim,dim==='site'?h:'*',h); if(c){ if(dim==='site') rec.site.push({v:c.name,col:h}); else { rec[dim].push(c.name); if(dim==='group'){ srcCol.add(c.name); if(!srcColH.has(h)) srcColH.set(h,new Set()); srcColH.get(h).add(c.name); } } } } }
       if(sheetVal&&sheetVal.name){ const dim=m.sheetValueAs; (dim==='site'?rec.site.push({v:sheetVal.name,col:'__sheet'}):rec[dim].push(sheetVal.name)); vals[dim]['*']=vals[dim]['*']||{}; vals[dim]['*'][sheetVal.name]=(vals[dim]['*'][sheetVal.name]||0)+1; }
       recs.push(rec);
     }
@@ -890,9 +912,11 @@ function buildPlan(){
     if(names.length>GROUP_MAX){ const r=detectGroupPattern(names); if(r){ if(S.groupRuleOff) S.groupRule={off:true,before:names.length,after:r.after,kind:r.kind,example:r.example}; else { gred=r.map; S.groupRule={kind:r.kind,before:names.length,after:r.after,example:r.example}; } } } }
   const cv=(dim,key,v)=>{ const m=canon[dim][dim==='site'?key:'*']; const base=(m&&m[v])||v; const vm=(S.mapping.valueMaps||{})[dim+'s']; const b2=(vm&&vm[base])||base; const b3=(dim==='group'&&gred&&gred[b2])||b2; return (extra[dim]&&extra[dim][b3])||b3; };
   /* group limit: a source (job titles, or team columns) that gives more than GROUP_MAX distinct groups is not turned into groups unless you say so */
-  const MG=S.manyGroups||{}; const jobKeys=new Set([...srcJob].map(v=>normKey(cv('group','*',v)))), colKeys=new Set([...srcCol].map(v=>normKey(cv('group','*',v))));
-  const dropJob=jobKeys.size>GROUP_MAX&&!MG.titles, dropCol=colKeys.size>GROUP_MAX&&!MG.columns&&!S.groupRuleOff; /* "Keep all N" is a choice too */ S.groupCap={jobs:jobKeys.size,cols:colKeys.size,dropJob,dropCol};
-  const capped=(name)=>{ const k=normKey(name); const kj=jobKeys.has(k)&&!dropJob, kc=colKeys.has(k)&&!dropCol; return !kj&&!kc&&(jobKeys.has(k)||colKeys.has(k)); };
+  const MG=S.manyGroups||{}; const kk=(v)=>normKey(cv('group','*',v)); const jobKeys=new Set([...srcJob].map(kk));
+  /* the limit applies to each team column on its own; groups read from an account export (Name||role_id) are real groups and are never capped */
+  const exKeys=new Set([...srcEx].map(kk)); const colSets=[...srcColH.values()].map(s=>new Set([...s].map(kk).filter(k=>!exKeys.has(k)))); const colKeys=new Set(colSets.filter(s=>s.size>GROUP_MAX).flatMap(s=>[...s])); const keptCol=new Set([...colSets.filter(s=>s.size<=GROUP_MAX).flatMap(s=>[...s]),...exKeys]);
+  const dropJob=jobKeys.size>GROUP_MAX&&!MG.titles, dropCol=colKeys.size>0&&!MG.columns&&!S.groupRuleOff; /* "Keep all N" is a choice too */ S.groupCap={jobs:jobKeys.size,cols:colKeys.size,dropJob,dropCol};
+  const capped=(name)=>{ const k=normKey(name); if(keptCol.has(k)) return false; const kj=jobKeys.has(k)&&!dropJob, kc=colKeys.has(k)&&!dropCol; return !kj&&!kc&&(jobKeys.has(k)||colKeys.has(k)); };
   /* sites tree */
   const root=[]; const keyOf=normKey;
   const find=(arr,name)=>arr.find(n=>keyOf(n.name)===keyOf(name));
@@ -912,6 +936,8 @@ function buildPlan(){
   const fullest=new Map(); for(const [k,m] of byLeaf){ const ps=[...m.values()]; if(ps.length<2) continue; const q=ps.reduce((a,b)=>b.length>a.length?b:a); if(ps.every(p=>fits(p,q))) fullest.set(k,q); }
   let filled=0; pre.forEach((p,i)=>{ if(!p.length) return; const q=fullest.get(keyOf(p[p.length-1])); if(q&&q.length>p.length){ pre[i]=q.slice(); filled++; } });
   if(filled) issues.push({id:uid(),type:'level',sev:'info',note:filled+' row'+(filled>1?'s':'')+' had a site without its upper levels. They were filled from the other rows, which all agree.'});
+  { const lv=new Map(); pre.forEach(p=>p.forEach((nm,i)=>{ const k=keyOf(nm); if(!lv.has(k)) lv.set(k,new Map()); if(!lv.get(k).has(i)) lv.get(k).set(i,p.slice(0,i+1).join(' > ')); }));
+    const two=[...lv.values()].filter(m=>m.size>=2); if(two.length){ const ex=[...two[0].values()].slice(0,2).map(x=>'"'+x+'"').join(' and '); issues.push({id:uid(),type:'level',sev:'warn',note:two.length+' site name'+(two.length>1?'s are':' is')+' used at two different levels, for example '+ex+'. Nothing was changed. If two columns hold the same level written twice, set one of them to Ignore in the column table.'}); } }
   const validRec=(r)=>!!r.email&&(EMAIL.test(r.email)||r.emailless);
   const anySite=pre.some(p=>p.length)||recs.some(r=>r.allSites);
   const orgName0=(S.account&&S.account.orgName)||(S.ctx.sel&&S.ctx.sel.team)||(S.ctx.summary&&S.ctx.summary.customer)||'';
@@ -958,15 +984,17 @@ function buildPlan(){
   }
   /* users */
   const users=new Map();
-  const skipped=[],shared=[],idSeen=new Map(),sameId=[];
+  const skipped=[],shared=[],sharedNoId=[],idSeen=new Map(),sameId=[];
+  /* a mailbox that belongs to two or more people is a team mailbox, not a person: nobody keeps it as a login */
+  const mbox=new Map(); for(const r of recs){ if(!r.email||r.emailless||!EMAIL.test(r.email)) continue; const id=keyOf(r.first+' '+r.last)||r.empid; if(!mbox.has(r.email)) mbox.set(r.email,new Set()); mbox.get(r.email).add(id); }
+  const sharedBox=new Set([...mbox].filter(([e,s])=>s.size>=2).map(([e])=>e));
   for(const r of recs){
     if(!r.email||(!EMAIL.test(r.email)&&!r.emailless)){ skipped.push(r); continue; }
     const who=(x)=>((x.first+' '+x.last).trim()||x.email);
-    { const prev=users.get(r.email); // one mailbox, two employee IDs = two people: the first keeps the email, the next one logs in with the employee ID
-      if(prev&&!r.emailless&&prev.empid&&r.empid&&prev.empid!==r.empid){ shared.push(who(r)+' ('+r.empid+') shares '+r.email+' with '+who(prev)+' ('+prev.empid+')'); r.email=r.empid; r.emailless=true; } }
+    if(sharedBox.has(r.email)){ if(!r.empid){ sharedNoId.push(who(r)+' ('+r.email+')'); continue; } shared.push(who(r)+' ('+r.empid+') shares '+r.email); r.sharedMail=r.email; r.email=r.empid; r.emailless=true; }
     if(r.empid&&(r.first||r.last)){ const pv=idSeen.get(r.empid); if(!pv) idSeen.set(r.empid,r); else if(pv.email!==r.email&&(pv.first||pv.last)&&nameLike(pv.first+' '+pv.last,r.first+' '+r.last)<0.6) sameId.push(r.empid+': '+who(pv)+' and '+who(r)); }
     let u=users.get(r.email);
-    if(!u){ u={email:r.email,emailless:r.emailless,empid:r.empid,allSites:false,timezone:'',first:'',last:'',seat:null,sites:[],groups:[],roles:[],src:[r.src]}; users.set(r.email,u); } else { if(!u.src.includes(r.src)) u.src.push(r.src); }
+    if(!u){ u={email:r.email,emailless:r.emailless,sharedMail:r.sharedMail||'',empid:r.empid,allSites:false,timezone:'',first:'',last:'',seat:null,sites:[],groups:[],roles:[],src:[r.src]}; users.set(r.email,u); } else { if(!u.src.includes(r.src)) u.src.push(r.src); }
     if(r.allSites) u.allSites=true; if(r.seatHint&&!u.seatHint) u.seatHint=r.seatHint; if(r.job.length) u.jobs=[...new Set([...(u.jobs||[]),...r.job])];
     const fn=cleanName(r.first,{max:100}).name, ln=cleanName(r.last,{max:100}).name;
     if(fn&&!u.first) u.first=fn; if(ln&&!u.last) u.last=ln; if(r.seat){ u.seat=r.seat; u.seatFromFile=true; } if(r.timezone&&!u.timezone) u.timezone=r.timezone;
@@ -976,7 +1004,8 @@ function buildPlan(){
   }
   const listIssue=(list,type,sev,one,many)=>{ if(!list.length) return; if(list.length<=10) list.forEach(t=>issues.push({id:uid(),type,sev,note:one+t})); else issues.push({id:uid(),type,sev,note:many(list.length)+' First ones: '+list.slice(0,3).join('; ')+'.'}); };
   listIssue(skipped.map(r=>((r.first+' '+r.last).trim()||'(no name)')+' ('+r.src+')'),'user','warn','Row skipped, no valid email or employee ID: ',n=>n+' rows skipped ('+Math.round(n*100/Math.max(1,recs.length))+'% of the list): no valid email and no employee ID. They are left out of the plan.');
-  listIssue(shared,'sharedemail','warn','One mailbox for several people: ',n=>n+' people share a mailbox with someone else ('+Math.round(n*100/Math.max(1,recs.length))+'% of the list). The first keeps the email; the others get a username login from their employee ID (Mitti needs one login per person).');
+  listIssue(shared,'sharedemail','warn','One mailbox for several people: ',n=>n+' people share a mailbox with someone else ('+Math.round(n*100/Math.max(1,recs.length))+'% of the list). None of them keeps it as a login: each uses the employee ID as username, and the mailbox is kept in the user field "Shared mailbox".');
+  listIssue(sharedNoId,'sharedemail','bad','Left out: shares a mailbox and has no employee ID, so no login is possible. Add an ID in the file: ',n=>n+' people share a mailbox and have no employee ID, so they are left out of the plan. Add an ID in the file.');
   listIssue(sameId,'dupid','warn','Same employee ID, different people: ',n=>n+' employee IDs are used by people with different names. Both are kept until you check.');
   const nl=[...users.values()].filter(u=>u.emailless).length; if(nl) issues.push({id:uid(),type:'identity',sev:'info',note:nl+' people have no email. Their employee ID is used as username.'});
   const names=new Map(); for(const u of users.values()){ const k=keyOf(u.first+' '+u.last); if(k&&names.has(k)) issues.push({id:uid(),type:'dupuser',sev:'warn',note:'Possible duplicate person: '+u.first+' '+u.last+' ('+names.get(k)+' and '+u.email+')'}); else if(k) names.set(k,u.email); }
@@ -1965,10 +1994,11 @@ function fieldCandidates(){
       let place='user',by='';
       for(const [dim,as] of [['site','site'],['group','group']]){ for(const hh of sh.headers){ if(((m.cols[hh]||{}).as)!==as) continue; const j=sh.headers.indexOf(hh); const mp=new Map(); let ok=true,n=0; for(const r of sh.rows){ const a=String(r[j]||'').trim(), b=String(r[i]||'').trim(); if(!a||!b) continue; n++; if(!mp.has(a)) mp.set(a,b); else if(mp.get(a)!==b){ ok=false; break; } } if(ok&&mp.size>=2&&mp.size<n*0.8){ place=dim; by=hh; break; } } if(by) break; }
       out.push({key:si+'|'+h,name:h,sheet:si,col:i,idCol,by,type,options:type==='SELECT'?dist.slice(0,50):[],examples:dist.slice(0,3),inferred:place}); }); });
+  if(S.plan&&S.plan.users.some(u=>u.sharedMail)) out.push({key:'__sharedmail',name:'Shared mailbox',sheet:-1,col:-1,idCol:-1,by:'',type:'STRING',options:[],examples:[...new Set(S.plan.users.filter(u=>u.sharedMail).map(u=>u.sharedMail))].slice(0,3),inferred:'user',synthetic:true}); // the team mailbox of people who do not log in with it
   return out;
 }
 const fieldPlaceOf=(f)=>(S.fieldPlan[f.key]||{}).place||f.inferred;
-function fieldList(){ if(!S.plan) return []; return fieldCandidates().map(f=>({f,place:fieldPlaceOf(f)})).filter(x=>x.place!=='skip').map(({f,place})=>{ const sh=S.sheets[f.sheet]; const m=S.mapping.sheets[f.sheet]; const values={};
+function fieldList(){ if(!S.plan) return []; return fieldCandidates().map(f=>({f,place:fieldPlaceOf(f)})).filter(x=>x.place!=='skip').map(({f,place})=>{ if(f.synthetic) return {name:f.name,place,type:'FIELD_VALUE_TYPE_STRING',options:[],column:f.name,values:Object.fromEntries(S.plan.users.filter(u=>u.sharedMail).map(u=>[u.email.toLowerCase(),u.sharedMail]))}; const sh=S.sheets[f.sheet]; const m=S.mapping.sheets[f.sheet]; const values={};
   if(place==='user'&&f.idCol>=0){ for(const r of sh.rows){ const k=String(r[f.idCol]||'').trim().toLowerCase(), v=String(r[f.col]==null?'':r[f.col]).trim(); if(k&&v&&!(k in values)) values[k]=v; } }
   else if(f.by){ const j=sh.headers.indexOf(f.by); for(const r of sh.rows){ const k=String(r[j]||'').trim(), v=String(r[f.col]==null?'':r[f.col]).trim(); if(k&&v&&!(k in values)) values[cleanName(k).name||k]=v; } }
   return {name:f.name,place,type:'FIELD_VALUE_TYPE_'+f.type,options:f.options,column:f.name,values}; }); }
