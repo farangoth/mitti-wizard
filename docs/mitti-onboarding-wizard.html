@@ -1496,7 +1496,7 @@ async function sendChat(text){
 const STEPS=['Context','Account','File','Clean','Structure','Demo','Hand-off'];
 function seatPill(seat,u){ const s=SEATS[seat]||{label:'Unset',cls:''}; const charged=seat==='SUBSCRIPTION_SEAT_TYPE_PREMIUM'&&u&&!u.existing; return '<span class="pill '+(charged?'bad':s.cls)+'" title="'+esc(s.note||'')+'">'+esc(s.label)+(charged?' · paid seat':'')+'</span>'; }
 function statusPill(st){ return st==='exists'?'<span class="pill ok">in account</span>':st==='modified'?'<span class="pill warn">modified</span>':st==='similar'?'<span class="pill warn">similar exists</span>':'<span class="pill new">new</span>'; }
-function render(){
+function render(){ S._chk=null;
   const app=$('#app'); if(!app) return; const SC=scrollState(); VC={};
   try{ renderInner(app,SC); } finally{ VC=null; }
 }
@@ -1516,7 +1516,7 @@ function renderInner(app,SC){
 }
 const unlocked=()=>[0,1,2,3].every(stepDone); // steps 5 to 7 open only when steps 1 to 4 are checked
 const LOCK_TXT='Finish steps 1 to 4 first. Steps 1 and 2 can be skipped.';
-function stepDone(i){ return [!!S.ctx.summary||!!S.ctx.manual||Object.values(S.ctx.dec).some(Boolean)||!!S.skipped[0],S.api.connected||!!S.account||!!S.skipped[1],S.sheets.length>0,!!S.cleanOk,structureOk(),false,(!!S.verify&&!S.verify.missingUsers.length)||(!!S.uploadReport&&S.uploadReport.mode==='write')][i]; }
+function stepDone(i){ return [!!S.ctx.summary||!!S.ctx.manual||Object.values(S.ctx.dec).some(Boolean)||!!S.skipped[0],S.api.connected||!!S.account||!!S.skipped[1],S.sheets.length>0,cleanReady(),structureOk(),false,(!!S.verify&&!S.verify.missingUsers.length)||(!!S.uploadReport&&S.uploadReport.mode==='write')][i]; }
 /* ---- scroll: a re-render must not move the page or the tree; the clicked site stays where it was ---- */
 function scrollState(){ const els=[...document.querySelectorAll('#app *')].filter(e=>(e.scrollTop>0||e.scrollLeft>0)&&e.className&&typeof e.className==='string'); return {y:window.scrollY,x:window.scrollX,els:els.map(e=>({c:e.className,i:[...document.getElementsByClassName(e.className)].indexOf(e),t:e.scrollTop,l:e.scrollLeft}))}; }
 function restoreScroll(st){ if(!st) return; for(const x of st.els){ const e=document.getElementsByClassName(x.c)[x.i]; if(e){ e.scrollTop=x.t; e.scrollLeft=x.l; } } window.scrollTo(st.x,st.y);
@@ -1627,14 +1627,14 @@ function stepClean(){
   '<div class="card"><div class="chips">'+found.map(([l,ok])=>'<span class="pill '+(ok?'ok':'warn')+'">'+(ok?'✓ ':'? ')+l+(ok?' found':' not found')+'</span>').join('')+'</div>'+(found.some(f=>!f[1])?'<p class="small muted" style="margin-top:8px">Anything not found can be set in the column table below, or Claude can look for it in the next step.</p>':'')+
   '<div class="kpis"><div class="kpi"><b>'+S.sheets.reduce((n,s)=>n+s.rows.length,0)+'</b>rows read</div><div class="kpi"><b>'+P.users.length+'</b>people</div><div class="kpi"><b>'+P.users.filter(u=>u.emailless).length+'</b>without email</div><div class="kpi"><b>'+I.filter(i=>i.type==='clean').length+'</b>names cleaned</div><div class="kpi"><b>'+merges+'</b>matches to decide</div></div></div>'+
   scanCard()+'<h3>How each column was read</h3>'+cmap+fieldsCard()+'<h3 style="margin-top:14px">Cleanup</h3>'+cleanSections()+
-  '<div class="card'+(S.cleanOk&&S.inferred?'':' ask')+'">'+(S.cleanOk&&!S.inferred?'<p class="askhint">Needs your input: infer the structure</p>':'')+'<label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="cleanok" '+(S.cleanOk?'checked':'')+(openCats?' disabled':'')+'><span>The data is clean enough to build the structure from.'+(openCats?' <b>Decide '+openCats+' categor'+(openCats>1?'ies':'y')+' above first.</b>':'')+'</span></label>'+(()=>{ const rClean=S.busy?busyText():!S.cleanOk?(openCats?'Decide '+openCats+' categor'+(openCats>1?'ies':'y')+' above, then tick the box.':'Tick the box above to confirm the data is clean.'):''; const preOk=[0,1,2].every(stepDone); const rPre=preOk?'':'Check or skip steps 1 to 3 first (Context, Account, File).'; const rInfer=!SAMPLE?'Claude is not available in this view. Use "Use rules only" instead.':(rPre||rClean); return '<div class="row" style="margin-top:10px"><button class="btn'+(SAMPLE?'':' sec')+'" data-act="infer" '+(!S.cleanOk||S.busy||!SAMPLE||!preOk?'disabled title="'+esc(rInfer)+'"':'')+'>'+(S.busy==='infer'?'Claude is shaping the structure…':'Infer structure with Claude')+'</button><button class="btn'+(SAMPLE?' sec':'')+'" data-act="infercode" '+(!S.cleanOk||S.busy||!preOk?'disabled title="'+esc(rPre||rClean)+'"':'')+'>Use rules only</button></div>'+why(rInfer||rClean||rPre); })()+'</div>'+inferProgress()+(openCats?'<div class="stickybar"><span><b>'+openCats+'</b> categor'+(openCats>1?'ies are':'y is')+' waiting for your decision</span><button class="btn sm" data-act="jumpask">Go to the first</button></div>':'')+nav(2,null);
+  '<div class="card'+(cleanReady()&&S.inferred?'':' ask')+'">'+(cleanReady()&&!S.inferred?'<p class="askhint">Needs your input: infer the structure</p>':'')+'<label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="cleanok" '+(cleanReady()?'checked':'')+(cleanAuto()?' disabled':'')+'><span>The data is clean enough to build the structure from.'+(cleanAuto()?' <b>Nothing needs your decision: accepted automatically.</b>':' <b>Check the alerts and warnings above, then tick.</b>')+'</span></label>'+(()=>{ const rClean=S.busy?busyText():!cleanReady()?'Check the alerts and warnings above, then tick the box.':''; const preOk=[0,1,2].every(stepDone); const rPre=preOk?'':'Check or skip steps 1 to 3 first (Context, Account, File).'; const rInfer=!SAMPLE?'Claude is not available in this view. Use "Use rules only" instead.':(rPre||rClean); return '<div class="row" style="margin-top:10px"><button class="btn'+(SAMPLE?'':' sec')+'" data-act="infer" '+(!cleanReady()||S.busy||!SAMPLE||!preOk?'disabled title="'+esc(rInfer)+'"':'')+'>'+(S.busy==='infer'?'Claude is shaping the structure…':'Infer structure with Claude')+'</button><button class="btn'+(SAMPLE?' sec':'')+'" data-act="infercode" '+(!cleanReady()||S.busy||!preOk?'disabled title="'+esc(rPre||rClean)+'"':'')+'>Use rules only</button></div>'+why(rInfer||rClean||rPre); })()+'</div>'+inferProgress()+nav(2,null);
 }
 function kindLabel(m){ return m.kind==='users'?'<span class="pill ok">People</span>'+(m.sheetValueAs?' <span class="pill info">sheet name = '+m.sheetValueAs+'</span>':''):m.kind==='definitions'?'<span class="pill info">'+(m.defDim)+' list</span>':'<span class="pill">Unclear</span>'; }
 
 /* ---- structure step ---- */
 function stepStructure(){
   if(!S.plan) return '<h2>Structure</h2><div class="alert info">Upload a file first.</div>'+nav(3,null);
-  if(!S.cleanOk) return '<h2>Structure</h2><div class="alert warn">Confirm the cleaned data in the Clean step first.</div>'+nav(3,null);
+  if(!cleanReady()) return '<h2>Structure</h2><div class="alert warn">Confirm the cleaned data in the Clean step first.</div>'+nav(3,null);
   const P=S.plan; const tc=(arr)=>({ex:arr.filter(x=>x==='exists').length,nw:arr.filter(x=>x==='new'||x==='similar').length,md:arr.filter(x=>x==='modified').length});
   const exs=(u)=>new Set([...(u.exGroups||[]),...(u.exSites||[])].map(normKey)); const grew=(u)=>u.existing&&(u.groups.some(g=>!exs(u).has(normKey(g)))||u.sites.some(x=>!exs(u).has(normKey(leafName(x)))));
   const psN=((S.account&&S.account.permissionSets)||[]).length; const rolesN=P.roles.filter(r=>!r.mergedInto).length;
@@ -1808,7 +1808,7 @@ function descBar(){
   const D=S.desc; if(!SAMPLE) return '<p class="small muted descnote">Descriptions written by Claude are not available in this view.</p>';
   if(D.busy) return '<p class="small muted descnote">Claude is writing short descriptions of what each site and group represents…</p>';
   if(D.err) return '<div class="alert warn descnote">'+esc(D.err)+' <button class="btn sec sm" data-act="descretry">Try again</button></div>';
-  return '';
+  return descMissing().length?'<div class="row descnote" style="margin:8px 0"><button class="btn sec sm" data-act="descwrite">Write descriptions with Claude</button><span class="small muted">Optional: a short line on what each site and group is for.</span></div>':'';
 }
 /* ---- Levels check ----
    Docs: work is recorded at the lowest level only (an inspection can be started only on a lowest-level site), so every branch has to end at
@@ -1960,14 +1960,12 @@ function restructureCard(){
     '<div class="row" style="margin-top:8px"><button class="btn" data-act="applyrestructure" '+(S.restructureApplied||(!P.renames.length&&!P.moves.length&&!P.retire.length)?'disabled':'')+'>'+(S.restructureApplied?'Added to the plan':'Add the renames and moves to the plan')+'</button></div>':'';
   return '<details class="card flat" id="restructurecard" '+(P?'open':'')+'><summary><b>Restructure the existing sites</b> <span class="muted small">optional</span></summary><div style="margin-top:8px"><p class="small muted">A site keeps its level, but every site above the bottom level can be renamed or moved under another site on the level above. This proposes the renames and moves that turn the account into the structure on this page. Moves run in their own step with their own dry run.</p>'+body+'<div class="row" style="margin-top:8px"><button class="btn sec sm" data-act="proprestructure">'+(P?'Propose again':'Propose a restructure')+'</button></div></div></details>'; }
 function tabSites(){
-  setTimeout(ensureDescriptions,0);
   const view=siteView(), all=flatView(view); const deep=Math.max(0,...all.map(x=>x.depth));
   const cnt=(st)=>all.filter(x=>x.status===st).length;
   return matchCard()+restructureCard()+levelLabelCard()+'<div class="card"><div class="row"><div class="grow"><b>'+all.length+' sites</b> · '+deep+' level'+(deep===1?'':'s')+' deep'+(S.account?' · '+cnt('exists')+' in account · '+cnt('modified')+' modified · '+(cnt('new')+cnt('similar'))+' new':'')+'<div class="small muted">Click a card to edit it. Drag a card onto another to move it inside, or onto its top or bottom edge to place it before or after. Cards without a handle are in the account only. Each colour band is one level, named as in this account: '+[1,2,3,4,5].map(n=>levelName(n)).join(' › ')+'. New sites are placed from the bottom up, so the deepest sites land on level 5.</div>'+legendHtml()+'</div><button class="btn sec sm" data-act="expand">Expand all</button><button class="btn sec sm" data-act="collapse">Collapse all</button><button class="btn sm" data-act="sadd" data-p="root">+ Top-level site</button></div></div>'+descBar()+levelsCard()+editPanel()+
   '<div id="droproot" class="droproot">Drop here to make a site top-level</div>'+(all.length?treeHtml('edit'):'<div class="htree">'+bandsHtml()+'<div class="hroot bands"><span class="muted">No sites in the file or the account. If the customer works from one location, add it here.</span></div></div>');
 }
 function tabGroups(){
-  setTimeout(ensureDescriptions,0);
   const P=S.plan, view=groupView(); const cnt=(st)=>view.filter(x=>x.status===st).length;
   const note=(g)=>{ const d=descText('groups',g); return d.text?'<div class="small '+(d.ai?'muted':'')+'" title="'+esc(d.src)+'" style="'+(d.ai?'font-style:italic':'')+'">'+(d.ai?'✦ ':'')+esc(d.text)+'</div>':''; };
   const flt=S.gFilter||'new', srt=S.gSort||'name'; const isNew=(g)=>g.status==='new'||g.status==='similar';
@@ -2055,7 +2053,7 @@ function fieldList(){ if(!S.plan) return []; return fieldCandidates().map(f=>({f
 function fieldsCard(){
   const L=fieldCandidates(); if(!L.length) return '';
   return '<div class="card" id="fieldscard"><h3>Columns with no home <span class="pill info">'+L.length+'</span></h3><p class="small muted">The file has information that is not a site, group, role or name. Each could become a Mitti custom field, in the place I think fits. User fields are created for you at hand-off. Site and group fields are only listed by the Mitti API, so you create them by hand (they go on the hand-off list). Nothing is created until you approve the dry run.</p>'+
-   '<div class="tbl"><table><thead><tr><th>Column</th><th>Examples</th><th>Type</th><th>Where</th><th>On the profile</th></tr></thead><tbody>'+L.map(f=>'<tr><td><b>'+esc(f.name)+'</b>'+(f.sensitive?' <span class="pill warn" title="The column name looks personal or sensitive.">sensitive</span>':'')+'</td><td class="small muted">'+esc(f.examples.join(' · '))+'</td><td>'+esc(FT[f.type])+(f.type==='SELECT'?' <span class="small muted">('+f.options.length+')</span>':'')+'</td><td><select data-fieldplace="'+esc(f.key)+'" aria-label="Where to keep '+esc(f.name)+'">'+[['user','User field'],['site','Site field'],['group','Group field'],['skip','Do not create']].map(([v,l])=>'<option value="'+v+'" '+(fieldPlaceOf(f)===v?'selected':'')+'>'+l+(v===f.inferred?' (suggested)':'')+'</option>').join('')+'</select></td><td>'+(fieldPlaceOf(f)==='user'?'<select data-fieldhide="'+esc(f.key)+'" aria-label="Profile visibility of '+esc(f.name)+'"><option value="1" '+(fieldHidden(f)?'selected':'')+'>Hidden'+(f.sensitive?' (suggested)':'')+'</option><option value="0" '+(fieldHidden(f)?'':'selected')+'>Shown on the profile</option></select>':'<span class="muted small">not a user field</span>')+'</td></tr>').join('')+'</tbody></table></div></div>'; }
+   '<div class="tbl"><table><thead><tr><th>Column</th><th>Examples</th><th>Type</th><th>Where</th><th>On the profile</th></tr></thead><tbody>'+L.map(f=>'<tr><td><b>'+esc(f.name)+'</b>'+(f.sensitive?' <span class="pill warn" title="The column name looks personal or sensitive. The values are uploaded; the profile shows them only if you choose so.">sensitive · '+(f.hidden?'hidden on the profile':'shown on the profile')+'</span>':'')+'</td><td class="small muted">'+esc(f.examples.join(' · '))+'</td><td>'+esc(FT[f.type])+(f.type==='SELECT'?' <span class="small muted">('+f.options.length+')</span>':'')+'</td><td><select data-fieldplace="'+esc(f.key)+'" aria-label="Where to keep '+esc(f.name)+'">'+[['user','User field'],['site','Site field'],['group','Group field'],['skip','Do not create']].map(([v,l])=>'<option value="'+v+'" '+(fieldPlaceOf(f)===v?'selected':'')+'>'+l+(v===f.inferred?' (suggested)':'')+'</option>').join('')+'</select></td><td>'+(fieldPlaceOf(f)==='user'?'<select data-fieldhide="'+esc(f.key)+'" aria-label="Profile visibility of '+esc(f.name)+'"><option value="1" '+(fieldHidden(f)?'selected':'')+'>Hidden'+(f.sensitive?' (suggested)':'')+'</option><option value="0" '+(fieldHidden(f)?'':'selected')+'>Shown on the profile</option></select>':'<span class="muted small">not a user field</span>')+'</td></tr>').join('')+'</tbody></table></div></div>'; }
 function cleanCats(){
   const cats={}; const add=(k,label,i)=>{ (cats[k]=cats[k]||{key:k,label,items:[]}).items.push(i); };
   S.issues.filter(i=>i.type==='merge'&&i.sim<0.85).forEach(i=>add('m:'+i.dim,CATL[i.dim]+': similar names',i));
@@ -2078,8 +2076,8 @@ function cleanSections(){
     const btns='<button class="btn sm" data-act="catall" data-cat="'+c.key+'" data-v="1">Merge all</button><button class="btn sec sm" data-act="catall" data-cat="'+c.key+'" data-v="0">Keep all separate</button>';
     const body='<p class="small muted">These look like the same word (a translation or an abbreviation). Decide for the whole group, or tick them one by one.</p>'+tbl(c.items)+'<label class="f" for="cn-'+esc(c.key)+'">What do you want here? (optional, Claude follows it)</label><textarea id="cn-'+esc(c.key)+'" data-catnote="'+esc(c.label)+'" rows="2" placeholder="For example: keep Lyon Nord and Lyon Sud separate, they are two depots">'+esc((S.catNotes||{})[c.label]||'')+'</textarea>';
     return done?'<details class="card" id="cat-'+esc(c.key)+'" data-cat="'+esc(c.key)+'"><summary><b>'+esc(c.label)+'</b> <span class="pill ok">decided: '+esc(verdict)+'</span> <span class="small muted">open to change</span></summary><div class="row" style="margin:8px 0">'+btns+'</div>'+body+'</details>'
-      :'<div class="card ask" id="cat-'+esc(c.key)+'" data-cat="'+esc(c.key)+'"><p class="askhint">Needs your decision</p><div class="row"><h3 class="grow">'+esc(c.label)+' <span class="pill warn">'+c.items.length+'</span></h3>'+btns+'</div>'+body+'</div>'; }).join('');
-  return (catCards?'<h3>Needs your decision</h3>'+catCards:'<div class="alert ok">No match needs your decision. Everything at 85% or more was applied for you.</div>')+
+      :'<div class="card" id="cat-'+esc(c.key)+'" data-cat="'+esc(c.key)+'"><div class="row"><h3 class="grow">'+esc(c.label)+' <span class="pill info">optional · '+c.items.length+'</span></h3>'+btns+'</div>'+body+'</div>'; }).join('');
+  return (catCards?'<h3>Possible matches (optional)</h3><p class="small muted">Kept separate unless you merge them. Nothing here blocks the next step.</p>'+catCards:'<div class="alert ok">No possible match to review. Everything at 85% or more was applied for you.</div>')+
   '<details class="card"><summary><b>Applied automatically</b> <span class="muted small">'+cleaned.length+' names tidied · '+autoM.length+' matches of 85% or more merged · open to undo or check</span></summary>'+
   (autoM.length?'<h3 style="margin-top:10px">Merged</h3>'+tbl(autoM):'')+
   (cleaned.length?'<h3 style="margin-top:10px">Tidied</h3><div class="tbl"><table><thead><tr><th>Before</th><th>After</th><th>What changed</th></tr></thead><tbody>'+cleaned.slice(0,200).map(i=>'<tr><td class="mono">'+esc(i.from)+'</td><td>'+esc(i.to)+'</td><td>'+esc(i.note)+'</td></tr>').join('')+'</tbody></table></div>':'')+'</details>'+
@@ -2095,8 +2093,12 @@ function tabSig(k){ const P=S.plan; if(!P) return '';
   if(k==='groups') return hashStr(JSON.stringify(P.groups.map(g=>[g.name,g.description])));
   if(k==='roles') return hashStr(JSON.stringify([P.roles.map(r=>[r.name,r.permissions,S.roleIds[r.id]||'']),S.psBySeat,S.psEmailless]));
   return hashStr(JSON.stringify(P.users.map(u=>[u.email,u.seat,u.sites,u.groups,u.roles]))); }
-const tabValid=(k)=>!!S.plan&&S.tabOk[k]===tabSig(k);
+const tabAuto=(k)=>{ if(!S.plan) return false; if(!S._chk) S._chk=checks(); return !S._chk.some(c=>c.tab===k&&(c.cls==='bad'||c.cls==='warn')); };
+const tabValid=(k)=>!!S.plan&&(S.tabOk[k]===tabSig(k)||tabAuto(k));
 const structureOk=()=>TABS_ALL.every(tabValid);
+/* Nothing to decide = accepted by itself. The user only ticks when an alert or a warning is left. */
+const cleanAuto=()=>!!S.plan&&!S.issues.some(i=>i.sev==='bad'||(i.sev==='warn'&&!['near-existing','merge','clean'].includes(i.type)));
+const cleanReady=()=>!!S.cleanOk||cleanAuto();
 const TAB_NAMES={sites:'Sites',groups:'Groups',roles:'Roles',people:'People'};
 function structNav(){ // the bottom button walks through the four tabs, wrapping around, until all are checked; then it leads to the demo
   if(structureOk()) return nav(3,5,'Go to the demo');
@@ -2107,7 +2109,7 @@ function tabChecksHtml(k){
   const list=checks().filter(c=>c.tab===k); const bad=list.filter(c=>c.cls==='bad').length; const ok=tabValid(k);
   const ico=(c)=>'<span class="pill '+(c.cls==='bad'?'bad':c.cls==='warn'?'warn':'ok')+'">'+(c.cls==='bad'?'Fix':c.cls==='warn'?'Check':'OK')+'</span> ';
   return '<div class="card'+(ok?' done':' ask')+'" id="tabcheck-'+k+'">'+(ok?'':'<p class="askhint">Needs your input: validate this tab</p>')+'<h3>Checks</h3><ul class="clean small">'+(list.map(c=>'<li>'+ico(c)+esc(c.m)+'</li>').join('')||'<li class="muted">Nothing to check here.</li>')+'</ul>'+
-   '<label style="display:flex;gap:8px;align-items:flex-start;margin-top:8px"><input type="checkbox" data-tabok="'+k+'" '+(ok?'checked':'')+(bad?' disabled':'')+'><span>I validate this tab.'+(bad?' <b>Fix the '+bad+' item'+(bad>1?'s':'')+' above first.</b>':'')+'</span></label></div>'; }
+   '<label style="display:flex;gap:8px;align-items:flex-start;margin-top:8px"><input type="checkbox" data-tabok="'+k+'" '+(ok?'checked':'')+((bad||tabAuto(k))?' disabled':'')+'><span>'+(tabAuto(k)?'Nothing to check here: validated automatically.':'I validate this tab.'+(bad?' <b>Fix the '+bad+' item'+(bad>1?'s':'')+' above first.</b>':''))+'</span></label></div>'; }
 function seatCardHtml(){
   const P=S.plan; const c=seatSummary(); const newUsers=P.users.filter(u=>!u.existing); const billable=newUsers.filter(u=>u.seat==='SUBSCRIPTION_SEAT_TYPE_PREMIUM').length; const A=S.account; const ps=A?A.permissionSets:[];
   return '<div class="card"><h3>Users: seats and permission sets</h3>'+(billable?'<div class="alert bad"><b>'+billable+' new user'+(billable>1?'s':'')+' on a full seat.</b></div>':'<div class="alert ok">No new users on a full seat.</div>')+
@@ -2180,10 +2182,9 @@ function checks(){
   { const stc=f.find(x=>keyOfName(x.n.name)==='site to confirm'); if(stc){ const n=P.users.filter(u=>u.sites.some(x=>normKey(x).startsWith('site to confirm'))).length; out.push({tab:'sites',cls:'bad',t:'Fix',m:n+' people are on "Site to confirm": move them to their real site, then remove that site'}); } }
   const kept=new Set(S.keptNames||[]);
   const bad=[...f.map(x=>x.n.name),...P.groups.map(g=>g.name),...P.roles.map(r=>r.name)].filter(n=>/["|]/.test(n)||cleanName(n).name!==n&&cleanName(n).ids.length&&!kept.has(normKey(n)));
-  out.push({tab:'sites',cls:bad.length?'bad':'ok',t:bad.length?'Fix':'OK',m:bad.length?bad.length+' names still contain quotes, pipes or ID-like text':'All names are clean'});
+  out.push({tab:'sites',cls:bad.length?'warn':'ok',t:bad.length?'Check':'OK',m:bad.length?bad.length+' names still contain quotes, pipes or ID-like text (cosmetic: you can keep them)':'All names are clean'});
   const noMem=P.users.filter(u=>!u.sites.length&&!u.groups.length).length; out.push({tab:'people',cls:noMem?'warn':'ok',t:noMem?'Check':'OK',m:noMem?noMem+' people have no site or group':'Everyone has a site or group'});
   const emptyG=P.groups.filter(g=>!g.count).length; out.push({tab:'groups',cls:emptyG?'warn':'ok',t:emptyG?'Check':'OK',m:emptyG?emptyG+' groups have no members':'Every group has members'});
-  const dupDesc=P.groups.filter(g=>/^People in the /.test(g.description)).length; if(dupDesc) out.push({tab:'groups',cls:'warn',t:'Improve',m:dupDesc+' groups use a generic description. Ask Claude to write better ones.'});
   const leaf={}; f.filter(x=>!x.n.auto).forEach(x=>{ (leaf[normKey(x.n.name)]=leaf[normKey(x.n.name)]||new Set()).add(x.key); }); const dupLeaf=Object.values(leaf).filter(s=>s.size>1).length; if(dupLeaf) out.push({tab:'sites',cls:'warn',t:'Check',m:dupLeaf+' site names are used under several parents. A users upload matches sites by name and may pick the wrong one.'});
   const r0=P.roles.filter(r=>!S.roleIds[r.id]).length; if(P.roles.length) out.push({tab:'roles',cls:r0?'warn':'ok',t:r0?'Manual':'OK',m:r0?r0+' roles need to be created in Mitti by hand':'All roles have IDs'});
   return out;
@@ -2682,7 +2683,7 @@ document.addEventListener('click',async(ev)=>{
     case 'mtoggle': ev.stopPropagation(); S._anc={k:b.dataset.k,top:b.getBoundingClientRect().top}; S.treeOpen[b.dataset.k]=b.dataset.open!=='1'; break;
     case 'levelcheck': checkLevelConsistency(false); return;
     case 'fillbottom': fillBottom(); return;
-    case 'descretry': S.desc.triedSig=''; S.desc.asked={}; S.desc.err=''; ensureDescriptions(); return;
+    case 'descwrite': case 'descretry': S.desc.triedSig=''; S.desc.asked={}; S.desc.err=''; ensureDescriptions(); return;
     case 'stoggle': { ev.stopPropagation(); const n=nodeByIdx(p.split('.').map(Number)); if(n) n.open=n.open===false; break; }
     case 'scancel': S.edit=null; break;
     case 'sadd': { snapshot(); if(p==='root'){ S.plan.sites.push({id:uid(),name:'New site',description:'',children:[],open:true,src:'user'}); S.edit={p:String(S.plan.sites.length-1)}; } else { const idx=p.split('.').map(Number); const n=nodeByIdx(idx); if(idx.length>=MAX_DEPTH){ toast('Maximum 5 levels'); return; } n.children.push({id:uid(),name:'New site',description:'',children:[],open:true,src:'user'}); n.open=true; S.edit={p:p+'.'+(n.children.length-1)}; } annotateMigration(); break; }
@@ -2711,7 +2712,6 @@ document.addEventListener('click',async(ev)=>{
     case 'bulkseat': { const seat=($('#bulkseat')||{}).value; if(!SEATS[seat]) break; const q=normKey(S.userFilter); const list=S.plan.users.filter(u=>!q||normKey(u.email+' '+u.first+' '+u.last+' '+u.groups.join(' ')+' '+u.sites.join(' ')).includes(q)); snapshot(); list.forEach(u=>{ u.seat=seat; u.seatFromFile=true; }); toast('Seat set for '+list.length+' people'); break; }
     case 'mundo': undoDecision(Number(b.dataset.i)); break;
     case 'schgdel': { S.siteChanges=(S.siteChanges||[]).filter((_,i)=>i!==Number(b.dataset.i)); if(!S.siteChanges.length) S.allowRestructure=false; break; }
-    case 'jumpask': { const el=document.querySelector('.card.ask[data-cat]'); if(el){ el.scrollIntoView({behavior:'smooth',block:'center'}); } return; }
     case 'ungroup': S.groupRuleOff=true; buildPlan(); break;
     case 'regroup': S.groupRuleOff=false; buildPlan(); break;
     case 'skipstep': S.skipped={...S.skipped,[b.dataset.i]:!S.skipped[b.dataset.i]}; break;

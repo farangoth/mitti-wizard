@@ -54,6 +54,18 @@ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'wave3-')); fs.writeFileSync(path
  // 11. check buttons are greyed out while waiting for Claude
  r=await p.evaluate(()=>{ HAND.waitSince=Date.now(); HAND.queued=null; HAND.hint='abcd'; HAND.busy=''; const h=sessionLine(); const t=document.createElement('div'); t.innerHTML=h; const out={again:t.querySelector('[data-act=cancheck]').disabled}; HAND.waitSince=0; const t2=document.createElement('div'); t2.innerHTML=sessionLine(); out.free=!t2.querySelector('[data-act=cancheck]').disabled; HAND.waitSince=Date.now(); HAND.queued={kind:'read'}; const t3=document.createElement('div'); t3.innerHTML=sessionLine(); out.queued=!t3.querySelector('[data-act=cancheck]').disabled; HAND.queued=null; HAND.waitSince=0; return out; });
  ok(r.again&&r.free&&r.queued,'"Check again" is greyed out while Claude works, and stays usable while the request is only queued');
+ // 12. gates tick themselves when nothing is left to decide; a warning keeps the manual tick; possible matches never block
+ r=await p.evaluate(()=>{ S.account=null; S.sheets=[{file:'f.xlsx',name:'Export',headers:['Email','First','Last','Site','Group'],rows:[['a@x.com','A','A','Leeds','Cooks'],['b@x.com','B','B','Hull','Cooks']]}]; S.mapping=profileSheets(); S.cleanOk=false; S.tabOk={}; buildPlan(); S.step=3; render(); const o={clean:cleanReady(),auto:cleanAuto(),tabs:TABS_ALL.map(k=>tabValid(k))};
+   S.issues.push({id:'x',type:'nosite',sev:'warn',note:'x'}); o.cleanWarn=cleanReady(); S.issues.pop();
+   S.issues.push({id:'y',type:'near-existing',sev:'warn',dim:'site',from:'a',to:'b',sim:0.8,key:'k'}); o.cleanNear=cleanReady(); S.issues.pop();
+   return o; });
+ ok(r.clean&&r.auto&&r.cleanNear&&!r.cleanWarn,'the clean step is accepted by itself unless an alert or warning is left (possible matches do not count): '+JSON.stringify(r));
+ r=await p.evaluate(()=>{ S.plan.groups[0].count=0; S._chk=null; S.tabOk={}; const o={groups:tabValid('groups'),sites:tabValid('sites')}; S.tabOk.groups=tabSig('groups'); S._chk=null; o.ticked=tabValid('groups'); return o; });
+ ok(!r.groups&&r.sites&&r.ticked,'a tab with a warning needs the manual tick, a clean tab does not: '+JSON.stringify(r));
+ r=await p.evaluate(()=>{ S.plan.groups[0].description='People in the Cooks function. x'; return checks().some(c=>/generic description/.test(c.m)); });
+ ok(r===false,'the generic-description nag is gone');
+ r=await p.evaluate(()=>{ S.plan.sites.push({id:'zz',name:'Bad "name"|x',description:'',children:[],src:'file',open:true}); const c=checks().find(x=>/quotes, pipes/.test(x.m)); S.plan.sites.pop(); return c?c.cls:'none'; });
+ ok(r==='warn','names with quotes or pipes are a warning, not a blocker: '+r);
  ok(errs.length===0,'no page errors '+errs.join(' | '));
  await b.close(); console.log(fails?fails+' FAILED':'ALL PASSED'); process.exit(fails?1:0);
 })();

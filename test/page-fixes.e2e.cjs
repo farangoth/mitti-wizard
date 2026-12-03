@@ -55,12 +55,13 @@ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'hdr-')); fs.writeFileSync(path.j
  ok(Object.entries(desc).every(([i,v])=>v===(i==='6'?1:0)),'no description under any step heading, except the one-liner on Hand-off: '+JSON.stringify(desc));
 
  // Structure: the bottom right button walks the tabs, wrapping around, until all four are checked
- const walk=await p.evaluate(()=>{ S.cleanOk=true; S.step=4; S.tab='sites'; S.tabOk={}; const seen=[]; const btn=()=>{ render(); const b=document.querySelector('[data-act="nexttab"]'); return b?b.textContent:null; };
+ const walk=await p.evaluate(()=>{ window.__c0=checks; checks=()=>window.__c0().concat(TABS_ALL.map(k=>({tab:k,cls:'warn',t:'Check',m:'forced'}))); S.cleanOk=true; S.step=4; S.tab='sites'; S.tabOk={}; const seen=[]; const btn=()=>{ render(); const b=document.querySelector('[data-act="nexttab"]'); return b?b.textContent:null; };
    for(let i=0;i<5;i++){ const label=btn(); seen.push(label); const b=document.querySelector('[data-act="nexttab"]'); if(!b) break; b.click(); }
    const tabAfter=S.tab; return {seen,tabAfter}; });
  ok(JSON.stringify(walk.seen)===JSON.stringify(['Next: Groups','Next: Roles','Next: People','Next: Sites','Next: Groups']),'the button goes Groups, Roles, People, then wraps to Sites: '+walk.seen.join(' | '));
  const done=await p.evaluate(()=>{ S.tab='people'; for(const k of TABS_ALL) S.tabOk[k]=tabSig(k); render(); const next=document.querySelector('[data-act="nexttab"]'); const demo=[...document.querySelectorAll('button[data-act="step"]')].find(b=>b.textContent==='Go to the demo'); return {next:!!next,demo:!!demo,disabled:demo?demo.disabled:null}; });
  ok(!done.next&&done.demo&&done.disabled===false,'once all four tabs are checked the button becomes "Go to the demo": '+JSON.stringify(done));
+ await p.evaluate(()=>{ checks=window.__c0; });
  // false alarms: a role that only says "store manager" is not a site-based group, in FR EN ES PT DE; a real place name still is
  const SITES={FR:['Magasin Lyon','Magasin Nice'],EN:['Store Leeds','Store Hull'],ES:['Tienda Madrid','Tienda Sevilla'],PT:['Loja Porto','Loja Braga'],DE:['Filiale Berlin','Filiale Hamburg']};
  const JOBS={FR:['Responsable de magasin','Chef de zone','Vendeur'],EN:['Store Manager','Area Supervisor','Sales Associate'],ES:['Gerente de tienda','Supervisor de zona','Vendedor'],PT:['Gerente de loja','Supervisor de unidade','Vendedor'],DE:['Filialleiter','Bereichsleiter','Verkäufer']};

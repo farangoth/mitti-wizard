@@ -19,15 +19,16 @@ const STUB=`(()=>{ window.__prompts=[]; const s=async()=>({text:''}); s.json=asy
  ok(ct&&ct.place==='user'&&ct.type==='FIELD_VALUE_TYPE_SELECT'&&ct.values['a@x.test']==='Permanent'&&ct.options.includes('Temp'),'plan carries the user field with its type, options and each person\'s value');
  ok(rm&&rm.place==='site'&&rm.values['Leeds']==='Dana','plan carries the site field with a value per site');
  await p.selectOption('[data-fieldplace="0|Contract type"]','skip'); ok(await p.evaluate(()=>!JSON.parse(planJson('')).fields.some(f=>f.name==='Contract type')),'"Do not create" removes it from the plan');
- // Structure: validate each tab
- await p.evaluate(()=>{ S.step=4; S.tab='sites'; S.tabOk={}; render(); });
+ // Structure: validate each tab. A tab with no alert and no warning validates itself; here a warning is forced on every tab so the manual tick is tested
+ await p.evaluate(()=>{ window.__checks0=checks; checks=()=>window.__checks0().concat(TABS_ALL.map(k=>({tab:k,cls:'warn',t:'Check',m:'forced warning'}))); S.step=4; S.tab='sites'; S.tabOk={}; render(); });
  ok(await p.evaluate(()=>!!document.querySelector('#tabcheck-sites [data-tabok=sites]')&&/Needs your input: validate this tab/.test(document.querySelector('#tabcheck-sites').innerText)),'each tab ends with live checks and a validation box, in the waiting colour');
  ok(await p.evaluate(()=>!document.querySelector('.row [data-act=step][data-i="5"]')&&!!document.querySelector('.row [data-act=nexttab]')),'the bottom button walks the tabs; the demo button only appears once the four tabs are validated');
  for(const k of ['sites','groups','roles','people']){ await p.evaluate((k)=>{ S.tab=k; render(); },k); await p.check('[data-tabok='+k+']'); }
  ok(await p.evaluate(()=>structureOk()&&!document.querySelector('.row [data-act=step][data-i="5"]').disabled&&stepDone(4)),'once all four are validated the step is done and the demo unlocks');
  await p.evaluate(()=>{ S.tab='groups'; S.plan.groups[0].description='Changed'; render(); }); ok(await p.evaluate(()=>!tabValid('groups')&&tabValid('sites')&&!structureOk()),'editing a tab removes only its validation');
- await p.evaluate(()=>{ S.plan.sites[0].name='Bad "name"'; S.tab='sites'; render(); }); ok(await p.evaluate(()=>document.querySelector('[data-tabok=sites]').disabled),'a blocking check disables the validation box');
- await p.evaluate(()=>{ S.plan.sites[0].name='Acme'; render(); });
+ await p.evaluate(()=>{ S.plan.sites[0].name='Site to confirm'; S.tab='sites'; render(); }); ok(await p.evaluate(()=>document.querySelector('[data-tabok=sites]').disabled),'a blocking check disables the validation box');
+ await p.evaluate(()=>{ S.plan.sites[0].name='Acme'; checks=window.__checks0; render(); });
+ ok(await p.evaluate(()=>{ S.tabOk={}; S._chk=null; return TABS_ALL.filter(k=>tabAuto(k)).length>=1; }),'a tab with no alert or warning validates itself');
  // seats moved to the People tab, nothing left in the demo step
  await p.evaluate(()=>{ S.tab='people'; render(); }); ok(await p.evaluate(()=>/Users: seats and permission sets/.test(document.body.innerText)),'seats and permission sets are on the People tab');
  // locked step toast
