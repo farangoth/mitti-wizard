@@ -403,7 +403,7 @@ function lev(a,b){ if(a===b) return 0; const m=a.length,n=b.length; if(!m) retur
    "Sales Ops" = "Sales Operations", but "Sales Ops" != "Sales Managers", "Depot 1" != "Depot 2", "Zone A" != "Zone B". */
 const NM_STOP=new Set(['de','du','des','la','le','les','of','the','and','et','y','e','und','da','do','del','a','an','el','los','las','o','os','as','der','die','das']);
 const NM_LEX=[
- ['manager','managers','responsable','gerente','gerentes','leiter','gestionnaire','gestor','gestora','mgr'],
+ ['manager','managers','responsable','responsables','gerente','gerentes','gerant','gerante','leiter','leiterin','gestionnaire','gestor','gestora','mgr'],
  ['operations','operation','operacoes','operaciones','operationen','exploitation','ops','operativo','operacao'],
  ['sales','vente','ventes','ventas','venta','vendas','venda','vertrieb','commercial','comercial','verkauf'],
  ['team','equipe','equipo','equipa','mannschaft','teams'],
@@ -427,22 +427,25 @@ const NM_LEX=[
  ['support','soutien','soporte','suporte'],
  ['engineering','ingenierie','ingenieria','engenharia','technik','ingenieur'],
  ['construction','construccion','bau','construcao'],
- ['director','directeur','directora','direktor','diretor'],
- ['technician','technicien','tecnico','techniker','tecnica'],
- ['supervisor','superviseur','supervisor','vorarbeiter'],
+ ['director','directeur','directrice','directora','direktor','direktorin','diretor','diretora'],
+ ['technician','technicien','technicienne','tecnico','techniker','technikerin','tecnica'],
+ ['supervisor','superviseur','superviseuse','supervisora','supervisorin','vorarbeiter','vorarbeiterin'],
+ ['salesperson','seller','salesman','vendeur','vendeuse','vendedor','vendedora','verkaufer','verkauferin'],
+ ['worker','ouvrier','ouvriere','operario','operaria','trabajador','trabajadora','trabalhador','trabalhadora','arbeiter','arbeiterin'],
+ ['employee','employe','employee','empleado','empleada','funcionario','funcionaria','colaborador','colaboradora','collaborateur','collaboratrice','mitarbeiter','mitarbeiterin'],
  ['store','magasin','tienda','geschaft','loja','shop','boutique'],
  ['plant','usine','planta','werk','fabrica','factory'],
  ['office','bureau','oficina','buro','escritorio','hq','siege'],
  ['assistant','assistante','adjoint','adjointe','asistente','assistente','assistent'],
  ['senior','sr'],['junior','jr'],
- ['operator','operateur','operatrice','operador','operadora','bediener'],
- ['driver','chauffeur','conducteur','conductor','motorista','fahrer'],
- ['nurse','infirmier','infirmiere','enfermero','enfermera','enfermeiro','krankenpfleger'],
- ['cashier','caissier','caissiere','cajero','cajera','caixa','kassierer'],
- ['electrician','electricien','electricista','eletricista','elektriker'],
- ['mechanic','mecanicien','mecanico','mechaniker'],
- ['accountant','comptable','contador','contable','buchhalter'],
- ['receptionist','receptionniste','recepcionista','empfangsmitarbeiter'],
+ ['operator','operateur','operatrice','operador','operadora','bediener','bedienerin'],
+ ['driver','chauffeur','conducteur','conductrice','conductor','conductora','motorista','fahrer','fahrerin'],
+ ['nurse','infirmier','infirmiere','enfermero','enfermera','enfermeiro','enfermeira','krankenpfleger','krankenschwester'],
+ ['cashier','caissier','caissiere','cajero','cajera','caixa','kassierer','kassiererin'],
+ ['electrician','electricien','electricienne','electricista','eletricista','elektriker','elektrikerin'],
+ ['mechanic','mecanicien','mecanicienne','mecanico','mecanica','mechaniker','mechanikerin'],
+ ['accountant','comptable','contador','contadora','contable','buchhalter','buchhalterin'],
+ ['receptionist','receptionniste','recepcionista','empfangsmitarbeiter','empfangsmitarbeiterin'],
 ];
 const NM_CLS=(()=>{ const m=new Map(); NM_LEX.forEach((g,i)=>g.forEach(w=>{ if(!m.has(w)) m.set(w,i); })); return m; })();
 const nmSub=(a,b)=>{ let j=0; for(let i=0;i<b.length&&j<a.length;i++) if(b[i]===a[j]) j++; return j===a.length; };
@@ -842,6 +845,7 @@ function buildPlan(){
   }
   if(pass===0&&markKeep()) continue; break;
   }
+  S.keptNames=[...keepRaw].map(k=>normKey((nameCache[k]||{}).name||'')).filter(Boolean); // numbers kept on purpose: the Sites check must not ask to remove them
   if(keptNums.length) issues.push({id:uid(),type:'clean',sev:'info',note:'Names that differ only by a number were kept apart, not merged: '+keptNums.slice(0,3).join('; ')+(keptNums.length>3?' and '+(keptNums.length-3)+' more':'')+'.'});
   if(keptLong.length) issues.push({id:uid(),type:'clean',sev:'warn',note:'Role names over 36 characters would have become the same role. They were shortened and numbered: '+keptLong.slice(0,3).join('; ')+'.'});
   /* emails: a rare near-copy of the company domain is fixed (acme.cmo -> acme.com); anything else is shown, never changed */
@@ -1033,7 +1037,12 @@ function buildPlan(){
   annotateMigration(); replayDecisions();
 }
 const GROUP_MAX=30; // above this many distinct groups the wizard looks for a repeated pattern
-const GENERIC_SITE_TOKENS=new Set(['depot','store','site','warehouse','office','plant','facility','branch','centre','center','location','area','zone','unit','building','floor','room','team','group','north','south','east','west']);
+/* Place words that say nothing about WHICH place (EN FR ES PT DE, accents removed): "Store manager" is a role, not the name of a site. Directions and "centre" included. */
+const GENERIC_SITE_TOKENS=new Set(['depot','store','stores','site','sites','warehouse','office','plant','facility','branch','centre','center','central','location','area','zone','unit','building','floor','room','team','group','north','south','east','west','shop','factory','headquarters',
+  'magasin','magasins','boutique','entrepot','usine','bureau','bureaux','siege','agence','succursale','etablissement','batiment','etage','salle','equipe','groupe','emplacement','lieu','nord','ouest','centrale',
+  'tienda','tiendas','almacen','planta','oficina','sucursal','sede','edificio','piso','sala','equipo','grupo','ubicacion','norte','oeste','este','centro','zona','fabrica',
+  'loja','lojas','armazem','escritorio','filial','predio','andar','equipa','localizacao','unidade','deposito','sul','leste',
+  'geschaft','laden','lager','werk','buro','buros','filiale','niederlassung','standort','gebaude','stockwerk','raum','bereich','mannschaft','gruppe','zentrale','zentrum','norden','sued','osten','westen','suden','hauptsitz']);
 function siteTokens(tree){ const s=new Set(); for(const f of flatSites(tree||S.plan.sites)) for(const w of normKey(f.n.name).split(' ')) if(w.length>=4&&!GENERIC_SITE_TOKENS.has(w)) s.add(w); return s; }
 function flatSites(arr=S.plan.sites,pre=[],out=[]){ for(const n of arr){ const p=[...pre,n.name]; out.push({n,path:p,key:p.join(' > '),depth:p.length}); flatSites(n.children,p,out); } return out; }
 function annotateMigration(){
@@ -1096,6 +1105,9 @@ async function importAccountFiles(files){
   render();
 }
 function siteLevelMap(){ const m=new Map(); for(const v of flatAll()) m.set(v.key,v.level); return m; }
+/* The plan text is stored as a string inside a document (256 KiB limit, in bytes). Its quotes are escaped, so a 120000-character piece measured 145 KB for Latin text and more for Cyrillic or Chinese names: 90000 characters keeps a wide margin.
+   A piece never ends between the two halves of an emoji. */
+function chunkPlanText(s,CH){ CH=CH||90000; const out=[]; let pos=0; while(pos<s.length){ let end=Math.min(pos+CH,s.length); if(end<s.length){ const c=s.charCodeAt(end-1); if(c>=0xD800&&c<=0xDBFF) end--; } out.push(s.slice(pos,end)); pos=end; } return out.length?out:['']; }
 function planJson(stamp){
   const P=S.plan; const LM=siteLevelMap(); const ps=(S.account&&S.account.permissionSets)||[]; const psName=(id)=>(ps.find(x=>x.id===id)||{}).name||'';
   return JSON.stringify({
@@ -1471,7 +1483,7 @@ function inferProgress(){
   if(S.busy!=='infer') return ''; const I=S.infer||{}; const at=STAGE_ORDER.indexOf(I.stage);
   return '<div class="card" id="inferbox"><b>Claude is shaping the structure</b><ul class="stages">'+STAGE_ORDER.map((k,i)=>'<li class="'+(i<at?'done':i===at?'on':'')+'">'+(i<at?'✓ ':i===at?'● ':'○ ')+esc(STAGE_TXT[k])+'</li>').join('')+'</ul><p class="small muted">This takes about a minute. The buttons above unlock when it finishes. <span id="inferclock"></span></p></div>';
 }
-function nav(prev,next,nextLabel,disabled,reason){ return '<div class="row" style="margin-top:14px">'+(prev!=null?'<button class="btn sec" data-act="step" data-i="'+prev+'">Back</button>':'')+'<span class="grow"></span>'+(next!=null?'<button class="btn" data-act="step" data-i="'+next+'" '+(disabled?'disabled title="'+esc(reason||'')+'"':'')+'>'+(nextLabel||'Continue')+'</button>':'')+'</div>'+(disabled&&next!=null?why(reason):''); }
+function nav(prev,next,nextLabel,disabled,reason){ return '<div class="row" style="margin-top:14px">'+(prev!=null?'<button class="btn sec" data-act="step" data-i="'+prev+'">Back</button>':'')+'<span class="grow" style="min-width:0"></span>'+(next!=null?'<button class="btn" data-act="step" data-i="'+next+'" '+(disabled?'disabled title="'+esc(reason||'')+'"':'')+'>'+(nextLabel||'Continue')+'</button>':'')+'</div>'+(disabled&&next!=null?why(reason):''); }
 
 function stepContext(){
   const c=S.ctx;
@@ -1618,7 +1630,15 @@ function sitePane(){
 function editPanel(){ return sitePane(); }
 function nodePath(idxPath){ let arr=S.plan.sites,names=[]; for(const i of idxPath){ const n=arr[i]; if(!n) return []; names.push(n.name); arr=n.children; } return names; }
 function nodeByIdx(idxPath){ let arr=S.plan.sites,n=null; for(const i of idxPath){ n=arr[i]; if(!n) return null; arr=n.children; } return n; }
-function countUsers(path){ if(!path||!path.length) return 0; const key=normKey(path.join(' > ')); return S.plan.users.filter(u=>u.sites.some(s=>normKey(s)===key||normKey(s).startsWith(key+' '))).length; }
+/* People per site, for the whole tree, in one pass over the users (a 15000-user file made the old per-site scan cost about 0.8 s per screen).
+   A user counts for a site when one of their sites is that site or below it: its normalised name equals the key or starts with key + ' ', i.e. the key is a whole-word prefix of it. */
+function countIndex(){
+  if(VC&&VC.cu) return VC.cu; const m=new Map();
+  for(const u of S.plan.users){ const seen=new Set(); for(const s of u.sites){ const w=normKey(s).split(' '); let p=''; for(let i=0;i<w.length;i++){ p=i?p+' '+w[i]:w[i]; if(!seen.has(p)){ seen.add(p); m.set(p,(m.get(p)||0)+1); } } } }
+  if(VC) VC.cu=m; return m;
+}
+const newUserSiteKeys=()=>{ if(VC&&VC.nk) return VC.nk; const k=new Set(); for(const u of S.plan.users) if(!u.existing) for(const s of u.sites) k.add(normKey(s)); if(VC) VC.nk=k; return k; }; // sites that gain a new person
+function countUsers(path){ if(!path||!path.length) return 0; return countIndex().get(normKey(path.join(' > ')))||0; }
 function parentOptions(p){
   const self=nodePath(p).join(' > '); const opts=['<option value="">(top level)</option>'];
   for(const f of flatSites()){ if(f.key===self||f.key.startsWith(self+' > ')) continue; if(f.depth>=MAX_DEPTH) continue; const cur=p.length>1&&normKey(nodePath(p.slice(0,-1)).join(' > '))===normKey(f.key); opts.push('<option value="'+esc(f.key)+'" '+(cur?'selected':'')+'>'+esc('— '.repeat(f.depth-1)+f.n.name)+'</option>'); }
@@ -1643,14 +1663,15 @@ function acctIndex(){
   return {byKey,kids};
 }
 let VC=null; // per-render cache: the site tree is built once per render, never between edits
-function siteView(){
+function siteView(){ if(VC) return siteViewB(); VC={}; try{ return siteViewB(); } finally{ VC=null; } } // outside a render (saving the plan) the per-call caches still apply, for this one call
+function siteViewB(){
   if(!S.plan) return []; if(VC&&VC.sv) return VC.sv; const {byKey,kids}=acctIndex(); const used=new Set();
   const countBelowV=(v)=>v.children.reduce((n,c)=>n+1+c.below,0);
   const heightP=(n)=>1+Math.max(0,...n.children.map(heightP));
   const acctOnly=(x)=>{ const path=x.path||[x.name]; const key=normKey(path.join(' > ')); used.add(key);
     const level=levelNum(x.label)||Math.min(path.length,5);
     const children=(kids.get(key)||[]).filter(c=>!used.has(normKey((c.path||[c.name]).join(' > ')))).map(acctOnly);
-    const gains=S.plan.users.some(u=>!u.existing&&u.sites.some(y=>normKey(y)===key)); // a site only in the account can still gain new people
+    const gains=newUserSiteKeys().has(key); // a site only in the account can still gain new people
     const v={key,name:x.name,path,depth:path.length,level,status:gains?'modified':'exists',node:null,acct:x,p:'',children,people:x.members||0}; v.below=countBelowV(v); return v; };
   const build=(arr,pre,prePath,parentLevel)=>arr.map((n,i)=>{
     const p=pre.concat(i), path=prePath.concat(n.name), key=normKey(path.join(' > ')); used.add(key);
@@ -1660,7 +1681,7 @@ function siteView(){
     const children=build(n.children,p,path,Math.max(1,Math.min(5,level)));
     for(const c of (kids.get(key)||[])){ if(!used.has(normKey((c.path||[c.name]).join(' > ')))) children.push(acctOnly(c)); }
     let status=n.status||'new';
-    if(status==='exists'&&(n.children.some(c=>c.status!=='exists')||S.plan.users.some(u=>!u.existing&&u.sites.some(x=>normKey(x)===key)))) status='modified';
+    if(status==='exists'&&(n.children.some(c=>c.status!=='exists')||newUserSiteKeys().has(key))) status='modified';
     const v={key,name:n.name,path,depth:path.length,level:Math.max(1,Math.min(5,level)),over:level>5||level<1,status,node:n,acct:acctHere,p:p.join('.'),children,people:countUsers(path)}; v.below=countBelowV(v); return v; });
   const top=build(S.plan.sites,[],[],0);
   for(const x of (S.account?S.account.sites:[])){ const path=x.path||[x.name]; if(path.length===1&&!used.has(normKey(path[0]))) top.push(acctOnly(x)); }
@@ -2000,7 +2021,7 @@ const TAB_NAMES={sites:'Sites',groups:'Groups',roles:'Roles',people:'People'};
 function structNav(){ // the bottom button walks through the four tabs, wrapping around, until all are checked; then it leads to the demo
   if(structureOk()) return nav(3,5,'Go to the demo');
   const cur=S.tab||'sites', nx=TABS_ALL[(TABS_ALL.indexOf(cur)+1)%TABS_ALL.length];
-  return '<div class="row" style="margin-top:14px"><button class="btn sec" data-act="step" data-i="3">Back</button><span class="grow"></span><button class="btn" data-act="nexttab" data-k="'+nx+'">Next: '+TAB_NAMES[nx]+'</button></div>'+why('Check the four tabs first ('+TABS_ALL.filter(k=>!tabValid(k)).map(k=>TAB_NAMES[k]).join(', ')+').');
+  return '<div class="row" style="margin-top:14px"><button class="btn sec" data-act="step" data-i="3">Back</button><span class="grow" style="min-width:0"></span><button class="btn" data-act="nexttab" data-k="'+nx+'">Next: '+TAB_NAMES[nx]+'</button></div>'+why('Check the four tabs first ('+TABS_ALL.filter(k=>!tabValid(k)).map(k=>TAB_NAMES[k]).join(', ')+').');
 }
 function tabChecksHtml(k){
   const list=checks().filter(c=>c.tab===k); const bad=list.filter(c=>c.cls==='bad').length; const ok=tabValid(k);
@@ -2077,7 +2098,8 @@ function checks(){
   const sg=S.issues.filter(i=>i.type==='sitegroup').length; out.push({tab:'groups',cls:sg?'bad':'ok',t:sg?'Fix':'OK',m:sg?sg+' site-based groups remain':'No site-based groups'});
   { const lc=ledgerConflicts(); if(lc.length) out.push({tab:'sites',cls:'warn',t:'Check',m:lc.length+' decision'+(lc.length>1?'s':'')+' from the calls disagree with the file: '+lc.slice(0,2).map(c=>c.text).join(' ')}); }
   { const stc=f.find(x=>keyOfName(x.n.name)==='site to confirm'); if(stc){ const n=P.users.filter(u=>u.sites.some(x=>normKey(x).startsWith('site to confirm'))).length; out.push({tab:'sites',cls:'bad',t:'Fix',m:n+' people are on "Site to confirm": move them to their real site, then remove that site'}); } }
-  const bad=[...f.map(x=>x.n.name),...P.groups.map(g=>g.name),...P.roles.map(r=>r.name)].filter(n=>/["|]/.test(n)||cleanName(n).name!==n&&cleanName(n).ids.length);
+  const kept=new Set(S.keptNames||[]);
+  const bad=[...f.map(x=>x.n.name),...P.groups.map(g=>g.name),...P.roles.map(r=>r.name)].filter(n=>/["|]/.test(n)||cleanName(n).name!==n&&cleanName(n).ids.length&&!kept.has(normKey(n)));
   out.push({tab:'sites',cls:bad.length?'bad':'ok',t:bad.length?'Fix':'OK',m:bad.length?bad.length+' names still contain quotes, pipes or ID-like text':'All names are clean'});
   const noMem=P.users.filter(u=>!u.sites.length&&!u.groups.length).length; out.push({tab:'people',cls:noMem?'warn':'ok',t:noMem?'Check':'OK',m:noMem?noMem+' people have no site or group':'Everyone has a site or group'});
   const emptyG=P.groups.filter(g=>!g.count).length; out.push({tab:'groups',cls:emptyG?'warn':'ok',t:emptyG?'Check':'OK',m:emptyG?emptyG+' groups have no members':'Every group has members'});
@@ -2243,7 +2265,7 @@ const SCOPE_TXT='Scope: talk only about the groups, sites, roles and users of th
 const TOKEN_RE=/^[A-Za-z0-9_\-.]{30,400}$/;
 const newReq=()=>'r'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 async function sha256Hex(str){ const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(str)); return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join(''); }
-function explain(e){ const c=e&&e.code; return c==='claude_unavailable'||c==='no_session'?'Claude cannot be reached right now, so nothing was sent. Open the Claude Code session for this artifact, or use the terminal route.':c==='writers_only'?'Only editors of this artifact can message Claude.':c==='off'?'Messaging Claude is not offered in this view.':c==='consent_required'?'Allow this page to comment as you when asked, then try again.':'Could not complete: '+((e&&e.message)||c||e); }
+function explain(e){ const c=e&&e.code; return c==='claude_unavailable'||c==='no_session'?'Claude cannot be reached right now, so nothing was sent. Open the Claude Code session for this artifact, or use the terminal route.':c==='writers_only'?'Only editors of this artifact can message Claude.':c==='off'?'Messaging Claude is not offered in this view.':c==='consent_required'?'Allow this page to comment as you when asked, then try again.':c==='quota_exceeded'?'The page database is full (the message says which limit). For a plan this size use the terminal route.':'Could not complete: '+((e&&e.message)||c||e); }
 function canNote(){ const c=HAND.can; return !COMMENTS?'This view cannot message Claude. Use the terminal route below.':c==='writers_only'?'Only editors of this artifact can message Claude.':c==='no_session'?'No Claude session is listening for this artifact right now. Open its Claude Code session, or use the terminal route below.':c==='off'?'Messaging Claude is not offered in this view.':''; }
 async function initBridge(){
   try{ DB=await claude.use('db'); COMMENTS=await claude.use('comments'); }catch(e){}
@@ -2386,8 +2408,8 @@ async function checkPlan(btn){
     if(tok){ await putSecret(tok); if(el) el.value=''; }
     if(needPw()&&pw){ await putPw(pw); if(pwEl) pwEl.value=''; }
     for(const d of ['plan-result','approve','apply-result']) await DB.doc('handoff/'+d).delete();
-    const CH=120000, n=Math.max(1,Math.ceil(json.length/CH));
-    for(let i=0;i<n;i++) await DB.doc('handoff/plan-'+i).set({i,text:json.slice(i*CH,(i+1)*CH)});
+    const parts=chunkPlanText(json), n=parts.length; // 6 documents at a time: a 15000-user plan is about 70 of them
+    for(let i=0;i<n;i+=6) await Promise.all(parts.slice(i,i+6).map((text,k)=>DB.doc('handoff/plan-'+(i+k)).set({i:i+k,text})));
     for(let i=n;i<((HAND.planMeta&&HAND.planMeta.chunks)||0);i++) await DB.doc('handoff/plan-'+i).delete();
     const f=flatSites();
     await DB.doc('handoff/plan-meta').set({sha256:sha,chunks:n,stages:curStages(),reqId,savedAt:new Date().toISOString(),counts:{sites:f.length,groups:S.plan.groups.length,users:S.plan.users.length}});

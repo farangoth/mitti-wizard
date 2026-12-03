@@ -23,6 +23,10 @@ test('sites: a generic or legal word at the end of a place name is the same plac
   assert.equal(sim('Pottstown', 'Pottstown, PA'), 0, 'groups and roles are not affected');
 });
 
+test('gender and language pairs are one role (FR EN ES PT DE); a different role never matches', () => {
+  for (const [a, b] of [['Vendeur', 'Vendeuse'], ['Vendeuse', 'Vendedora'], ['Verkäuferin', 'Vendeur'], ['Salesperson', 'Vendedor'], ['Directeur', 'Directrice'], ['Technicienne', 'Technician'], ['Mécanicienne', 'Mechaniker'], ['Ouvrière', 'Operario'], ['Employée', 'Mitarbeiterin'], ['Gérant', 'Responsable'], ['Kassiererin', 'Caissière'], ['Enfermeira', 'Infirmière'], ['Responsable de magasin', 'Store Manager']]) assert.ok(sim(a, b) >= 0.72, a + ' ~ ' + b + ' = ' + sim(a, b));
+  for (const [a, b] of [['Vendeur', 'Directeur'], ['Ouvrier', 'Technicien'], ['Caissier', 'Comptable'], ['Employé', 'Responsable']]) assert.ok(sim(a, b) < 0.72, a + ' != ' + b + ' = ' + sim(a, b));
+});
 test('B9: one letter apart with both spellings common = two names, proposed and never merged by default; a rare typo still merges', () => {
   const c = cluster([{ v: 'Oak Hill', count: 12 }, { v: 'Oak Hall', count: 9 }, { v: 'Park Place', count: 6 }, { v: 'Mark Place', count: 5 }], 0.72);
   assert.equal(c.issues.length, 2); for (const i of c.issues) assert.ok(i.sim >= 0.72 && i.sim < 0.85, i.from + ' ' + i.sim);

@@ -7,6 +7,7 @@ Last review: (none yet)
 ## Open
 
 <!-- One line each: date | trigger | what the user had to do | proposed fix (instruction or code + test) -->
+2026-12-02 | Scale test, 15000 users | The plan is 6 MB (about 70 documents of 90000 characters). The total size cap of the page database is not documented | find the cap with a real run; if it is hit, the page already says "use the terminal route"
 2026-12-02 | Code review (B10) | A range such as "2-3" in a call is read as 23 sites, so the ledger raises a false conflict | read "a-b" as a range in `lgNum`, then test it
 2026-12-02 | Code review (B11) | "Unpaid" and "Not full" map to the Full (paid) seat | match whole words only in `seatFromText`
 2026-12-02 | Code review (B12-B17) | CSV edge cases (title row before the header, BOM, `;` separator), empty level array, paths deeper than 5 levels, formula characters in exported CSV, 8000-structure read cap without a message | one test per case in `readFile`, `levelKinds`, `csv()` and the account read; log a message at the cap
@@ -16,3 +17,6 @@ Last review: (none yet)
 ## Done
 
 <!-- Moved here after review, with the commit. Never deleted. -->
+2026-12-02 | Walk-through, fictional French retail file | "Responsable de magasin" (a job title) is flagged red as a site-based group because every site is named "Magasin ...". The generic-word list is English only | add FR/ES/PT/DE generic place words (magasin, tienda, almacen, entrepot, usine, agence, sucursal, loja, lager, werk, nord, norte, ...) to `GENERIC_SITE_TOKENS`, with a test. Needs your OK | DONE 2026-12-03 (FR/EN/ES/PT/DE place words, gender pairs, kept numbers pass the Sites check; tests in matcher.test.mjs and page-fixes.e2e.cjs)
+2026-12-02 | Walk-through | "Vendeur" and "Vendeuse", "Directeur" and "Directrice" stay two groups (masculine and feminine forms are not matched) | add the common FR/ES/PT gender pairs to `NM_LEX` as proposals (never automatic), with a test | DONE 2026-12-03 (FR/EN/ES/PT/DE place words, gender pairs, kept numbers pass the Sites check; tests in matcher.test.mjs and page-fixes.e2e.cjs)
+2026-12-02 | Walk-through | "Store 1042 Marseille" keeps its number (B3) but the Sites tab check then asks you to fix "ID-like text", so you must rename by hand | decide: let a store number of 4+ digits pass the tab check when it follows a site word, or keep asking | DONE 2026-12-03 (FR/EN/ES/PT/DE place words, gender pairs, kept numbers pass the Sites check; tests in matcher.test.mjs and page-fixes.e2e.cjs)
