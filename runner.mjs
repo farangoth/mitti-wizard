@@ -806,7 +806,7 @@ async function main() {
     for (const f of fieldDefs) {
       if (f.existing) continue;
       const opts = f.type === 'FIELD_VALUE_TYPE_SELECT' ? (f.options || []).map((label, i) => ({ label, order: i })) : undefined;
-      const r = await api('POST', '/users/v1/fields', clean({ data_type: f.type, name: f.name, description: '', settings: { show_on_profile: true, allow_self_update: false }, select_options: opts }));
+      const r = await api('POST', '/users/v1/fields', clean({ data_type: f.type, name: f.name, description: '', settings: { show_on_profile: !f.hidden, allow_self_update: false }, select_options: opts }));
       if (r.status !== 200 || !r.json?.field?.id) { addErr(`user field ${f.name}`, r.status, apiMsg(r)); continue; }
       f.existing = r.json.field; report.fields.created++;
     }

@@ -145,6 +145,8 @@ Mitti's ladder is country, state, region, area, location (level 1 to 5); an acco
 
 ## Not verified
 
+- User fields hidden on the profile: the runner sends `settings.show_on_profile: false` for a sensitive column (date of birth, ID, salary, ...). The mock accepts it; the real API has not been checked. Run one field in the test organisation and read it back before relying on it.
+
 - Bulk jobs, everything except the shapes in the docs: executing a validated job (validate then execute on the same job) is not used; whether the job results carry the user ids (assumed from the shared response type with the synchronous upsert, needed for role assignment and fields); the largest `limit` accepted when paging results (500 is used, with a fallback to the default); how the job reports per-user seat purchases; how long a 15,000-user job takes at Mitti. Mock only, not run against the real API.
 Role assignment (`/structures/v1/roles/{id}/members`), email-less user write, upsert job endpoints, and a live rejection of a move that breaks a level rule (tested on the mock only).
 

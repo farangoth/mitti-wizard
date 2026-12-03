@@ -27,7 +27,7 @@ async function browser_dark(b,STUB,DIR,ACCOUNT,plan){ const c=await b.newContext
  ok(st['Region North > Area A > Depot 1']==='exists'&&st['Region South']==='exists','untouched sites are "in account"');
  ok(st['Region North > Area A > Depot 9']==='new'&&st['Spain']==='new'&&st['Spain > Madrid']==='new','sites the plan adds are "new"');
  const tabs=await p.evaluate(()=>[...document.querySelectorAll('.tabs button')].map(b=>b.textContent));
- ok(tabs[0]==='Sites (12)'&&tabs[1]==='Groups (4)'&&tabs[2]==='Roles (4)','tab counts include the account: '+tabs.join(' | '));
+ ok(/^Sites\s*(✓)?7 existing · 3 new · 2 modified$/.test(tabs[0])&&/^Groups\s*(✓)?2 existing · 1 new · 1 modified$/.test(tabs[1])&&/^Roles\s*(✓)?3 existing · 1 new/.test(tabs[2]),'tab chips show existing, new and modified: '+tabs.join(' | '));
  // chips and legend on screen
  const txt=await p.evaluate(()=>document.body.innerText);
  ok(/in account/.test(txt)&&/modified/.test(txt)&&/\bnew\b/.test(txt),'chips "in account", "modified", "new" are shown');
@@ -52,8 +52,10 @@ async function browser_dark(b,STUB,DIR,ACCOUNT,plan){ const c=await b.newContext
  const ro=await p.evaluate(()=>{const c=[...document.querySelectorAll('.hcard')].find(x=>x.querySelector('.hc-name').textContent==='Depot 1');return c?{ro:c.classList.contains('ro'),drag:c.getAttribute('draggable'),act:c.getAttribute('data-act')}:null;});
  ok(ro&&ro.ro&&(!ro.drag||ro.drag==='true'||ro.drag==='false')&&(!ro.act||ro.act==='sinfo'),'account-only cards cannot be edited (they open the details pane; levels 2-4 can be dragged to plan a move): '+JSON.stringify(ro));
  ok(await p.evaluate(()=>{const c=[...document.querySelectorAll('.hcard')].find(x=>/Spain/.test(x.querySelector('.hc-name').textContent));return c&&c.getAttribute('draggable')==='true';}),'plan cards stay editable and draggable');
- // descriptions
+ // descriptions: written on a button, never by themselves
  await p.waitForTimeout(500);
+ ok(await p.evaluate(()=>window.__prompts.length===0&&!!document.querySelector('[data-act=descwrite]')),'no automatic call: a "Write descriptions with Claude" button is offered');
+ await p.evaluate(()=>{ document.querySelector('[data-act=descwrite]').click(); }); await p.waitForTimeout(700);
  const d=await p.evaluate(()=>({ai:[...document.querySelectorAll('.hc-desc.ai')].length,real:[...document.querySelectorAll('.hc-desc:not(.ai)')].map(e=>e.textContent),prompts:window.__prompts.length}));
  ok(d.ai>=8,'Claude descriptions appear on cards ('+d.ai+')');
  ok(d.real.includes('Northern distribution area'),'a description that exists in Mitti is shown as is, not replaced');
@@ -104,7 +106,7 @@ async function browser_dark(b,STUB,DIR,ACCOUNT,plan){ const c=await b.newContext
  ok(/1 level mixes site types/.test(lc2.replace(/\n/g,' '))&&/Level 3 · Area: depots mixed/.test(lc2.replace(/\n/g,' '))&&/Depot 9/.test(lc2)&&/Level 2 · Country: regions one type/.test(lc2.replace(/\n/g,' ')),'Claude\'s level check shows one type vs mixed per level, with the outliers');
  ok(await p.evaluate(()=>S.claudeNotes.some(n=>/Level 3 \(Area\) mixes types of site/.test(n))&&checks().some(c=>/Levels?\b.*\b3\b.*mix more than one type/.test(c.m))),'a mixed level also shows in the Claude notes and the Review checks');
  // groups tab
- await p.evaluate(()=>{S.tab='groups';render();}); await p.waitForTimeout(400);
+ await p.evaluate(()=>{S.tab='groups';S.gFilter='all';render();}); await p.waitForTimeout(400);
  const g=await p.evaluate(()=>({rows:document.querySelector('.tbl').querySelectorAll('tbody tr').length,inputs:document.querySelector('.tbl').querySelectorAll('tbody input[data-f=name]').length,chips:[...document.querySelectorAll('tbody .pill')].map(e=>e.textContent),txt:document.querySelector('.tbl').innerText}));
  ok(g.rows===4&&g.inputs===2,'groups tab: 4 groups (2 plan + 2 account-only), only the plan ones editable');
  ok(g.chips.includes('modified')&&g.chips.includes('new')&&g.chips.filter(c=>c==='in account').length===2,'groups chips: '+g.chips.join(', '));

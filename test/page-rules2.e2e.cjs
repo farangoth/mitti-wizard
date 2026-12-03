@@ -98,7 +98,7 @@ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'rules2-')); fs.writeFileSync(pat
  ok(await p.evaluate(()=>document.querySelector('[data-act=infer]').disabled&&document.querySelector('[data-act=infercode]').disabled&&/Check or skip steps 1 to 3/.test(document.querySelector('[data-act=infercode]').title)),'both buttons wait for steps 1 to 3 (Context and Account can be skipped)');
  // steps 5 to 7 stay greyed out until steps 1 to 4 are checked
  const lk=await p.evaluate(()=>{ S.skipped={}; S.cleanOk=false; S.step=0; render(); const l1=[...document.querySelectorAll('.steps button')].map(b=>b.disabled);
-   S.skipped={0:true,1:true}; S.sheets=S.sheets.length?S.sheets:[{file:'f',name:'s',headers:['Email'],rows:[['a@x.com']]}]; S.cleanOk=false; render(); const l2=[...document.querySelectorAll('.steps button')].map(b=>b.disabled);
+   S.skipped={0:true,1:true}; S.sheets=S.sheets.length?S.sheets:[{file:'f',name:'s',headers:['Email'],rows:[['a@x.com']]}]; S.cleanOk=false; S.issues=[{id:'w',type:'nosite',sev:'warn',note:'left'}]; render(); const l2=[...document.querySelectorAll('.steps button')].map(b=>b.disabled);
    S.cleanOk=true; render(); const l3=[...document.querySelectorAll('.steps button')].map(b=>b.disabled); return {l1,l2,l3}; });
  ok(JSON.stringify(lk.l1)==='[false,false,false,false,true,true,true]','steps 5, 6 and 7 are greyed out at the start: '+JSON.stringify(lk.l1));
  ok(JSON.stringify(lk.l2)==='[false,false,false,false,true,true,true]','still greyed out while the data is not confirmed as clean (even with 1 and 2 skipped)');

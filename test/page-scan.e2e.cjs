@@ -35,15 +35,12 @@ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'scan-')); fs.writeFileSync(path.
    S.sheets=[{file:'g.xlsx',name:'Export',headers:H,rows}]; S.ctx.sel=null; S.groupRuleOff=false; S.topSiteOff=false; S.overrides={}; S.reviewed={};
    S.mapping=profileSheets(); buildPlan(); S.step=3; S.cleanOk=false; render();
  });
- const cats=await p.evaluate(()=>[...document.querySelectorAll('.card.ask[data-cat]')].map(c=>c.dataset.cat+': '+[...c.querySelectorAll('tbody tr')].map(r=>r.innerText.replace(/\s+/g,' ').trim()).join(' | ')));
+ const cats=await p.evaluate(()=>[...document.querySelectorAll('div.card[data-cat]')].map(c=>c.dataset.cat+': '+[...c.querySelectorAll('tbody tr')].map(r=>r.innerText.replace(/\s+/g,' ').trim()).join(' | ')));
  ok(cats.length===1&&/Sales Ops/.test(cats[0])&&/Mantenimiento/.test(cats[0])&&!/Managers/.test(cats[0]),'proposals: Sales Ops~Sales Operations and Mantenimiento~Maintenance, never Sales Managers: '+JSON.stringify(cats));
- ok(await p.evaluate(()=>/waiting for your decision/.test(document.body.innerText)&&!!document.querySelector('[data-act=jumpask]')),'the footer says a category is waiting and offers one click to reach it');
- await p.evaluate(()=>{ window.scrollTo(0,0); }); await p.click('[data-act=jumpask]'); await p.waitForTimeout(700);
- ok(await p.evaluate(()=>{ const c=document.querySelector('.card.ask[data-cat]'); const r=c.getBoundingClientRect(); return r.top<window.innerHeight&&r.bottom>0; }),'one click brings the first waiting category into view');
+ ok(await p.evaluate(()=>!/waiting for your decision/.test(document.body.innerText)&&!document.querySelector('[data-act=jumpask]')&&cleanReady()),'a possible match never blocks: no footer, the step is accepted');
  await p.evaluate(()=>document.querySelector('[data-act=catall][data-v="1"]').click()); await p.waitForTimeout(300);
  const after=await p.evaluate(()=>{ const d=document.querySelector('details.card[data-cat]'); return d?{open:d.open,head:d.querySelector('summary').innerText.replace(/\s+/g,' ')}:null; });
  ok(after&&!after.open&&/decided: merged all/.test(after.head),'after the decision the category collapses and its header says what was decided: '+JSON.stringify(after));
- ok(await p.evaluate(()=>!document.querySelector('[data-act=jumpask]')),'the footer button goes away when nothing is waiting');
  ok(errs.length===0,'no page errors '+errs.join(' | '));
  await b.close(); console.log(fails?fails+' FAILED':'ALL PASSED'); process.exit(fails?1:0);
 })();
