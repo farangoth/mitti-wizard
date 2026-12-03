@@ -36,9 +36,9 @@ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'infer-')); fs.writeFileSync(path
  ok(r.users.length===2&&r.users.some(u=>u.email==='e1'&&u.emailless&&u.sharedMail==='team@acme.com')&&r.users.some(u=>u.email==='solo@acme.com'),'one person on two rows is not a shared mailbox; the shared one uses the ID: '+JSON.stringify(r.users.map(u=>u.email)));
  ok(r.notes.some(x=>/^sharedemail\|bad\|Left out: shares a mailbox and has no employee ID.*Bob Ray/.test(x)),'the person with no ID is left out and named: '+r.notes.filter(x=>/sharedemail/.test(x)).join(' / '));
  // 6. seat words are whole words: "Unpaid" is free, "Not full" is never paid, "Reviewer" and "Fulltime" are not seats
- const seats=await p.evaluate(()=>['Full','Premium seat','Pro','Unpaid','Not full','non-paid','Fulltime','Reviewer','Lighting','Lite','Guest','Viewer','Free',''].map(x=>seatFromText(x)));
+ const seats=await p.evaluate(()=>['Full','Premium seat','Pro','Unpaid','Not full','non-paid','Fulltime','Reviewer','Lighting','Lite','Guest','Viewer','Free','','Full-time','Part time'].map(x=>seatFromText(x)));
  const P='SUBSCRIPTION_SEAT_TYPE_PREMIUM', C='SUBSCRIPTION_SEAT_TYPE_COLLABORATOR', L='SUBSCRIPTION_SEAT_TYPE_LITE';
- ok(JSON.stringify(seats)===JSON.stringify([P,P,P,C,null,C,null,null,null,L,C,C,C,null]),'seat words: whole words only, a negated paid word is never paid: '+JSON.stringify(seats));
+ ok(JSON.stringify(seats)===JSON.stringify([P,P,P,C,null,C,null,null,null,L,C,C,C,null,null,null]),'seat words: whole words only, a negated paid word is never paid: '+JSON.stringify(seats));
  // 7. an incomplete account read switches the Write button off (a partial read makes existing items look new)
  const gateHtml=await p.evaluate(()=>{ S.api.token='t'; S.confirm=true; S.busy=''; S.psBySeat={PREMIUM:'ps1',LITE:'ps1',COLLABORATOR:'ps1'}; S.psEmailless='ps1'; S.account={sites:[],groups:[],users:[],permissionSets:[],truncated:[]}; const full=apiRoute();
    S.account.truncated=['sites']; const cut=apiRoute(); S.account.truncated=[]; S.account.usersError=403; const noUsers=apiRoute(); return {full,cut,noUsers}; });
@@ -46,6 +46,14 @@ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'infer-')); fs.writeFileSync(path
  ok(typeof gateHtml.full==='string'&&/Write to the account/.test(gateHtml.full)&&!/read is incomplete/.test(gateHtml.full)&&!wDisabled(gateHtml.full),'a complete read leaves Write available');
  ok(/read is incomplete/.test(gateHtml.cut)&&/sites/.test(gateHtml.cut)&&wDisabled(gateHtml.cut),'a truncated read says so and disables Write');
  ok(/read is incomplete/.test(gateHtml.noUsers)&&/user list/.test(gateHtml.noUsers)&&wDisabled(gateHtml.noUsers),'a failed user list says so and disables Write');
+ // 8. P1 counts in call notes, P2 CSV separator, P5 empty level, P6 CSV formula guard
+ const misc=await p.evaluate(()=>({ n:['40','2-3 sites','10-12','2 to 3','1,200 users','2.000.000','15 000','2.5','about nothing',''].map(x=>lgNum(x)),
+   sep:[guessSep('Acme export 2026\nEmail;First;Last\na@x.com;A;B\nb@x.com;B;C'),guessSep('"Last, First";Email;Site\n"Lee, Ann";a@x.com;Leeds'),guessSep('Email,First,Last\na@x.com,A,B'),guessSep('Email\tFirst\na@x.com\tA'),guessSep('x')],
+   lk:levelKinds({1:[],2:['Leeds','Hull']}).map(x=>x.level), csv:csv([['=1+1','+44 20','-5','@x','ok','a,b','line\r\nbreak']]) }));
+ ok(JSON.stringify(misc.n)===JSON.stringify([40,3,11,3,1200,2000000,15000,2.5,0,0]),'counts: ranges use the middle, thousand separators are read: '+JSON.stringify(misc.n));
+ ok(JSON.stringify(misc.sep)===JSON.stringify([';',';',',','\t',',']),'CSV separator: a title row or a quoted first cell does not decide: '+JSON.stringify(misc.sep));
+ ok(JSON.stringify(misc.lk)===JSON.stringify([2]),'an empty level is skipped, not an error: '+JSON.stringify(misc.lk));
+ ok(misc.csv==="'=1+1,'+44 20,'-5,'@x,ok,\"a,b\",\"line\r\nbreak\"",'exported CSV: a leading = + - @ is neutralised, \\r is quoted: '+JSON.stringify(misc.csv));
  ok(errs.length===0,'no page errors '+errs.join(' | '));
  await b.close(); console.log(fails?fails+' FAILED':'ALL PASSED'); process.exit(fails?1:0);
 })();

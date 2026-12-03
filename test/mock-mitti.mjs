@@ -223,6 +223,7 @@ export function startMock(opts = {}) {
         if (!body.validate_only) write();
         if (body.users.length > 10) return send(400, { message: 'max 10 users' });
         const { items, premiumNew } = processUsers(body.users, !!body.validate_only);
+        if (o.dropLastResult && !body.validate_only) items.pop(); // opts.dropLastResult: a response with one result fewer than users sent
         const required = Math.max(0, premiumNew - o.freeSeats);
         if (o.seatInfoMode) return send(200, { users: items });
         return send(200, { users: items, seat_usage: { used: [], required: required ? [{ key: 'SUBSCRIPTION_SEAT_TYPE_PREMIUM', value: required }] : [] } });

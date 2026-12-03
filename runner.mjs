@@ -338,6 +338,7 @@ function build(acct) {
     const found = byName.get(uk);
     row.state = found ? 'exists' : 'new';
     row.id = found?.id || '';
+    row.apiUsername = found?.username || ''; // the account's own username: an existing user is addressed by it, never by the plan's spelling or email
     if (row.emailless || !username.includes('@')) { row.noEmail = true; warnings.push(`User "${username}" has no email: gets the default password from MITTI_EMAILLESS_PASSWORD (shared by all email-less users).`); }
     if (!found) {
       if ((row.emailless || !username.includes('@')) && STAGES.has('users') && EMAILLESS_PW && [/[A-Z]/, /[a-z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((re) => re.test(EMAILLESS_PW)).length < 3 && !pwWarned++) prob('MITTI_EMAILLESS_PASSWORD is too weak: it needs at least 3 of uppercase, lowercase, number, symbol (the API rejects it otherwise).');
@@ -393,6 +394,8 @@ function handleResults(batch, items, validateOnly, seat, received = items.length
   const out = [];
   batch.forEach((u, i) => {
     const it = items[i] || {};
+    const missing = !items[i]; // no result for this user: never a silent success (a rerun would skip them for good)
+    if (missing) addErr(`user ${u.label}`, 200, 'no result returned for this user', 'REASON_NO_RESULT');
     const errs = (it.errors || []).filter((e) => /ERROR|FATAL/.test(e.level || ''));
     if (validateOnly) for (const e of it.errors || []) if (e.reason === 'REASON_SEAT_LIMIT_REACHED') seatFlags.push({ user: u.label, seat: e.value_hint || u.body.seat_type || '', level: e.level || '', message: e.message || '' });
     const real = [];
@@ -406,7 +409,7 @@ function handleResults(batch, items, validateOnly, seat, received = items.length
       const got = it.user[k]?.add?.length ?? 0;
       if (u.expect[k] && got < u.expect[k]) report.warnings.push(`user ${u.label}: sent ${u.expect[k]} ${k} but the response lists ${got}. They may not have been applied (or the user was already a member). Check in the web app.`);
     }
-    out.push({ label: u.label, id: it.user?.id || '', op: typeof it.operation === 'object' ? it.operation?.action || '' : it.operation || '', ok: !real.length }); // real API: operation is { action: 'ACTION_...', status }
+    out.push({ label: u.label, id: it.user?.id || '', op: typeof it.operation === 'object' ? it.operation?.action || '' : it.operation || '', ok: !real.length && !missing }); // real API: operation is { action: 'ACTION_...', status }
   });
   return { out, seat };
 }
@@ -429,10 +432,14 @@ async function upsertJob(batch, validateOnly) {
   const where = `users ${batch[0].label}..${batch[batch.length - 1].label}`;
   const fp = createHash('sha256').update(JSON.stringify(batch.map((u) => u.body))).digest('hex').slice(0, 16); // same content => resume; changed content => new job
   let rec = state.jobs[kind];
-  if (!rec || rec.fp !== fp) rec = state.jobs[kind] = { fp, id: '', added: 0, started: false };
+  // A job that was started may still be running at Mitti: resume it whatever the batch looks like now (a rerun re-reads the account, so the content can differ),
+  // never submit a second one and lose the first id. People missing from its results get "no result" and are picked up by the next run.
+  // A job that was never started holds only uploaded users and is harmless: a changed batch starts a new one.
+  if (rec && rec.id && rec.started && rec.fp !== fp) log(`  resuming bulk job ${rec.id} (already started; the plan content changed since, people it did not cover are picked up by the next run)`);
+  else if (!rec || rec.fp !== fp) rec = state.jobs[kind] = { fp, id: '', added: 0, started: false };
   else if (rec.id) log(`  resuming bulk job ${rec.id} (${rec.started ? 'already started' : rec.added + ' users added so far'}) instead of submitting again`);
   // 1) add the users, 2000 per call; the job_id comes back from the first call
-  for (let from = rec.added; from < batch.length; from += BULK_CHUNK) {
+  for (let from = rec.started ? batch.length : rec.added; from < batch.length; from += BULK_CHUNK) {
     const part = batch.slice(from, from + BULK_CHUNK);
     await pace('jobinit', 180);
     const r = await api('POST', '/users/v1/users/upsert/jobs', { ...(rec.id ? { job_id: rec.id } : {}), users: part.map((u) => ({ user: u.body })) });
@@ -657,7 +664,7 @@ async function main() {
     if (!def?.roleId) manual.push([rn, u.username, u.siteKeys.map((k) => b.sites.find((s) => s.key === k).path.join(' > ')).join('; ')]);
   }
   if (manual.length) {
-    const csvc = (v) => (/[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v);
+    const csvc = (v) => { v = String(v ?? ''); if (/^[=+\-@\t\r]/.test(v)) v = "'" + v; return /[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }; // a leading = + - @ would run as a formula in Excel
     writeFileSync(args['manual-csv'], ['role,username,sites', ...manual.map((r) => r.map(csvc).join(','))].join('\n') + '\n');
     log(`  ${manual.length} role assignment(s) have no roleId: written to ${args['manual-csv']} for manual work in the web app.`);
   }
@@ -774,7 +781,7 @@ async function main() {
     if (sIds.some((x) => !x) || gIds.some((x) => !x)) { addErr(`user ${u.username}`, 0, 'a site or group reference could not be resolved to an ID (its creation failed). User skipped.'); continue; }
     let body;
     if (u.state === 'new') body = clean({ username: u.username, first_name: u.first, last_name: u.last, seat_type: u.seat, permission_set: { id: u.ps.id }, status: 'USER_ACTIVE_STATUS_ACTIVE', timezone: u.timezone, password: u.noEmail ? EMAILLESS_PW : '' });
-    else { if (!sIds.length && !gIds.length) continue; body = { username: u.username }; }
+    else { if (!sIds.length && !gIds.length) continue; body = { username: u.apiUsername || u.username }; }
     // Verified against the real API: the request field is `add` (NOT `add_references`, which is silently ignored).
     if (gIds.length) body.groups = { add: gIds.map((id) => ({ id })) };
     if (sIds.length) body.sites = { add: sIds.map((id) => ({ id })) };

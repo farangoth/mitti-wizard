@@ -2,19 +2,18 @@
 
 Private to Clément. Claude adds a line when a trigger happens. Clément reviews once a week; nothing here is changed or built without his approval. Lines are never deleted: they move from **Open** to **Done**.
 
-**Last review:** 2026-12-03 (ranking below). Approved that day: B11, doc fixes, the e2e runner, a read-only code review, then fixes for D1, S1, P7, P8 (see Done) and logging the other findings (see Open).
+**Last review:** 2026-12-03 (ranking below). Approved that day: B11, doc fixes, the e2e runner, a read-only code review, then fixes for D1, S1, P7, P8, and later D2, D3, D5 and the P-series (see Done), and logging the other findings (see Open).
 
 ## Next steps, ranked (review of 2026-12-03)
 
 | # | What | Who decides | Cost for the user |
 |---|---|---|---|
-| 1 | Medium findings D2, D3, D5 (silent wrong writes in the runner), then S2-S4, D6-D10 | Code plus tests | None |
-| 2 | P1 (range "2-3" read as 23), P2 (CSV separator guess), P6 (CSV formula guard), P3, P4, P5 | Code plus tests | None |
-| 3 | Real test of bulk jobs in the Mitti test organisation (token via the bridge, validate-only first). Unverified: validate-then-execute, user IDs in results, seat usage, page limits | Needs you and a free test-org window | Your time |
-| 4 | B4: require a clean dry run before the in-page Write (now less urgent: Write is blocked on an incomplete read) | Your call | One click (Check) |
-| 5 | Untested functions (see Open) | Code plus tests | None |
+| 1 | Remaining low findings: S3 (approval expiry), S4 (roleId check), D4, D6-D10 | Code plus tests | None |
+| 2 | Real test of bulk jobs in the Mitti test organisation (token via the bridge, validate-only first). Unverified: validate-then-execute, user IDs in results, seat usage, page limits | Needs you and a free test-org window | Your time |
+| 3 | B4: require a clean dry run before the in-page Write (less urgent: Write is blocked on an incomplete read) | Your call | One click (Check) |
+| 4 | Untested functions (see Open) | Code plus tests | None |
 
-Suggested order: 1, 2, 5; 3 when a test-org window is free; 4 is your call.
+Suggested order: 1, 4; 2 when a test-org window is free; 3 is your call.
 
 ## Open
 
@@ -24,8 +23,6 @@ Ordered by area. "Needs OK" means it changes what you see or click, so it waits 
 
 | Date | Trigger | What the user had to do | Proposed fix | Needs OK |
 |---|---|---|---|---|
-| 2026-12-02 | Code review (B10, P1) | A range such as "2-3" in a call is read as 23 sites, so the ledger raises a false conflict | Read "a-b" as a range in `lgNum`, then test it | No |
-| 2026-12-02 | Code review (B12-B17, P2, P5, P6) | CSV edge cases (title row before the header, BOM, `;` separator), empty level array, paths deeper than 5 levels, formula characters in exported CSV, 8000-structure read cap without a message | One test per case in `readFile`, `levelKinds`, `csv()` and the account read; log a message at the cap | No |
 | 2026-12-03 | Real customer files | 86 departments, 79 appear under one site only, header says "Site (Level 1)": nothing is offered | Offer department as sub-site when 80%+ of values sit under one site (a choice, never default). Test. *Marked "not built, by decision" in `docs/inference-rules.md`* | Yes |
 | 2026-12-03 | Real customer files | 2 in 3 emails are personal (gmail, hotmail...) and nothing tells the COM | One scan line with the count, no change to the plan. Test. *Marked "not built, by decision" in `docs/inference-rules.md`* | No |
 | 2026-12-03 | Real customer file (remap export) | Region and Country are filled on different rows, and two site columns hold the old and the new name of the same site, so both are stacked as levels | Detect columns never filled on the same row, and columns that share most of their values, and ask whether they are alternatives | Yes |
@@ -43,9 +40,6 @@ Ordered by area. "Needs OK" means it changes what you see or click, so it waits 
 
 | Id | File | Finding | Proposed fix | Severity |
 |---|---|---|---|---|
-| D2 | `runner.mjs` (sync upsert) | A response shorter than the batch makes the missing users `ok`, so they are saved as done and skipped on resume | A missing item gives `ok:false`, as the jobs path does | Medium |
-| D3 | `runner.mjs` (job resume) | After a timeout, a rerun re-reads the account, the batch fingerprint changes, a second job is submitted and the first job's id is lost | Resume any unfinished job id whatever the fingerprint; never overwrite it | Medium |
-| D5 | `runner.mjs`, page `userBody` | An existing user is matched by username or email, but the upsert sends the plan's username. If they differ: a duplicate or a failed upsert | Send the account's username | Medium |
 | S2 | `bridge.mjs` | (Fixed with S1, see Done) | | |
 | S3 | `bridge.mjs` | An approval never expires, and the account is re-read at write time, so the write can differ from the dry run the human saw | Compare dry-run counts with the write-time diff, or add a maximum age | Low |
 | S4 | `runner.mjs` role assignment | The plan's `roleId` goes into a URL without a check (`../`). Host stays api.mitti.com | Check it against a UUID pattern | Low (plausible) |
@@ -55,16 +49,18 @@ Ordered by area. "Needs OK" means it changes what you see or click, so it waits 
 | D8 | `runner.mjs` | State is saved only after a whole site or group loop | Save after each created site or group | Low (plausible) |
 | D9 | `runner.mjs` | A thrown error (network) writes no report, so `apply-doc` has nothing to read | Write a partial report in a `finally` | Low |
 | D10 | page `mittiUpload` | The in-page upload keeps no state and does not re-read the account: sites created since the read get duplicated | Re-read before Write, or point to the terminal route | Low |
-| P2 | page `readFile` | The CSV separator is guessed from the first physical line: a title row without a separator, or a quoted first cell, picks the wrong one. A title row with a date in a second cell may be taken as the header | Count separators outside quotes on the first 10 non-empty lines | Medium |
-| P3 | page `readFile` | `XLSX.read` of a CSV without `raw:true` may turn "007" into 7 and "1E5" into 100000 | Read CSV cells as text. Check with SheetJS | Low (plausible) |
-| P5 | page `levelKinds` | An empty level array throws; no caller can produce one today | Guard against it | Low |
-| P6 | page `csv()`, `runner.mjs` `csvc` | No formula guard: a cell starting with `= + - @` is exported as is | Prefix with `'` and quote `\r` | Medium |
-| P4 | page `seatFromText` | "Full-time" still matches `full` in a column mapped as seat | Reject `full-?time` and `part-?time` | Low |
 
 ## Done
 
 | Date | Trigger | Problem | Result |
 |---|---|---|---|
+| 2026-12-03 | Code review (D2) | A sync response shorter than the batch marked the missing users as done, so a rerun skipped them for good | DONE 2026-12-03: a user with no result is an error and is not marked done. Test: `runner.test.mjs` (D2) |
+| 2026-12-03 | Code review (D3) | After a job timeout, a rerun whose batch had changed submitted a second job and lost the first job's id | DONE 2026-12-03: a started job is resumed whatever the batch; a job that was never started is replaced. Test: `bulk.test.mjs` (D3) replaces "a changed plan does not reuse an old job", which asserted the old behaviour |
+| 2026-12-03 | Code review (D5) | An existing user matched by email was sent to the upsert under the plan's spelling, so the API could create a duplicate | DONE 2026-12-03: the account's own username is used, in the runner and the in-page upload. Tests: `runner.test.mjs` (D5), `wizard-engine.test.mjs` (D5) |
+| 2026-12-03 | Code review (B10, P1) | A range such as "2-3" in a call was read as 23 sites, so the ledger raised a false conflict; "2.000.000" was ignored | DONE 2026-12-03: `lgNum` reads a range as its middle and thousand separators. Test: `page-inference.e2e.cjs` (8) |
+| 2026-12-02 | Code review (B12-B17, P2, P5, P6) | CSV edge cases, empty level array, formula characters in exported CSV, 8000-structure read cap without a message | DONE 2026-12-03: separator guessed from the first 10 lines outside quotes (`guessSep`); empty level skipped; exported CSV and the runner's manual list neutralise a leading `= + - @`; the read cap is reported (P7). BOM was never a bug. Paths deeper than 5 levels: the runner handles them, the page was not checked. Tests: `page-inference.e2e.cjs` (8), `runner.test.mjs` (P6) |
+| 2026-12-03 | Code review (P3) | CSV cells such as "007" or "1E5" might be turned into numbers | REFUTED 2026-12-03: with SheetJS 0.18.5 (the version the page loads) the page's formatted-text read keeps both. No change |
+| 2026-12-03 | Code review (P4) | "Full-time" in a seat column gave the paid seat | DONE 2026-12-03: full-time and part-time are ignored by `seatFromText`. Test: `page-inference.e2e.cjs` (6) |
 | 2026-12-03 | Code review (D1) | `removeold`: a person whose new write failed or was skipped still lost all their old site memberships, so they ended with no site access | DONE 2026-12-03: old memberships are removed only for people whose write succeeded; a line says how many were kept. Test: `runner.test.mjs` ("a person whose new write failed keeps the old site") |
 | 2026-12-03 | Code review (S1, S2) | The bridge approval was not tied to the plan file given to the runner (approval for plan A, `--plan B --confirm`), and missing fields on all three documents compared equal | DONE 2026-12-03: `check-approval` now needs `--plan <file>` and compares its sha256 with the approved plan; empty ids or hashes are refused. Runbook updated. Tests: `bridge.test.mjs`, `page-bridge.e2e.cjs` |
 | 2026-12-03 | Code review (P7, P8) | The in-page account read stopped silently at 8,000 sites or groups, 40,000 users, 100 permission sets, and a failed user list made everyone look new, so Write could duplicate items or change existing seats | DONE 2026-12-03: the read reports what it did not finish (`truncated`) and a failed user list; Write is off with a message pointing to the terminal route. Tests: `wizard-engine.test.mjs`, `page-inference.e2e.cjs` (7) |

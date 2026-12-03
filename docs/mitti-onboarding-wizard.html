@@ -239,7 +239,7 @@ async function mittiUpload(plan, api, log, opts){
   };
   const fail=(where,r)=>{ rep.errors.push({where,status:r.status,message:(r.json&&(r.json.message||JSON.stringify(r.json)))||'error'}); log('ERROR '+where+' -> '+r.status+' '+JSON.stringify(r.json||{}).slice(0,300)); };
   const userBody=(u,refs,ids)=>{
-    const o={username:u.email,first_name:u.first||undefined,last_name:u.last||undefined};
+    const o={username:(u.existing&&u.accountUsername)||u.email,first_name:u.first||undefined,last_name:u.last||undefined};
     if(!u.existing){ o.seat_type=u.seat; if(u.permissionSetId) o.permission_set={id:u.permissionSetId}; o.status='USER_ACTIVE_STATUS_ACTIVE'; if(u.timezone) o.timezone=u.timezone; if(u.emailless&&opts.emaillessPassword) o.password=opts.emaillessPassword; } // email-less users need a password (3 of: upper, lower, number, symbol)
     if(refs){
       const g=(u.groupKeys||[]).map(k=>ids[k]).filter(Boolean), s=(u.siteKeys||[]).map(k=>ids[k]).filter(Boolean);
@@ -540,9 +540,9 @@ function siteKind(name){ const k=normKey(String(name).replace(/^[A-Za-z]{2}\s*[-
 /* Per level: the dominant kind and the sites that do not fit it. A level of unknown places is "one type" (only Claude can tell a region from a city). */
 function levelKinds(levels){ // levels: {n:[names]} -> [{level,type,consistent,outliers,note}]
   const LBL={continent:'continents and macro-regions',country:'countries',team:'teams',place:'places'};
-  return Object.keys(levels).map(Number).sort((a,b)=>a-b).map(n=>{ const names=levels[n]; const by={}; names.forEach(x=>{ const k=siteKind(x); (by[k]=by[k]||[]).push(x); });
+  return Object.keys(levels).map(Number).sort((a,b)=>a-b).map(n=>{ const names=levels[n]; if(!names||!names.length) return null; const by={}; names.forEach(x=>{ const k=siteKind(x); (by[k]=by[k]||[]).push(x); });
     const top=Object.entries(by).sort((a,b)=>b[1].length-a[1].length)[0]; const share=top[1].length/names.length; const ok=names.length<2||share>=0.7;
-    return {level:n,type:LBL[top[0]],kind:top[0],consistent:ok,outliers:ok?[]:names.filter(x=>siteKind(x)!==top[0]).slice(0,8),note:ok?'':'This level mixes '+Object.keys(by).map(k=>LBL[k]).join(' and ')+'.'}; });
+    return {level:n,type:LBL[top[0]],kind:top[0],consistent:ok,outliers:ok?[]:names.filter(x=>siteKind(x)!==top[0]).slice(0,8),note:ok?'':'This level mixes '+Object.keys(by).map(k=>LBL[k]).join(' and ')+'.'}; }).filter(Boolean);
 }
 /* Country-code prefixes ("PL - Ruda"): the code is kept so the sites can be proposed under one country site. */
 const CC_NAME={AT:'Austria',AU:'Australia',BE:'Belgium',BR:'Brazil',CA:'Canada',CH:'Switzerland',CL:'Chile',CN:'China',CO:'Colombia',CZ:'Czechia',DE:'Germany',DK:'Denmark',EG:'Egypt',ES:'Spain',FI:'Finland',FR:'France',GB:'United Kingdom',UK:'United Kingdom',GR:'Greece',HU:'Hungary',ID:'Indonesia',IE:'Ireland',IL:'Israel',IN:'India',IT:'Italy',JP:'Japan',KR:'South Korea',MX:'Mexico',MY:'Malaysia',NL:'Netherlands',NO:'Norway',NZ:'New Zealand',PE:'Peru',PH:'Philippines',PL:'Poland',PT:'Portugal',RO:'Romania',RU:'Russia',SA:'Saudi Arabia',SE:'Sweden',SG:'Singapore',TH:'Thailand',TR:'Turkey',UA:'Ukraine',US:'United States',ZA:'South Africa',AE:'United Arab Emirates',AR:'Argentina',MA:'Morocco',TN:'Tunisia',QA:'Qatar',KW:'Kuwait',BG:'Bulgaria',HR:'Croatia',SK:'Slovakia',SI:'Slovenia',LT:'Lithuania',LV:'Latvia',EE:'Estonia',LU:'Luxembourg',IS:'Iceland',VN:'Vietnam',KE:'Kenya',NG:'Nigeria',PK:'Pakistan',BD:'Bangladesh'};
@@ -559,7 +559,11 @@ function roleHint(title){ const t=normKey(title); if(!t) return null;
 /* ---- Decision ledger: what the calls and notes said, checked against the file. Extraction is Claude; every check below is code. ---- */
 const LEDGER_TOPICS=['sites','groups','roles','users','migration','example'];
 const LEDGER_KINDS=['siteCount','groupCount','userCount','emailless','groupsFrom','migration','none']; // kinds code can check; "none" is a free-text decision
-const lgNum=(v)=>{ const n=Number(String(v).replace(/[^0-9.]/g,'')); return isFinite(n)&&n>0?n:0; };
+const lgNum=(v)=>{ // a count in a call note: "40", "2-3" (a range: the middle), "1,200" or "2.000.000" (thousand separators)
+  const s=String(v==null?'':v).replace(/\u00a0/g,' ');
+  const nums=[...s.matchAll(/\d{1,3}(?:[ .,]\d{3})+|\d+(?:[.,]\d+)?/g)].map(m=>{ const t=m[0]; return /^\d{1,3}(?:[ .,]\d{3})+$/.test(t)?Number(t.replace(/[ .,]/g,'')):Number(t.replace(',','.')); }).filter(x=>isFinite(x)&&x>0);
+  if(!nums.length) return 0;
+  return nums.length>1&&/\d\s*(?:-|–|—|to|à|a|bis)\s*\d/i.test(s)?Math.round((nums[0]+nums[1])/2):nums[0]; };
 const lgFar=(said,got,tol,min)=>said>0&&Math.abs(said-got)>=min&&Math.abs(said-got)/said>tol;
 /* rows: [{id,topic,kind,value,statement,status}]; f: facts about the built plan. Returns conflicts the user must settle: [{id,rowId,text}] */
 function ledgerChecks(rows,f){
@@ -736,13 +740,21 @@ function guessCol(h,vals){
   if(ne.length>=3&&distinct.length<=Math.max(2,ne.length*0.6)&&avg<=40&&share(/^[\d.,\s-]+$/)<0.5) return {as:'ignore',maybe:true};
   return {as:'ignore'};
 }
+/* The CSV separator: count each candidate outside quotes on the first 10 non-empty lines, take the count that most lines share (a title row or a quoted first cell does not decide). */
+function guessSep(txt){
+  const lines=String(txt).split(/\r?\n/).filter(l=>l.trim()).slice(0,10); let best=',',bw=0,bc=0;
+  for(const sep of [',',';','\t']){
+    const counts=lines.map(l=>{ let q=false,c=0; for(const ch of l){ if(ch==='"') q=!q; else if(ch===sep&&!q) c++; } return c; }).filter(c=>c>0);
+    if(!counts.length) continue; const freq={}; counts.forEach(c=>freq[c]=(freq[c]||0)+1);
+    const [cnt,w]=Object.entries(freq).sort((a,b)=>b[1]-a[1]||b[0]-a[0])[0]; if(w>bw||(w===bw&&+cnt>bc)){ best=sep; bw=w; bc=+cnt; }
+  }
+  return best;
+}
 async function readFile(file){
   const buf=await file.arrayBuffer(); let wb;
   if(/\.(csv|tsv|txt)$/i.test(file.name)||file.type==='text/csv'){
     let txt; try{ txt=new TextDecoder('utf-8',{fatal:true}).decode(buf); }catch(e){ txt=new TextDecoder('windows-1252').decode(buf); }
-    txt=txt.replace(/^﻿/,''); const first=txt.split(/\r?\n/)[0]||'';
-    const cnt={',':(first.match(/,/g)||[]).length,';':(first.match(/;/g)||[]).length,'\t':(first.match(/\t/g)||[]).length};
-    const FS=Object.keys(cnt).sort((x,y)=>cnt[y]-cnt[x])[0];
+    txt=txt.replace(/^﻿/,''); const FS=guessSep(txt);
     wb=XLSX.read(txt,{type:'string',cellDates:true,FS});
   } else wb=XLSX.read(buf,{type:'array',cellDates:true});
   return wb.SheetNames.map(name=>{
@@ -797,7 +809,7 @@ function roleHeuristic(name){
   return ['PERMISSION_TYPE_VIEW_USERS','PERMISSION_TYPE_VIEW_DOCUMENTS'];
 }
 function seatFromText(t){
-  const s=String(t||'').toLowerCase(); if(!s) return null;
+  const s=String(t||'').toLowerCase().replace(/\b(full|part)[- ]?time\b/g,' '); if(!s.trim()) return null; // "Full-time" is working hours, not a seat
   /* Whole words only ("Unpaid", "Fulltime", "Reviewer" are not seats), and a negated paid word never gives the paid seat. */
   if(/\b(un|non)-?(paid|full|premium)\b/.test(s)) return 'SUBSCRIPTION_SEAT_TYPE_COLLABORATOR';
   if(/\b(not|no|non)\s+(a\s+)?(full|premium|paid|standard|pro)\b/.test(s)) return null;
@@ -1124,7 +1136,7 @@ function annotateMigration(){
   for(const f of flatSites()){ f.n.existingId=null; f.n.status='new'; if(A){ const m=A.sites.find(s=>normKey(s.path.join(' > '))===normKey(f.key)); if(m){ f.n.existingId=m.id; f.n.status='exists'; } else { const l=A.sites.filter(s=>normKey(s.name)===normKey(f.n.name)); if(l.length===1&&f.depth===1&&l[0].path.length===1){ f.n.existingId=l[0].id; f.n.status='exists'; } else if(l.length) f.n.status='similar'; } } }
   for(const g of S.plan.groups){ g.existingId=null; g.status='new'; if(A){ const m=A.groups.find(x=>normKey(x.name)===normKey(g.name)); if(m){ g.existingId=m.id; g.status='exists'; } } }
   const em=new Map((A?A.users:[]).map(u=>[u.email,u]));
-  for(const u of S.plan.users){ const e=em.get(u.email)||em.get((u.email||'').toLowerCase()); u.existing=!!e; u.existingId=e?e.id:null; u.exGroups=e&&e.groups?e.groups:[]; u.exSites=e&&e.sites?e.sites:[]; }
+  for(const u of S.plan.users){ const e=em.get(u.email)||em.get((u.email||'').toLowerCase()); u.existing=!!e; u.existingId=e?e.id:null; u.exUsername=e?(e.username||''):''; u.exGroups=e&&e.groups?e.groups:[]; u.exSites=e&&e.sites?e.sites:[]; }
   for(const g of S.plan.groups) g.count=S.plan.users.filter(u=>u.groups.some(x=>normKey(x)===normKey(g.name))).length;
   for(const r of S.plan.roles){ r.mergedInto=''; const list=(A&&A.permissionSets)||[]; let best=null,bs=0; for(const x of list){ const sc=sim(r.name,x.name); if(sc>bs){ bs=sc; best=x; } } if(best&&bs>=0.72){ r.mergedInto=best.name; r.mergedId=best.id; } }
 }
@@ -1247,7 +1259,7 @@ function uploadPlan(){
   const users=S.plan.users.map(u=>{
     const siteKeys=u.sites.map(s=>'s:'+normKey(s));
     const roles=u.roles.map(rn=>{ const r=S.plan.roles.find(x=>normKey(x.name)===normKey(rn)); return {role:rn,roleId:(r&&S.roleIds[r.id])||'',siteKeys}; });
-    return {email:u.email,first:u.first,last:u.last,seat:u.seat,permissionSetId:(u.emailless?S.psEmailless:S.psBySeat[u.seat])||'',timezone:u.timezone||'',emailless:!!u.emailless,existing:!!u.existing,siteKeys,groupKeys:u.groups.map(g=>'g:'+normKey(g)),roles};
+    return {email:u.email,first:u.first,last:u.last,seat:u.seat,permissionSetId:(u.emailless?S.psEmailless:S.psBySeat[u.seat])||'',timezone:u.timezone||'',emailless:!!u.emailless,existing:!!u.existing,accountUsername:u.exUsername||'',siteKeys,groupKeys:u.groups.map(g=>'g:'+normKey(g)),roles};
   });
   return {sites,groups,users,typeIds:(S.account&&S.account.typeIds)||{},rootLabel:S.rootLabel||'',options:{sendEmail:S.sendEmail}};
 }
@@ -1259,7 +1271,7 @@ function makeScript(){
   return "#!/usr/bin/env node\n// Generated by the Mitti Onboarding Wizard. Needs Node 18+.\n// Usage: MITTI_TOKEN=xxxx node mitti-upload.mjs            (validate only, no writes)\n//        MITTI_TOKEN=xxxx node mitti-upload.mjs --confirm  (writes to the account)\nimport {writeFileSync} from 'node:fs';\nconst BASE="+JSON.stringify(S.api.base)+";\nconst PLAN="+JSON.stringify(uploadPlan())+";\n"+NODE_API+mittiUpload.toString()+"\n"+
   "const confirm=process.argv.includes('--confirm');\nmittiUpload(PLAN,api,console.log,{mode:confirm?'write':'validate',emaillessPassword:process.env.MITTI_EMAILLESS_PASSWORD||''}).then(r=>{const f=confirm?'mitti-upload-report.json':'mitti-validation-report.json';writeFileSync(f,JSON.stringify(r,null,1));console.log(JSON.stringify(r,null,2));console.log('Report saved to '+f+'. Import it in the wizard.');if(!confirm)console.log('Validation only. Re-run with --confirm to write.');}).catch(e=>{console.error(e);process.exit(1);});\n";
 }
-function csv(rows){ return rows.map(r=>r.map(v=>{ v=String(v==null?'':v); return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; }).join(',')).join('\n'); }
+function csv(rows){ return rows.map(r=>r.map(v=>{ v=String(v==null?'':v); if(/^[=+\-@\t\r]/.test(v)) v="'"+v; /* a leading = + - @ would run as a formula in Excel */ return /[",\r\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; }).join(',')).join('\n'); }
 async function save(filename,data){ if(!DOWNLOADS){ toast('Downloads are not available in this view'); return; } try{ await DOWNLOADS.save({filename,data}); }catch(e){ toast('Save cancelled'); } }
 function toast(m){ S.toast=m; const t=$('#toast'); if(t){ t.textContent=m; t.hidden=false; clearTimeout(S._tt); S._tt=setTimeout(()=>t.hidden=true,3500); } }
 

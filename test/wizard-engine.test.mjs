@@ -50,6 +50,15 @@ const plan = (over = {}) => ({
   typeIds: { site: 'uuid-site', group: 'uuid-group' }, rootLabel: 'country', options: { sendEmail: false }, ...over,
 });
 
+test('D5: the in-page upload addresses an existing user by the account\'s own username', async () => {
+  const m = await startMock({ token: TOKEN });
+  m.seedUser('jsmith', { email: 'j.smith@example.com' });
+  const p = plan({ sites: [], groups: [], users: [{ email: 'j.smith@example.com', accountUsername: 'jsmith', first: 'J', last: 'S', seat: 'SUBSCRIPTION_SEAT_TYPE_LITE', permissionSetId: 'ps-guest', timezone: '', emailless: false, existing: true, siteKeys: [], groupKeys: [], roles: [] }] });
+  const rep = await mittiUpload(p, apiFor(m.url), log, { mode: 'write' });
+  assert.deepEqual(rep.errors, []); assert.equal(m.db.users.length, 1, 'no second user'); assert.equal(rep.updated.users, 1);
+  await m.close();
+});
+
 test('mittiUpload: creates with type UUIDs and root label, references use add, operation object parsed', async () => {
   const m = await startMock({ token: TOKEN });
   const rep = await mittiUpload(plan(), apiFor(m.url), log, { mode: 'write' });
