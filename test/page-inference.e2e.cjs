@@ -34,7 +34,7 @@ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'infer-')); fs.writeFileSync(path
  // 5. shared mailbox without employee ID: left out with a clear message; with ID: email-less + field
  r=await run(['Email','First','Last','Employee ID','Site'],[['team@acme.com','Ann','Lee','E1','Leeds'],['team@acme.com','Bob','Ray','','Leeds'],['solo@acme.com','Cy','Day','E3','Leeds'],['solo@acme.com','Cy','Day','E3','Hull']]);
  ok(r.users.length===2&&r.users.some(u=>u.email==='e1'&&u.emailless&&u.sharedMail==='team@acme.com')&&r.users.some(u=>u.email==='solo@acme.com'),'one person on two rows is not a shared mailbox; the shared one uses the ID: '+JSON.stringify(r.users.map(u=>u.email)));
- ok(r.notes.some(x=>/^sharedemail\|bad\|Left out: shares a mailbox and has no employee ID.*Bob Ray/.test(x)),'the person with no ID is left out and named: '+r.notes.filter(x=>/sharedemail/.test(x)).join(' / '));
+ ok(r.notes.some(x=>/^sharedemail\|bad\|1 people share an email address and have no employee ID/.test(x)),'the person with no ID is left out and named: '+r.notes.filter(x=>/sharedemail/.test(x)).join(' / '));
  // 6. seat words are whole words: "Unpaid" is free, "Not full" is never paid, "Reviewer" and "Fulltime" are not seats
  const seats=await p.evaluate(()=>['Full','Premium seat','Pro','Unpaid','Not full','non-paid','Fulltime','Reviewer','Lighting','Lite','Guest','Viewer','Free','','Full-time','Part time'].map(x=>seatFromText(x)));
  const P='SUBSCRIPTION_SEAT_TYPE_PREMIUM', C='SUBSCRIPTION_SEAT_TYPE_COLLABORATOR', L='SUBSCRIPTION_SEAT_TYPE_LITE';

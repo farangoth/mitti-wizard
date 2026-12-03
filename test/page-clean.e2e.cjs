@@ -28,7 +28,7 @@ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'clean-')); fs.writeFileSync(path
  r=await run(['Email','First name','Last name','Employee ID','Site'],[['team@x.com','Ann','Lee','E1','Leeds'],['team@x.com','Bob','Ray','E2','Leeds'],['solo@x.com','Cy','Day','E3','Leeds']]);
  ok(r.users.length===3&&!r.users.some(u=>u.email==='team@x.com')&&r.users.filter(u=>u.emailless&&['e1','e2'].includes(u.email)).length===2,'nobody keeps the shared email: both log in with their employee ID: '+JSON.stringify(r.users.map(u=>u.email)));
  ok(await p.evaluate(()=>S.plan.users.filter(u=>u.sharedMail==='team@x.com').length===2&&fieldList().some(f=>f.name==='Shared mailbox'&&f.place==='user'&&f.values.e1==='team@x.com'&&f.values.e2==='team@x.com')),'the shared mailbox is kept as the user field "Shared mailbox"');
- ok(r.notes.some(n=>/^sharedemail\|warn\|One mailbox for several people: Ann Lee \(e1\) shares team@x\.com/.test(n)),'the page lists the shared mailbox: '+r.notes.filter(n=>/sharedemail/.test(n)).join(' / '));
+ ok(r.notes.some(n=>/^sharedemail\|warn\|Same email, several people: Ann Lee \(e1\) shares team@x\.com/.test(n)),'the page lists the shared mailbox: '+r.notes.filter(n=>/sharedemail/.test(n)).join(' / '));
  // same employee ID, different people; near-duplicate names on one site
  r=await run(['Email','First name','Last name','Employee ID','Site'],[['a@x.com','Marie','Dupont','E1','Leeds'],['b@x.com','Pierre','Martin','E1','Hull'],['c@x.com','Marie','Dupond','E9','Leeds'],['d@x.com','Zed','Quill','E8','Leeds']]);
  ok(r.notes.some(n=>/^dupid\|warn\|Same employee ID, different people: e1: Marie Dupont and Pierre Martin/.test(n)),'same ID, different people is flagged: '+r.notes.filter(n=>/dupid/.test(n)).join(' / '));

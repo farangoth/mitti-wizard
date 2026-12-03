@@ -125,7 +125,7 @@ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'rules2-')); fs.writeFileSync(pat
  await p.evaluate(()=>{ S.ctx.sel=null; render(); });
  ok(await p.evaluate(()=>document.getElementById('reqcard').classList.contains('ask')),'clearing the request puts it back to waiting');
  // groups above the limit: job titles are not turned into 750 groups unless asked
- const big=await p.evaluate(()=>{ const H=['Email','First name','Last name','Site','Department','Job title']; const rows=[]; for(let i=0;i<300;i++) rows.push(['p'+i+'@x.com','F'+i,'L'+i,'Leeds','Dept '+(i%5),'Title '+(i%100)+' Operator']);
+ const big=await p.evaluate(()=>{ const H=['Email','First name','Last name','Site','Department','Job title']; const rows=[]; for(let i=0;i<300;i++) rows.push(['p'+i+'@x.com','F'+i,'L'+i,'Leeds','Dept '+(i%5),'Title '+(i%100)+' Specialist']);
    S.sheets=[{file:'f.xlsx',name:'Export',headers:H,rows}]; S.account=null; S.ctx.sel=null; S.groupSource='both'; S.manyGroups={}; S.mapping=profileSheets(); buildPlan();
    const a={groups:S.plan.groups.length,names:S.plan.groups.map(g=>g.name).sort().join(),scan:S.scan.map(x=>x.id),jobsKept:S.plan.users[0].jobs.length,userGroups:S.plan.users[0].groups.length};
    S.manyGroups={titles:true}; buildPlan(); a.after=S.plan.groups.length; S.manyGroups={}; return a; });

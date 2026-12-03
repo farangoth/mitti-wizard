@@ -70,6 +70,7 @@ textarea{min-height:90px;resize:vertical}
 .btn.sm{padding:3px 8px;font-size:12px;border-radius:6px}
 .btn[disabled]{opacity:.45;cursor:not-allowed}
 .pill{display:inline-block;border-radius:99px;padding:1px 8px;font-size:11px;font-weight:600;background:var(--surface2);color:var(--muted);white-space:nowrap}
+.pill.clock{font-variant-numeric:tabular-nums;white-space:normal}.pill.clock::before{content:"⏱ "}
 .pill.ok{background:var(--ok-soft);color:var(--ok)} .pill.warn{background:var(--warn-soft);color:var(--warn)} .pill.bad{background:var(--bad-soft);color:var(--bad)} .pill.info{background:var(--info-soft);color:var(--accent)} .pill.new{background:var(--accent-soft);color:var(--accent)}
 .tabs{display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap}
 .tabs button{border:1px solid var(--line);background:var(--surface);border-radius:99px;padding:5px 12px;font-weight:600}
@@ -476,6 +477,14 @@ function nameRel(a,b){ // 'same' | 'typo' | 'translation' | 'abbrev' | null
     if(k<0) return null; left.splice(k,1); if(best!=='same'&&kind==='same') kind=best; else if(best!=='same'&&kind!==best) kind='translation'; }
   return kind;
 }
+/* A file site that is the first words of one existing site ("Atlas" -> "Atlas Coatings", "Bri-Stor" -> "Bri-Stor systems"). Looks at the highest level first. Unique there: merged automatically. Several: proposed, the biggest first. */
+function siteStartsWith(v,sites){
+  const tv=normKey(v).split(' ').filter(w=>w&&!NM_STOP.has(w)); if(!tv.length||tv.join('').length<3) return null;
+  const hits=(sites||[]).filter(x=>{ const tx=normKey(x.name).split(' ').filter(w=>w&&!NM_STOP.has(w)); return tx.length>tv.length&&tx.length<=tv.length+2&&tv.every((w,i)=>tx[i]===w); });
+  if(!hits.length) return null; const depth=(x)=>(x.path||[x.name]).length; const top=Math.min(...hits.map(depth)); const best=hits.filter(x=>depth(x)===top);
+  const names=[...new Set(best.map(x=>x.name))]; const pick=best.slice().sort((a,b)=>(b.members||0)-(a.members||0))[0];
+  return {name:pick.name,unique:names.length===1,alts:names};
+}
 function siteRel(a,b){ const r=nameRel(a,b); if(r) return r; const x=normKey(a),y=normKey(b); if(!x||!y||x===y) return null; const dx=dropEnd(x),dy=dropEnd(y); return (((dx===y&&dx!==x)||(dy===x&&dy!==y))&&Math.min(dx.length,dy.length)>=3)?'extra':null; } // sites only: "Pottstown PA" = "Pottstown"
 function sim(a,b){ const x=normKey(a),y=normKey(b); if(!x||!y) return 0; if(x===y) return 1; const r=nameRel(a,b); if(r) return r==='typo'?0.93:0.8; return 0; } // below 0.72 = never proposed, so an edit-distance-only score (at most 0.6) is not computed
 /* values: [{v,count}] -> {map:{raw:canonical}, issues:[{from,to,sim,kind}]} */
@@ -500,7 +509,7 @@ function cluster(values,thr,opts){
   for(const {v,count} of sorted){
     const k=normKey(v); let hit=null,hs=0;
     for(const c of canon){ if(c.key!==k&&confusable(c.v,v)) continue; let s=c.key===k?1:(k.length>=5&&c.key.length>=5?sim(c.v,v):0);
-      if(s===0.93&&count>=3&&count>=0.25*(c.count||1)) s=0.8; // one letter apart but both spellings are common (Oak Hill / Oak Hall): two real names, so proposed, not merged
+      if(s===0.93&&count>=2&&count>=0.15*(c.count||1)) s=0.8; // one letter apart but both spellings are common (Oak Hill / Oak Hall): two real names, so proposed, not merged
       if(opts&&opts.generic&&c.key!==k&&s<0.8){ const a=dropEnd(k),b=dropEnd(c.key); if(((a===c.key&&a!==k)||(b===k&&b!==c.key))&&Math.min(a.length,b.length)>=3) s=0.8; }
       if(s>hs){hs=s;hit=c;} }
     if(hit&&hs>=thr){ map[v]=hit.v; if(v!==hit.v) issues.push({from:v,to:hit.v,sim:hs,kind:hs===1?'duplicate':'near'}); }
@@ -550,6 +559,34 @@ const CC_NAME={AT:'Austria',AU:'Australia',BE:'Belgium',BR:'Brazil',CA:'Canada',
 const RH_ADMIN=/\b(administrator|administrateur|administratrice|administrador|system admin|platform admin|it admin|sysadmin)\b/;
 const RH_GUEST=/\b(guest|visitor|visiteur|contractor|subcontractor|sous traitant|prestataire|interim|temp|temporary|consultant|vendor|external|externe|invite|freelance)\b/;
 const RH_LEAD=/\b(director|directeur|directrice|owner|proprietaire|chief|manager|responsable|supervisor|superviseur|lead|chef|coordinator|coordinateur|coordinatrice|foreman|gerant|gerante|head of|jefe|gerente|leiter|teamleiter|direktor|diretor|gestor)\b/;
+/* Job titles -> classic group names. A title is stripped of level words (senior, junior, adjoint...) and matched, in FR/DE/ES/EN/PT,
+   to the role noun it contains. First match wins, role nouns before departments. No match: the title is kept as it is. */
+const JOB_CLASSES=[
+ ['Trainees',['trainee','stagiaire','apprenti','alternant','azubi','auszubild','praktikant','aprendiz','estagiar','apprentice','intern']],
+ ['Supervisors',['supervis','chef equipe','chef d equipe','chef de equipe','team lead','team leader','shift lead','shift leader','foreman','contremaitre','schichtleit','vorarbeiter','encargad','encarregad','capataz','teamleit','gruppenleit','lider de equipo','lider de equipa','chef de poste']],
+ ['Managers',['manager','responsable','directeur','directrice','director','gerente','gerant','leiter','gestor','direktor','head of','chef de service','jefe','chefe','gestionnaire']],
+ ['Engineers',['engineer','ingenieur','ingenier','ingeniero','engenheir']],
+ ['Technicians',['technician','technicien','techniker','tecnico','tecnica','tecnic','fitter','monteur','mecanicien','mechanic','mecanico','electrician','electricien','elektriker','eletricista','electricista']],
+ ['Operators',['operator','operateur','operatrice','bediener','operador','operario','operatore','maschinenbediener','opérateur']],
+ ['Drivers',['driver','chauffeur','conducteur','fahrer','conductor','motorista','camionneur']],
+ ['Inspectors',['inspector','inspecteur','controleur','pruefer','prufer','inspetor','auditor','auditeur','inspektor']],
+ ['Administrators',['administrator','administrateur','administrador','administrad']],
+ ['Assistants',['assistant','assistent','asistente','assistente','secretar','sekretar','secretaire']],
+ ['Warehouse',['warehouse','magasinier','lagerist','lagerarbeiter','almacen','almoxarife','armazem','logisticien','storekeeper']],
+ ['Safety',['hse','qhse','ehs','safety','securite','sicherheit','seguridad','seguranca','prevention','arbeitsschutz','prevencion']],
+ ['Quality',['quality','qualite','qualitat','calidad','qualidade','qualitaet']],
+ ['Maintenance',['maintenance','mantenimiento','manutencao','wartung','instandhaltung','entretien']],
+ ['Sales',['sales','commercial','comercial','vertrieb','ventas','vendas','ventes','verkauf','vendeur','vendedor']],
+ ['HR',['human resources','ressources humaines','recursos humanos','personal','rh','hr','rrhh','personalabteilung']],
+ ['Finance',['finance','comptab','accountant','buchhalt','contable','contabil','financ','buchhaltung']],
+ ['IT',['informatique','informatik','informatica','it support','helpdesk','sysadmin','developer','developpeur','entwickler']],
+ ['Logistics',['logistique','logistik','logistica','logistics','transport']],
+ ['Production',['production','produktion','produccion','producao','fabrication','fertigung','fabricacion','fabricacao']],
+ ['Operations',['operations','operacoes','operaciones','exploitation','betrieb']]];
+const JOB_CLASS_RE=JOB_CLASSES.map(([n,stems])=>[n,stems.map(x=>normKey(x)).filter(Boolean)]);
+function jobClass(title){ const t=normKey(title); if(!t) return ''; const words=t.split(/[^a-z0-9]+/).filter(Boolean); const joined=' '+words.join(' ')+' ';
+  for(const [name,stems] of JOB_CLASS_RE){ for(const st of stems){ if(st.includes(' ')){ if(joined.includes(' '+st+' ')||joined.includes(' '+st)) return name; } else if(st.length<=3){ if(words.includes(st)) return name; } else if(words.some(w=>w.startsWith(st)&&w.length<=st.length+4)) return name; } }
+  return ''; }
 function roleHint(title){ const t=normKey(title); if(!t) return null;
   if(RH_ADMIN.test(t)) return {role:'Admin',text:'Could be an admin (title says administrator). Never set for you: decide in Mitti.'};
   if(RH_GUEST.test(t)) return {role:'Guest',text:'Looks like a guest or outside worker: a Collaborator seat is probably enough.'};
@@ -834,7 +871,7 @@ function buildPlan(){
     return r;
   };
   /* pass 1: gather records */
-  let recs=[]; let vals={site:{},group:{},role:{}}; let defs={site:[],group:[],role:[]}; const srcJob=new Set(),srcCol=new Set(),srcEx=new Set(),srcColH=new Map(); // where each group name came from (job titles or team columns), for the group limit
+  let recs=[]; let vals={site:{},group:{},role:{}}; let defs={site:[],group:[],role:[]}; const jobMapped=new Map(); const srcJob=new Set(),srcCol=new Set(),srcEx=new Set(),srcColH=new Map(); // where each group name came from (job titles or team columns), for the group limit
   const bump=(dim,col,raw)=>{ const c=clean(raw,dim); if(!c.name) return null; const key=dim==='site'?col:'*'; (vals[dim][key]=vals[dim][key]||{}); vals[dim][key][c.name]=(vals[dim][key][c.name]||0)+1; return c; };
   const issues0=issues.length; const keptNums=[], keptLong=[];
   /* different names that differ only by a removed number (Store 1042 / Store 1043, Warehouse (2) / (3)) are different places: gather again keeping the numbers. Two long role names cut to the same 36 characters are numbered. */
@@ -881,7 +918,7 @@ function buildPlan(){
       for(const h of colsAs('allsites')){ const v=String(r[idx[h]]||'').trim(); if(v&&!/^(0|no|non|n|false|faux|nein|nao|não|-)$/i.test(v)) rec.allSites=true; }
       for(const h of siteCols){ const v=String(r[idx[h]]||'').trim(); if(!v) continue; if(isAllVal(v)){ rec.allSites=true; continue; } const c=bump('site',h,v); if(c){ rec.site.push({v:c.name,col:h,cc:c.cc||''}); if(c.hints.length) rec.hints.push(...c.hints); } }
       for(const dim of ['group','role']){ if(dim==='group'&&(GS==='titles'||GS==='none')) continue; for(const h of colsAs(dim)){ String(r[idx[h]]||'').split(/[;,\n\/]+/).map(x=>x.trim()).filter(Boolean).forEach(x=>{ const exId=dim==='group'&&/\|\|role_[0-9a-f]{8,}"?$/i.test(x); if(exId) x=x.replace(/\|\|[^|]*$/,'').trim(); /* an account export writes Name||role_id: the id is dropped and the group is a real one */ if(dim==='group'&&isSeatWord(x)){ rec.seatHint=rec.seatHint||seatFromText(x); return; } const c=bump(dim,'*',x); if(c){ rec[dim].push(c.name); if(dim==='group'){ srcCol.add(c.name); if(exId) srcEx.add(c.name); if(!srcColH.has(h)) srcColH.set(h,new Set()); srcColH.get(h).add(c.name); } } }); } }
-      for(const h of colsAs('job')){ String(r[idx[h]]||'').split(/[;\n]+/).map(x=>x.trim()).filter(Boolean).forEach(x=>{ if(isSeatWord(x)){ rec.seatHint=rec.seatHint||seatFromText(x); return; } if(GS==='columns'||GS==='none'){ rec.job.push(cleanName(x).name); return; } const c=bump('group','*',x); if(c){ rec.group.push(c.name); rec.job.push(c.name); srcJob.add(c.name); } }); }
+      for(const h of colsAs('job')){ String(r[idx[h]]||'').split(/[;\n]+/).map(x=>x.trim()).filter(Boolean).forEach(x=>{ if(isSeatWord(x)){ rec.seatHint=rec.seatHint||seatFromText(x); return; } if(GS==='columns'||GS==='none'){ rec.job.push(cleanName(x).name); return; } const jc=(S.jobClassOff?'':jobClass(x)); const c=bump('group','*',jc||x); if(c){ rec.group.push(c.name); rec.job.push(jc?cleanName(x).name:c.name); srcJob.add(c.name); if(jc){ jobMapped.set(cleanName(x).name,jc); } } }); }
       for(const h of colsAs('flag')){ if(FLAG.test(String(r[idx[h]]||'').trim())){ const dim=m.cols[h].dim||'group'; const c=bump(dim,dim==='site'?h:'*',h); if(c){ if(dim==='site') rec.site.push({v:c.name,col:h}); else { rec[dim].push(c.name); if(dim==='group'){ srcCol.add(c.name); if(!srcColH.has(h)) srcColH.set(h,new Set()); srcColH.get(h).add(c.name); } } } } }
       if(sheetVal&&sheetVal.name){ const dim=m.sheetValueAs; (dim==='site'?rec.site.push({v:sheetVal.name,col:'__sheet'}):rec[dim].push(sheetVal.name)); vals[dim]['*']=vals[dim]['*']||{}; vals[dim]['*'][sheetVal.name]=(vals[dim]['*'][sheetVal.name]||0)+1; }
       recs.push(rec);
@@ -898,6 +935,7 @@ function buildPlan(){
     if(fixed.length) issues.push({id:uid(),type:'email',sev:'info',note:fixed.length+' email'+(fixed.length>1?'s':'')+' had a typo in the company domain and '+(fixed.length>1?'were':'was')+' corrected to @'+ec.dominant+': '+fixed.slice(0,3).join(', ')+(fixed.length>3?' and '+(fixed.length-3)+' more':'')+'.'});
     if(prop.length) issues.push({id:uid(),type:'email',sev:'warn',note:prop.length+' email domain'+(prop.length>1?'s look':' looks')+' like a typo. Nothing was changed: '+prop.slice(0,3).join(', ')+(prop.length>3?' and '+(prop.length-3)+' more':'')+'.'});
     const bad=recs.filter(r=>r.badMail); if(bad.length){ const withId=bad.filter(r=>r.emailless).length; issues.push({id:uid(),type:'email',sev:'warn',note:bad.length+' email'+(bad.length>1?'s are':' is')+' not valid ('+bad.slice(0,3).map(r=>r.badMail).join(', ')+(bad.length>3?' and '+(bad.length-3)+' more':'')+'). '+withId+' got a username login from the employee ID'+(bad.length>withId?'; '+(bad.length-withId)+' have no employee ID and are left out':'')+'.'}); } }
+  if(jobMapped.size){ const cls=new Set(jobMapped.values()); issues.push({id:uid(),type:'jobclass',sev:'info',note:jobMapped.size+' job titles were grouped into '+cls.size+' classic groups ('+[...cls].slice(0,6).join(', ')+(cls.size>6?'…':'')+'): level words such as senior or junior do not make a new group. Example: "'+[...jobMapped.keys()][0]+'" is in "'+[...jobMapped.values()][0]+'".'}); }
   const seatHinted=recs.filter(r=>r.seatHint).length; if(seatHinted) issues.push({id:uid(),type:'seathint',sev:'info',note:seatHinted+' people have a seat name (Basic, Full, Lite...) in the job title or group column. It is not a group. It is shown as a seat hint on the People page and no seat is changed.'});
   /* full path of each site name as the file gives it, so a merge proposal can show where the site sits */
   const sitePathOf=new Map(); for(const r of recs){ const names=r.site.map(x=>x.v); r.site.forEach((x,i)=>{ const k=x.col+'|'+x.v; if(!sitePathOf.has(k)) sitePathOf.set(k,names.slice(0,i+1)); const k2='*|'+x.v; if(!sitePathOf.has(k2)) sitePathOf.set(k2,names.slice(0,i+1)); }); }
@@ -1010,7 +1048,7 @@ function buildPlan(){
     } }
   /* users */
   const users=new Map();
-  const skipped=[],shared=[],sharedNoId=[],idSeen=new Map(),sameId=[]; let inactiveN=0; const inactiveSeen=new Set();
+  const sharedNoIdItems=[]; const skipped=[],shared=[],sharedNoId=[],idSeen=new Map(),sameId=[]; let inactiveN=0; const inactiveSeen=new Set();
   /* a mailbox that belongs to two or more people is a team mailbox, not a person: nobody keeps it as a login */
   const mbox=new Map(); for(const r of recs){ if(!r.email||r.emailless||!EMAIL.test(r.email)) continue; const id=keyOf(r.first+' '+r.last)||r.empid; if(!mbox.has(r.email)) mbox.set(r.email,new Set()); mbox.get(r.email).add(id); }
   const sharedBox=new Set([...mbox].filter(([e,s])=>s.size>=2).map(([e])=>e));
@@ -1018,7 +1056,7 @@ function buildPlan(){
     if(r.inactive){ inactiveSeen.add(r.email); if(!S.keepInactive) continue; } // marked inactive in the file: left out unless the COM keeps them
     if(!r.email||(!EMAIL.test(r.email)&&!r.emailless)){ skipped.push(r); continue; }
     const who=(x)=>((x.first+' '+x.last).trim()||x.email);
-    if(sharedBox.has(r.email)){ if(!r.empid){ sharedNoId.push(who(r)+' ('+r.email+')'); continue; } shared.push(who(r)+' ('+r.empid+') shares '+r.email); r.sharedMail=r.email; r.email=r.empid; r.emailless=true; }
+    if(sharedBox.has(r.email)){ const fk=idFixKey(r); if(!r.empid&&(S.idFix||{})[fk]) r.empid=String(S.idFix[fk]).trim().toLowerCase().replace(/\s+/g,''); if(!r.empid){ sharedNoId.push(who(r)+' ('+r.email+')'); sharedNoIdItems.push({k:fk,label:who(r),email:r.email}); continue; } shared.push(who(r)+' ('+r.empid+') shares '+r.email); r.sharedMail=r.email; r.email=r.empid; r.emailless=true; }
     if(r.empid&&(r.first||r.last)){ const pv=idSeen.get(r.empid); if(!pv) idSeen.set(r.empid,r); else if(pv.email!==r.email&&(pv.first||pv.last)&&nameLike(pv.first+' '+pv.last,r.first+' '+r.last)<0.6) sameId.push(r.empid+': '+who(pv)+' and '+who(r)); }
     let u=users.get(r.email);
     if(!u){ u={email:r.email,emailless:r.emailless,sharedMail:r.sharedMail||'',empid:r.empid,allSites:false,timezone:'',first:'',last:'',seat:null,sites:[],groups:[],roles:[],src:[r.src]}; users.set(r.email,u); } else { if(!u.src.includes(r.src)) u.src.push(r.src); }
@@ -1031,8 +1069,8 @@ function buildPlan(){
   }
   const listIssue=(list,type,sev,one,many)=>{ if(!list.length) return; if(list.length<=10) list.forEach(t=>issues.push({id:uid(),type,sev,note:one+t})); else issues.push({id:uid(),type,sev,note:many(list.length)+' First ones: '+list.slice(0,3).join('; ')+'.'}); };
   listIssue(skipped.map(r=>((r.first+' '+r.last).trim()||'(no name)')+' ('+r.src+')'),'user','warn','Row skipped, no valid email or employee ID: ',n=>n+' rows skipped ('+Math.round(n*100/Math.max(1,recs.length))+'% of the list): no valid email and no employee ID. They are left out of the plan.');
-  listIssue(shared,'sharedemail','warn','One mailbox for several people: ',n=>n+' people share a mailbox with someone else ('+Math.round(n*100/Math.max(1,recs.length))+'% of the list). None of them keeps it as a login: each uses the employee ID as username, and the mailbox is kept in the user field "Shared mailbox".');
-  listIssue(sharedNoId,'sharedemail','bad','Left out: shares a mailbox and has no employee ID, so no login is possible. Add an ID in the file: ',n=>n+' people share a mailbox and have no employee ID, so they are left out of the plan. Add an ID in the file.');
+  listIssue(shared,'sharedemail','warn','Same email, several people: ',n=>n+' people share an email address with someone else ('+Math.round(n*100/Math.max(1,recs.length))+'% of the list). Each of them logs in with the employee ID, and the shared email is kept in the user field "Shared mailbox".');
+  if(sharedNoId.length) issues.push({id:uid(),type:'sharedemail',sev:'bad',items:sharedNoIdItems,note:sharedNoId.length+' people share an email address and have no employee ID. Mitti needs one login per person, so they are left out until you give each an ID (type it in the box below, or add it in the file).'});
   listIssue(sameId,'dupid','warn','Same employee ID, different people: ',n=>n+' employee IDs are used by people with different names. Both are kept until you check.');
   S.inactiveN=inactiveSeen.size;
   const nl=[...users.values()].filter(u=>u.emailless).length; if(nl) issues.push({id:uid(),type:'identity',sev:'info',note:nl+' people have no email. Their employee ID is used as username.'});
@@ -1095,6 +1133,7 @@ function buildPlan(){
         if(r==='same'||r==='typo'||r==='abbrev'||r==='translation'||share){ seenH.add(f.key); S.parentHints.push({site:f.n.name,parent:p.name,parentPath:(p.path||[p.name]).join(' > '),kids:all.filter(c=>(c.path||[]).length>(p.path||[p.name]).length&&(c.path||[]).slice(0,(p.path||[p.name]).length).map(keyOf).join('>')===(p.path||[p.name]).map(keyOf).join('>')).length}); break; } } }
   }
   S.plan={sites:root,groups:[...gmap.values()],roles:[...rmap.values()],users:[...users.values()]};
+  validatePlanNames(issues);
   /* people marked "all sites" get every top-level site (new ones and the account's own) */
   const allU=S.plan.users.filter(u=>u.allSites); let tops=[];
   if(allU.length){ const wrapNode=root.find(n=>n.wrapper); if(wrapNode) tops.push(wrapNode.name); else { const seen=new Set(); for(const n of root){ if(!seen.has(keyOf(n.name))){ seen.add(keyOf(n.name)); tops.push(n.name); } } for(const x of accRoots){ if(!seen.has(keyOf(x.name))){ seen.add(keyOf(x.name)); tops.push(x.name); } } }
@@ -1117,9 +1156,11 @@ function buildPlan(){
   if(S.mapping.siteTree&&S.mapping.siteTree.length) S.scan.push({id:'ctree',title:'Claude\'s site tree',n:S.mapping.siteTree.length,line:S.claudeTree?'Claude proposed a site tree. It is used only where the file does not say. Sites that exist only in Claude\'s tree are marked as proposed by Claude.':'Claude\'s site tree is ignored. Only the file builds the sites.',act:'ctree',actLabel:S.claudeTree?'Ignore it':'Use it'});
   if((S.mapping.groups&&S.mapping.groups.length)||(S.mapping.roles&&S.mapping.roles.length)) S.scan.push({id:'cextra',title:'Claude\'s groups and roles',n:(S.mapping.groups||[]).length+(S.mapping.roles||[]).length,line:S.claudeExtras?'Claude proposed '+(S.mapping.groups||[]).length+' group(s) and '+(S.mapping.roles||[]).length+' role(s) on top of the file. They are marked as proposed by Claude.':'Claude\'s groups and roles are ignored. Only the file builds them.',act:'cextra',actLabel:S.claudeExtras?'Ignore them':'Use them'});
   { const gs=sheetGroups().filter(g=>g.idx.length>1); if(gs.length) S.scan.push({id:'sheets',title:'Sheets with the same columns',n:gs.reduce((a,g)=>a+g.idx.length,0),line:gs.map(g=>g.idx.length+' sheets ('+g.idx.map(i=>S.sheets[i].name).slice(0,3).join(', ')+(g.idx.length>3?'…':'')+')').join('; ')+' share one column map. Resolution: change a column once and it applies to all of them.'}); }
+  if(!S.seatTouched){ const ls=ledgerSeat(); if(ls) S.defaultSeat=ls; }
   for(const u of S.plan.users){ if(!u.seat) u.seat=S.defaultSeat; }
+  validateSeatRoles(issues);
   S.issues=issues; S.dirty=false;
-  annotateMigration(); replayDecisions();
+  annotateMigration(); replayDecisions(); if(autoDecide()) annotateMigration();
 }
 const acctKeys0=(all)=>new Set(all.map(x=>normKey(x.name)));
 const GROUP_MAX=30; // above this many distinct groups the wizard looks for a repeated pattern
@@ -1135,8 +1176,8 @@ function annotateMigration(){
   const A=S.account; const mode=S.modeOverride||(A&&(A.sites.length>0||A.groups.length>0||A.users.length>1)?'migration':'new'); S.mode=mode;
   for(const f of flatSites()){ f.n.existingId=null; f.n.status='new'; if(A){ const m=A.sites.find(s=>normKey(s.path.join(' > '))===normKey(f.key)); if(m){ f.n.existingId=m.id; f.n.status='exists'; } else { const l=A.sites.filter(s=>normKey(s.name)===normKey(f.n.name)); if(l.length===1&&f.depth===1&&l[0].path.length===1){ f.n.existingId=l[0].id; f.n.status='exists'; } else if(l.length) f.n.status='similar'; } } }
   for(const g of S.plan.groups){ g.existingId=null; g.status='new'; if(A){ const m=A.groups.find(x=>normKey(x.name)===normKey(g.name)); if(m){ g.existingId=m.id; g.status='exists'; } } }
-  const em=new Map((A?A.users:[]).map(u=>[u.email,u]));
-  for(const u of S.plan.users){ const e=em.get(u.email)||em.get((u.email||'').toLowerCase()); u.existing=!!e; u.existingId=e?e.id:null; u.exUsername=e?(e.username||''):''; u.exGroups=e&&e.groups?e.groups:[]; u.exSites=e&&e.sites?e.sites:[]; }
+  const em=new Map((A?A.users:[]).map(u=>[u.email,u])); const emU=new Map(); for(const x of (A?A.users:[])){ for(const k of [x.username,x.email]){ const kk=String(k||'').trim().toLowerCase(); if(kk&&!emU.has(kk)) emU.set(kk,x); } }
+  for(const u of S.plan.users){ const e=em.get(u.email)||em.get((u.email||'').toLowerCase())||emU.get(String(u.email||'').trim().toLowerCase())||(u.empid?emU.get(String(u.empid).trim().toLowerCase()):null); u.existing=!!e; u.existingId=e?e.id:null; u.exUsername=e?(e.username||''):''; u.exGroups=e&&e.groups?e.groups:[]; u.exSites=e&&e.sites?e.sites:[]; }
   for(const g of S.plan.groups) g.count=S.plan.users.filter(u=>u.groups.some(x=>normKey(x)===normKey(g.name))).length;
   for(const r of S.plan.roles){ r.mergedInto=''; const list=(A&&A.permissionSets)||[]; let best=null,bs=0; for(const x of list){ const sc=sim(r.name,x.name); if(sc>bs){ bs=sc; best=x; } } if(best&&bs>=0.72){ r.mergedInto=best.name; r.mergedId=best.id; } }
 }
@@ -1328,7 +1369,7 @@ function requestCard(){
    (R.loaded?'<p class="small muted" style="margin-top:6px">'+R.list.length+' active onboarding requests (status not Closed, Complete or Won\'t Complete).</p>':''));
 }
 async function gatherContext(){
-  S.ctx.linkOk=false; S.busy='ctx'; S.ctx.status=[]; S.ctx.raw={}; render();
+  S.ctx.linkOk=false; S.busy='ctx'; S.ctx.status=[]; S.ctx.raw={}; clockStart('ctx',estGet('ctx')); render();
   const st=(name,ok,note)=>{ S.ctx.status.push({name,ok,note}); render(); };
   let account='',alt='';
   const sel=S.ctx.sel;
@@ -1364,16 +1405,23 @@ async function gatherContext(){
     }catch(e){ st('Salesforce',false,e.message||e.code||'failed'); }
   } else st('Salesforce',false,'No record id found in the link');
   const term=account||url;
-  const tasks=[
-    ['Gong calls',()=>mcpCall('Glean','search',{query:account||sid||'customer',app:'gong',num_results:6,_user_goal:'Customer onboarding setup of users, sites and groups for '+term})],
-    ...(alt?[['Gong calls (request name)',()=>mcpCall('Glean','search',{query:alt,app:'gong',num_results:5,_user_goal:'Calls with '+alt+' about users, sites and groups'})]]:[]),
-    ['Customer docs',()=>mcpCall('Glean','search',{query:(account||sid||'')+' users sites groups',num_results:8,_user_goal:'Customer context for '+term})],
-    ['GTM Atlas best practice',()=>mcpCall('Glean','search',{query:'user org management best practices sites groups permissions setup',app:'confluence',num_results:5,_user_goal:'GTM Atlas best practice for structuring users, sites, groups and permissions'})],
-    ['Past accelerator pages',()=>mcpCall('Glean','search',{query:'User and Org Management Accelerator site hierarchy groups',app:'confluence',num_results:4,_user_goal:'Examples of site hierarchy and group decisions with similar customers'})],
-    ['Glean (all sources)',()=>mcpCall('Glean','search',{query:(account||sid||'customer')+' onboarding implementation',num_results:6,_user_goal:'Decisions and open questions on users, sites, groups and roles for '+term})] // replaces the Glean assistant (chat), which took longer than 60 s and was cut off
-  ];
+  // Sources in order of trust: Salesforce (above), then mails, then calls, then Confluence. Newest first. Later stages are skipped once there is enough context.
+  const G=(q,extra,goal)=>()=>mcpCall('Glean','search',Object.assign({query:q,num_results:6,sort_by_recency:true,_user_goal:goal},extra||{}));
+  const stages=[
+    [['Mails',G(account||sid||'customer',{app:'gmail'},'Recent mails with the customer about users, sites and groups for '+term)]],
+    [['Gong calls',G(account||sid||'customer',{app:'gong'},'Customer onboarding setup of users, sites and groups for '+term)],
+     ...(alt?[['Gong calls (request name)',G(alt,{app:'gong',num_results:5},'Calls with '+alt+' about users, sites and groups')]]:[]),
+     ['Customer docs',G((account||sid||'')+' users sites groups',{num_results:8},'Customer context for '+term)]],
+    [['GTM Atlas best practice',G('user org management best practices sites groups permissions setup',{app:'confluence',num_results:5},'GTM Atlas best practice for structuring users, sites, groups and permissions')],
+     ['Past accelerator pages',G('User and Org Management Accelerator site hierarchy groups',{app:'confluence',num_results:4},'Examples of site hierarchy and group decisions with similar customers')],
+     ['Glean (all sources)',G((account||sid||'customer')+' onboarding implementation',{},'Decisions and open questions on users, sites, groups and roles for '+term)]]];
   const withTimeout=(p,ms)=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error('timed out after '+Math.round(ms/1000)+' s')),ms))]);
-  await Promise.all(tasks.map(async([n,fn])=>{ try{ const o=await withTimeout(fn(),45000); S.ctx.raw[n]=trunc(o,9000); st(n,true,'ok'); }catch(e){ st(n,false,(e&&(e.message||e.code))||'failed'); } }));
+  const have=()=>Object.entries(S.ctx.raw).filter(([k])=>!/GTM Atlas|accelerator/i.test(k)).reduce((n,[,v])=>n+String(v||'').length,0)+String(S.ctx.manual||'').length;
+  const ENOUGH=30000; // characters of customer-specific text (each source is capped at 9000): Salesforce + mails + calls + docs. Below this the next source is read
+  for(let i=0;i<stages.length;i++){
+    if(i>0&&have()>=ENOUGH){ for(const st2 of stages.slice(i)) for(const [n] of st2) st(n,true,'not needed: enough from earlier sources'); break; }
+    await Promise.all(stages[i].map(async([n,fn])=>{ try{ const o=await withTimeout(fn(),45000); S.ctx.raw[n]=trunc(o,9000); st(n,true,'ok'); }catch(e){ st(n,false,(e&&(e.message||e.code))||'failed'); } }));
+  }
   if(SAMPLE){
     try{
       const blob=Object.entries(S.ctx.raw).map(([k,v])=>'## '+k+'\n'+v).join('\n\n')+'\n\n## Notes from the user\n'+S.ctx.manual;
@@ -1382,6 +1430,7 @@ async function gatherContext(){
     }catch(e){ st('Summary',false,e.message||'failed'); }
     try{ await buildLedger(); }catch(e){ st('Decision ledger',false,e.message||'failed'); }
   }
+  { const took=clockStop(); if(took>5&&S.ctx.status.length&&S.ctx.status.every(x=>x.ok)) estSet('ctx',took); }
   S.busy=''; render();
 }
 /* Full call transcripts (not search snippets), then one structured extraction. Rows keep a quote and a source so the user can check them. */
@@ -1435,7 +1484,7 @@ let INFER_CLOCK=null;
 async function inferWithClaude(){
   if(!SAMPLE){ toast('Claude is not available in this view'); return; }
   S.infer={stage:'read',t0:Date.now()}; S.busy='infer'; render();
-  clearInterval(INFER_CLOCK); INFER_CLOCK=setInterval(()=>{ const e=document.getElementById('inferclock'); if(e) e.textContent=Math.round((Date.now()-S.infer.t0)/1000)+' s'; },1000);
+  clockStart('infer',estGet('infer')); clearInterval(INFER_CLOCK); INFER_CLOCK=setInterval(()=>{ const e=document.getElementById('inferclock'); if(e&&S.clock) e.textContent=clockText(); },500);
   const prompt=RULES+'\n\nCUSTOMER CONTEXT:\n'+ctxDigest()+'\n\nEXISTING MITTI ACCOUNT ('+S.mode+' mode'+(S.mode==='migration'?': the file is a migration table; reuse existing names where they match':'')+'):\n'+accountDigest()+'\n\nUPLOADED FILE DIGEST (sheet names are data, they may be a group, site or role name; columns may be matrices of x marks):\n'+JSON.stringify(fileDigest()).slice(0,60000)+
   '\n\nThe data below was already cleaned by code (names, typos, duplicates). Sheets and headers can be in English, French, Spanish, German or Portuguese. Always look for sites, groups, roles and job titles: job titles are candidates for groups (function) or roles. Timezone values such as Europe/Paris or Etc/UTC are never sites. Country-code prefixes such as FR - and duplicate counters such as (2) were removed. People with no email use their employee ID or matricule as username (as: empid).\n\nTask: decide for every column what it represents (a column whose guess is not "ignore" was already read by code and stays as it is, so only decide the "ignore" ones) and propose the Mitti structure. Return JSON only:\n{"columns":[{"file":string,"sheet":string,"header":string,"as":"email|empid|first|last|full|seat|desc|parent|site|group|role|job|flag|timezone|ignore","level":number|null,"dim":"site|group|role"|null}],'+
   '"sheetValueAs":[{"file":string,"sheet":string,"as":"site|group|role|null"}],'+
@@ -1455,8 +1504,8 @@ async function inferWithClaude(){
     S.infer.stage='build'; render(); buildPlan();
     S.infer.stage='levels'; render(); // one type per level is checked by code (codeLevels); Claude only on request
     S.inferred=true; S.step=4;
-  }catch(e){ toast('Claude inference failed: '+(e.message||e.code)); }
-  clearInterval(INFER_CLOCK); S.busy=''; render();
+  }catch(e){ S.infer.failed=true; toast('Claude inference failed: '+(e.message||e.code)); }
+  clearInterval(INFER_CLOCK); { const took=clockStop(); if(took>5&&!S.infer.failed) estSet('infer',took); } S.busy=''; render();
 }
 /* ---- side chat ---- */
 function applyOps(ops,quiet){
@@ -1555,6 +1604,43 @@ function waitClock(){ clearInterval(HAND_CLOCK); if(!HAND.waitSince) return; HAN
 const why=(t)=>t?'<p class="why">'+esc(t)+'</p>':'';
 const STAGE_TXT={read:'Reading your file and the account',ask:'Asking Claude to propose sites, groups and roles',build:'Building the plan from the answer',levels:'Checking that each level holds one type of site'};
 const STAGE_ORDER=['read','ask','build','levels'];
+/* Timers: elapsed time plus an estimate. ctx: seconds, learned from the last run. file: bytes per second, learned from the last run. Stored in this browser only. */
+const EST_DEF={ctx:60,file:1000000,infer:60};
+function estGet(k){ try{ const v=Number(localStorage.getItem('mw.est.'+k)); return v>0?v:EST_DEF[k]; }catch(e){ return EST_DEF[k]; } }
+function estSet(k,v){ try{ if(v>0&&isFinite(v)) localStorage.setItem('mw.est.'+k,String(Math.round(v))); }catch(e){} }
+const fmtSec=(n)=>n<60?n+' s':Math.floor(n/60)+' min '+String(n%60).padStart(2,'0')+' s';
+function clockStart(kind,est,extra){ S.clock=Object.assign({kind,t0:Date.now(),est:est||0},extra||{}); }
+function clockStop(){ const c=S.clock; S.clock=null; return c?(Date.now()-c.t0)/1000:0; }
+function clockText(){ const c=S.clock; if(!c) return ''; const el=Math.round((Date.now()-c.t0)/1000); const left=Math.round(c.est-el);
+  return (c.note?c.note+' · ':'')+fmtSec(el)+' elapsed'+(c.est?(left>2?', about '+fmtSec(left)+' left':', taking longer than the estimate'):''); }
+const clockChip=(id)=>'<span class="pill info clock" id="'+id+'">'+esc(clockText())+'</span>';
+const clockLine=(kind)=>S.busy===kind&&S.clock&&S.clock.kind===kind?'<p style="margin:6px 0 0">'+clockChip('busyclock')+'</p>':'';
+setInterval(()=>{ const e=document.getElementById('busyclock'); if(e&&S.clock) e.textContent=clockText(); },500);
+/* ---- plan validation: nothing odd is shown to the COM. Junk group names and group/job names used as roles are removed here, in code. ---- */
+const JUNK_NAME=/^(count|total|totals|n\/?a|none|null|undefined|nan|unknown|tbc|tbd|other|misc|-+|\d+)$/i;
+function validatePlanNames(issues){
+  const P=S.plan; if(!P) return; const A=S.account||{}; const key=(x)=>normKey(x);
+  const dropG=new Set();
+  P.groups=P.groups.filter(g=>{ if(JUNK_NAME.test(String(g.name).trim())){ dropG.add(key(g.name)); return false; } return true; });
+  if(dropG.size){ P.users.forEach(u=>{ u.groups=(u.groups||[]).filter(n=>!dropG.has(key(n))); }); issues.push({id:uid(),type:'cleanup',sev:'info',note:dropG.size+' group name'+(dropG.size>1?'s were':' was')+' left out because it is a header or a placeholder, not a team ('+[...dropG].slice(0,3).join(', ')+').'}); }
+  const psNames=new Set((A.permissionSets||[]).map(x=>key(x.name)));
+  const notRole=new Set([...P.groups.map(g=>key(g.name)),...(A.groups||[]).map(g=>key(g.name))]);
+  const dropR=[];
+  P.roles=P.roles.filter(r=>{ const k=key(r.name); if(psNames.has(k)) return true; if(notRole.has(k)||JUNK_NAME.test(String(r.name).trim())){ dropR.push(r.name); return false; } return true; });
+  if(dropR.length){ const gone=new Set(dropR.map(key)); P.users.forEach(u=>{ u.roles=(u.roles||[]).filter(n=>!gone.has(key(n))); }); issues.push({id:uid(),type:'cleanup',sev:'info',note:dropR.length+' role'+(dropR.length>1?'s were':' was')+' removed because the name is a group, not a role ('+dropR.slice(0,4).join(', ')+(dropR.length>4?', …':'')+'). A role is a set of features.'}); }
+}
+/* Seat first, then role: a role (permission set) that does not allow the person's seat cannot be given. The seat decides, the role is dropped and the COM is told once. */
+function validateSeatRoles(issues){
+  const P=S.plan,A=S.account; if(!P||!A||!(A.permissionSets||[]).length) return; const byName=new Map(A.permissionSets.map(x=>[normKey(x.name),x])); let n=0; const ex=[];
+  for(const u of P.users){ if(!u.roles||!u.roles.length) continue; const keep=u.roles.filter(r=>{ const ps=byName.get(normKey(r)); if(!ps||!(ps.seats||[]).length||ps.seats.includes(u.seat)) return true; n++; if(ex.length<3) ex.push('"'+r+'" for a '+((SEATS[u.seat]||{}).label||'this')+' seat'); return false; }); u.roles=keep; }
+  if(n) issues.push({id:uid(),type:'seatrole',sev:'warn',note:n+' role'+(n>1?'s were':' was')+' not given because the role does not allow the person\'s seat ('+ex.join(', ')+'). The seat is chosen first, then the role has to fit it.'});
+}
+/* The seat agreed on a call (for example "700 Lite learner seats") becomes the default seat, unless the COM chose one. */
+function ledgerSeat(){
+  const rows=((S.ctx&&S.ctx.ledger)||[]).filter(r=>r.topic==='users'||r.kind==='userCount'); let lite=0,full=0;
+  for(const r of rows){ const t=String(r.statement||'')+' '+String(r.value||''); const m1=t.match(/(\d[\d,. ]*)\s*(?:new\s+)?(?:lite|light)\b/i); const m2=t.match(/(\d[\d,. ]*)\s*(?:new\s+)?(?:full|premium|paid)\b/i); if(m1) lite=Math.max(lite,lgNum(m1[1])||0); if(m2) full=Math.max(full,lgNum(m2[1])||0); }
+  return lite&&lite>=full*5?'SUBSCRIPTION_SEAT_TYPE_LITE':null;
+}
 function busyText(){
   if(S.busy==='infer'){ const I=S.infer||{}; return 'Claude is working: '+(STAGE_TXT[I.stage]||'shaping the structure')+'.'; }
   if(S.busy==='ctx') return 'Claude is gathering context from Salesforce, Gong and Confluence.';
@@ -1567,7 +1653,7 @@ function busyText(){
 }
 function inferProgress(){
   if(S.busy!=='infer') return ''; const I=S.infer||{}; const at=STAGE_ORDER.indexOf(I.stage);
-  return '<div class="card" id="inferbox"><b>Claude is shaping the structure</b><ul class="stages">'+STAGE_ORDER.map((k,i)=>'<li class="'+(i<at?'done':i===at?'on':'')+'">'+(i<at?'✓ ':i===at?'● ':'○ ')+esc(STAGE_TXT[k])+'</li>').join('')+'</ul><p class="small muted">This takes about a minute. The buttons above unlock when it finishes. <span id="inferclock"></span></p></div>';
+  return '<div class="card" id="inferbox"><b>Claude is shaping the structure</b><ul class="stages">'+STAGE_ORDER.map((k,i)=>'<li class="'+(i<at?'done':i===at?'on':'')+'">'+(i<at?'✓ ':i===at?'● ':'○ ')+esc(STAGE_TXT[k])+'</li>').join('')+'</ul><p class="small muted">The buttons above unlock when it finishes. </p><p style="margin:6px 0 0">'+clockChip('inferclock')+'</p></div>';
 }
 function nav(prev,next,nextLabel,disabled,reason){ return '<div class="row" style="margin-top:14px">'+(prev!=null?'<button class="btn sec" data-act="step" data-i="'+prev+'">Back</button>':'')+'<span class="grow" style="min-width:0"></span>'+(next!=null?'<button class="btn" data-act="step" data-i="'+next+'" '+(disabled?'disabled title="'+esc(reason||'')+'"':'')+'>'+(nextLabel||'Continue')+'</button>':'')+'</div>'+(disabled&&next!=null?why(reason):''); }
 
@@ -1575,7 +1661,7 @@ function stepContext(){
   const c=S.ctx;
   const SFID=/[a-zA-Z0-9]{15}(?:[a-zA-Z0-9]{3})?(?=[\/?#]|$)/; const picked=!!c.sel||(!!c.linkOk&&SFID.test(c.url.trim())); const reqOk=picked&&S.busy!=='ctx'&&c.status.some(x=>x.name==='Salesforce'&&x.ok); // green only after Gather context was pressed and Salesforce answered
   return '<h2>Customer context</h2>'+
-  '<div class="card '+(reqOk?'done':'ask')+'" id="reqcard">'+(reqOk?'':'<p class="askhint">'+(picked||SFID.test(c.url.trim())?'Needs your input: press Gather context':'Needs your input: an onboarding request')+'</p>')+requestCard()+'<div class="row" style="margin-top:10px"><button class="btn" data-act="ctx" '+(S.busy==='ctx'||!MCP||(!c.sel&&!c.url.trim())?'disabled':'')+'>'+(S.busy==='ctx'?'Reading sources…':'Gather context')+'</button></div>'+why(!MCP?'Connectors are not available in this view.':S.busy==='ctx'?busyText():(!c.sel&&!c.url.trim())?'Choose an onboarding request above first.':'')+
+  '<div class="card '+(reqOk?'done':'ask')+'" id="reqcard">'+(reqOk?'':'<p class="askhint">'+(picked||SFID.test(c.url.trim())?'Needs your input: press Gather context':'Needs your input: an onboarding request')+'</p>')+requestCard()+'<div class="row" style="margin-top:10px"><button class="btn" data-act="ctx" '+(S.busy==='ctx'||!MCP||(!c.sel&&!c.url.trim())?'disabled':'')+'>'+(S.busy==='ctx'?'Reading sources…':'Gather context')+'</button></div>'+why(!MCP?'Connectors are not available in this view.':S.busy==='ctx'?busyText():(!c.sel&&!c.url.trim())?'Choose an onboarding request above first.':'')+clockLine('ctx')+
   '<details class="sec" style="margin-top:10px" '+(c.url?'open':'')+'><summary class="small muted">Use a Salesforce link instead</summary><label class="f" for="sfurl" style="margin-top:8px">Salesforce link</label><input type="url" id="sfurl" placeholder="https://…lightning.force.com/lightning/r/…/view" value="'+esc(c.url)+'"></details>'+
   (!MCP?'<p class="small muted" style="margin-top:8px">Connectors are not available here. Write the decisions below, or add notes.</p>':'')+
   '<div style="margin-top:10px" class="chips">'+c.status.map(s=>'<span class="pill '+(s.ok?'ok':'warn')+'" title="'+esc(s.note)+'">'+esc(s.name)+(s.ok?'':' · '+esc(trunc(s.note,40)))+'</span>').join('')+'</div></div>'+
@@ -1589,8 +1675,18 @@ function decisionCards(){
   return '<div class="grid2">'+DECK.map(([k,l,hint])=>{ const d=bd[k]||{}; const ev=d.evidence||[], qs=d.questions||[];
     return '<div class="card"><div class="row"><h3 class="grow">'+l+'</h3>'+(d.confidence?'<span class="pill '+(d.confidence==='high'?'ok':d.confidence==='low'?'warn':'info')+'">'+esc(d.confidence)+' confidence</span>':'')+(S.ctx.dec[k]?'':'<span class="pill">open</span>')+'</div><p class="small muted">'+esc(hint)+'</p><textarea data-dec="'+k+'" aria-label="'+l+' decision" placeholder="Write the decision, or gather context to get a recommendation">'+esc(S.ctx.dec[k])+'</textarea>'+
       (ev.length?'<details><summary class="small">Evidence ('+ev.length+')</summary><ul class="clean small">'+ev.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul></details>':'')+
-      (qs.length?'<div class="small" style="margin-top:6px"><b>Ask the customer</b><ul class="clean">'+qs.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul></div>':'')+'</div>'; }).join('')+'</div>';
+      '</div>'; }).join('')+'</div>';
 }
+/* "Ask the customer" lives in the demo, and only for the areas where nobody decided anything in Context, Clean or Structure. */
+function decidedIn(k){ if(S.ctx.dec&&S.ctx.dec[k]) return true;
+  if(k==='sites') return !!((S.mqueue&&S.mqueue.some(d=>!d.auto))||(S.siteChanges&&S.siteChanges.length)||S.reTouched||S.moveUsers||S.topSiteOff);
+  if(k==='groups') return !!(S.groupRule||S.groupSource&&S.groupSource!=='both'||Object.keys(S.manyGroups||{}).length);
+  if(k==='roles') return !!(S.roleIds&&Object.values(S.roleIds).some(Boolean));
+  if(k==='users') return !!S.seatTouched; return false; }
+function askCustomerCard(){ const bd=(S.ctx.summary&&S.ctx.summary.buildDecisions)||{}; const items=[];
+  for(const [k,l] of DECK){ if(decidedIn(k)) continue; for(const q of ((bd[k]||{}).questions||[])) items.push([l,q]); }
+  if(!items.length) return '';
+  return '<div class="card"><h3>Ask the customer</h3><p class="small muted">Nothing was decided on these during the setup, so they are worth asking in the demo.</p><ul class="clean">'+items.map(([l,q])=>'<li><b>'+esc(l)+'</b>: '+esc(q)+'</li>').join('')+'</ul></div>'; }
 function ctxSummary(x){
   const L=(t,a)=>a&&a.length?'<div><h3>'+t+'</h3><ul class="clean">'+a.map(i=>'<li>'+esc(i)+'</li>').join('')+'</ul></div>':'';
   return '<div class="card"><div class="row"><h3 class="grow">'+esc(x.customer||'Customer')+' <span class="muted small">'+esc(x.industry||'')+'</span></h3></div><div class="grid2">'+L('Use cases',x.useCases)+L('Call discussion',x.discussion)+L('Decisions already made',x.decisions)+L('Open questions',x.openQuestions)+L('Structure hints',x.structureHints)+L('Best practice (GTM Atlas)',x.bestPractices)+'</div>'+
@@ -1629,7 +1725,7 @@ function stepFile(){
   const loaded=S.sheets.length?'<div class="card"><h3>Detected content</h3><div class="tbl"><table><thead><tr><th>File</th><th>Sheet</th><th>Rows</th><th>Looks like</th><th>Columns</th></tr></thead><tbody>'+sheetGroups().map((g)=>{ const i=g.idx[0]; const m=S.mapping.sheets[i], sh=S.sheets[i]; const many=g.idx.length>1; return '<tr><td>'+esc(m.file)+'</td><td>'+(many?'<b>'+g.idx.length+' sheets</b>: '+esc(g.idx.map(k=>S.sheets[k].name).join(', ')):esc(m.name))+'</td><td>'+g.idx.reduce((n,k)=>n+S.sheets[k].rows.length,0)+'</td><td>'+kindLabel(m)+'</td><td>'+(many?'<div class="small muted">Same columns on every sheet, one map:</div>':'')+'<div class="chips">'+sh.headers.map(h=>{ const c=m.cols[h]||{as:'ignore'}; return '<span class="pill '+(c.as==='ignore'?'':'info')+'" title="'+esc(h)+'">'+esc(trunc(h,22))+' → '+esc(c.as==='flag'?'flag '+(c.dim||''):c.as)+'</span>'; }).join('')+'</div></td></tr>'; }).join('')+'</tbody></table></div>'+
     '<p class="small muted" style="margin-top:8px">Columns are recognised in English, French, Spanish, German and Portuguese. Next step: check how each column was read and clean the data.</p></div>':'';
   return '<h2>Customer file</h2>'+
-  '<div class="drop" id="drop"><p><b>Drop files here</b></p><p class="small muted">or</p><input type="file" id="files" accept=".csv,.xlsx,.xls,.tsv" multiple></div>'+sampleCard()+loaded+
+  '<div class="drop" id="drop"><p><b>Drop files here</b></p><p class="small muted">or</p><input type="file" id="files" accept=".csv,.xlsx,.xls,.tsv" multiple></div>'+(S.busy==='file'?'<p class="why">Reading your file.</p>'+clockLine('file'):'')+(S.sheets.length&&!S.busy?'<div class="row" style="margin-top:10px"><button class="btn sec sm" data-act="resetfile">'+(S.resetAsk?'Click again to clear everything from this file':'Reset the file')+'</button></div>':'')+sampleCard()+loaded+
   nav(1,3,'Continue to cleaning',!S.plan,'Upload a customer file first.');
 }
 
@@ -1889,7 +1985,8 @@ function hview(nodes,mode,isRoot){
     return '<div class="hnode '+cls+'"'+(isRoot&&v.level>1?' style="margin-left:'+((v.level-1)*280)+'px"':'')+'>'+card+(v.children.length&&!shut?'<div class="hkids">'+hview(v.children,mode,false)+'</div>':'')+'</div>';
   }).join('');
 }
-function bandsHtml(){ return '<div class="hbands" aria-hidden="true">'+[1,2,3,4,5].map(n=>'<span title="'+esc(levelNote(n))+'">Level '+n+' · '+esc(levelName(n))+'</span>').join('')+'</div>'; }
+function bandsHtml(){ let used=null; try{ const lm=siteLevelMap(); used=new Set([...lm.values()]); if(!used.size) used=null; }catch(e){ used=null; } // levels no site sits on are greyed out
+  return '<div class="hbands" aria-hidden="true">'+[1,2,3,4,5].map(n=>{ const off=used&&!used.has(n); return '<span class="'+(off?'unused':'')+'" '+(off?'style="opacity:.4" ':'')+'title="'+esc(levelNote(n))+(off?' (no site on this level)':'')+'">Level '+n+' · '+esc(levelName(n))+'</span>'; }).join('')+'</div>'; }
 function treeHtml(mode){ const view=siteView(); return '<div class="htree">'+bandsHtml()+'<div class="hroot bands">'+(view.length?hview(view,mode,true):'<span class="muted">No sites in the file or the account.</span>')+'</div></div>'; }
 /* ---- Migration: match the file's bottom-level sites with the account first.
    Only level-5 (bottom) sites carry data, so they are kept; the levels above can be reorganised freely. ---- */
@@ -1899,10 +1996,12 @@ function allMatchFindings(){
   let peopleAt=null; if(A.users.some(u=>Array.isArray(u.sites)&&u.sites.length)){ peopleAt=new Map(); for(const u of A.users) for(const sn of (u.sites||[])){ const k=normKey(sn); if(!peopleAt.has(k)) peopleAt.set(k,new Set()); peopleAt.get(k).add((u.username||u.email||'').toLowerCase()); } } // only when the account was read with each person's sites (an export); the API read gives counts only
   for(const v of view){ if(!v.node||(v.status!=='new'&&v.status!=='similar')||v.node.children.length) continue;
     let hit=free.find(x=>normKey(x.name)===normKey(v.name)); let kind='elsewhere';
+    let auto=false;
+    if(!hit){ const pm=siteStartsWith(v.name,free); if(pm){ hit=free.find(x=>x.name===pm.name&&(x.members||0)===Math.max(...free.filter(y=>y.name===pm.name).map(y=>y.members||0))); if(hit){ kind='similar'; auto=pm.unique; } } } // the first words of one existing site, highest level first
     if(!hit){ hit=free.find(x=>siteRel(v.name,x.name)); kind='similar'; }
     if(!hit&&peopleAt){ // same people: at least 60% of the new site's people (2 or more) are already at that account site. Matched by username.
       const mine=S.plan.users.filter(u=>u.sites.some(x=>normKey(x)===normKey(v.path.join(' > ')))).map(u=>u.email); if(mine.length>=2){ let best=null,bs=0; for(const x of free){ const at=peopleAt.get(normKey(x.name)); if(!at) continue; const share=mine.filter(e=>at.has(e)).length/mine.length; if(share>=0.6&&share>bs){ bs=share; best=x; } } if(best){ hit=best; kind='people'; } } }
-    if(hit) out.push({v,acct:hit,kind}); }
+    if(hit) out.push({v,acct:hit,kind,auto}); }
   return out;
 }
 const matchKey=(f)=>normKey(f.v.path.join(' > '));
@@ -1923,9 +2022,11 @@ function runDecision(f,act){
   else if(act==='move'){ const pp=f.v.path.slice(0,-1); if(!pp.length) return; const pa=S.account.sites.find(x=>normKey(x.path.join(' > '))===normKey(pp.join(' > '))); acctChange(pa?{type:'move',id:f.acct.id,name:f.acct.name,newParentId:pa.id,newParentName:pp.join(' › ')}:{type:'move',id:f.acct.id,name:f.acct.name,newParentPath:pp,newParentName:pp.join(' › ')}); }
   // "both": the file site and the account site stay as two sites; nothing changes
 }
-function decide(f,act){ if(isDecided(f)) return; S.mqueue.push({fk:matchKey(f),ak:f.acct.id,act,fpath:f.v.path.slice(),apath:f.acct.path.slice(),kind:f.kind}); runDecision(f,act); }
+function decide(f,act,auto){ if(isDecided(f)) return; S.mqueue.push({fk:matchKey(f),ak:f.acct.id,act,fpath:f.v.path.slice(),apath:f.acct.path.slice(),kind:f.kind,auto:!!auto}); runDecision(f,act); }
+/* Confident matches are applied without asking (listed under Decided, each can be undone). Doubtful ones stay in the list. */
+function autoDecide(){ const off=S.noAuto||(S.noAuto=new Set()); let n=0; for(const f of siteMatchFindings()){ if(!f.auto||off.has(matchKey(f)+'|'+f.acct.id)) continue; decide(f,'use',true); n++; } return n; }
 function replayDecisions(){ for(const d of (S.mqueue||[])){ if(d.act!=='use') continue; const f=allMatchFindings().find(x=>matchKey(x)===d.fk&&x.acct.id===d.ak); if(f){ const ops=matchFixOps(f); if(ops.length) applyOps(ops,true); } } }
-function undoDecision(i){ const d=S.mqueue[i]; if(!d) return; S.mqueue.splice(i,1);
+function undoDecision(i){ const d=S.mqueue[i]; if(!d) return; S.mqueue.splice(i,1); if(d.auto) (S.noAuto||(S.noAuto=new Set())).add(d.fk+'|'+d.ak);
   if(d.act==='rename') S.siteChanges=(S.siteChanges||[]).filter(c=>!(c.id===d.ak&&c.type==='rename'));
   if(d.act==='move') S.siteChanges=(S.siteChanges||[]).filter(c=>!(c.id===d.ak&&c.type==='move'));
   if(!(S.siteChanges||[]).length&&!S.topWrap) S.allowRestructure=false;
@@ -1980,7 +2081,8 @@ function restructureCard(){
 function tabSites(){
   const view=siteView(), all=flatView(view); const deep=Math.max(0,...all.map(x=>x.depth));
   const cnt=(st)=>all.filter(x=>x.status===st).length;
-  return matchCard()+restructureCard()+levelLabelCard()+'<div class="card"><div class="row"><div class="grow"><b>'+all.length+' sites</b> · '+deep+' level'+(deep===1?'':'s')+' deep'+(S.account?' · '+cnt('exists')+' in account · '+cnt('modified')+' modified · '+(cnt('new')+cnt('similar'))+' new':'')+'<div class="small muted">Click a card to edit it. Drag a card onto another to move it inside, or onto its top or bottom edge to place it before or after. Cards without a handle are in the account only. Each colour band is one level, named as in this account: '+[1,2,3,4,5].map(n=>levelName(n)).join(' › ')+'. New sites are placed from the bottom up, so the deepest sites land on level 5.</div>'+legendHtml()+'</div><button class="btn sec sm" data-act="expand">Expand all</button><button class="btn sec sm" data-act="collapse">Collapse all</button><button class="btn sm" data-act="sadd" data-p="root">+ Top-level site</button></div></div>'+descBar()+levelsCard()+editPanel()+
+  return matchCard()+restructureCard()+levelLabelCard()+'<div class="card"><div class="row"><div class="grow"><b>'+all.length+' sites</b> · '+deep+' level'+(deep===1?'':'s')+' deep'+(S.account?' · '+cnt('exists')+' in account · '+cnt('modified')+' modified · '+(cnt('new')+cnt('similar'))+' new':'')+'<div class="small muted">Click a card to edit it. Drag a card onto another to move it inside, or onto its top or bottom edge to place it before or after. Cards without a handle are in the account only. Each colour band is one level, named as in this account: '+[1,2,3,4,5].map(n=>levelName(n)).join(' › ')+'. New sites are placed from the bottom up, so the deepest sites land on level 5.</div>'+legendHtml()+'</div><button class="btn sm" data-act="sadd" data-p="root">+ Top-level site</button></div></div>'+descBar()+levelsCard()+editPanel()+
+  '<div class="row" style="margin:6px 0"><button class="btn sec sm" data-act="expand">Expand all</button><button class="btn sec sm" data-act="collapse">Collapse all</button></div>'+
   '<div id="droproot" class="droproot">Drop here to make a site top-level</div>'+(all.length?treeHtml('edit'):'<div class="htree">'+bandsHtml()+'<div class="hroot bands"><span class="muted">No sites in the file or the account. If the customer works from one location, add it here.</span></div></div>');
 }
 function tabGroups(){
@@ -2040,7 +2142,7 @@ function tabPeople(){
   const P=S.plan,q=normKey(S.userFilter); const list=P.users.filter(u=>!q||normKey(u.email+' '+u.first+' '+u.last+' '+u.groups.join(' ')+' '+u.sites.join(' ')).includes(q)); const pg=S.userPage,size=40; const rows=list.slice(pg*size,pg*size+size);
   return adminPane()+'<div class="row" style="margin-bottom:8px"><input class="grow" type="text" id="ufilter" placeholder="Search people, groups, sites" value="'+esc(S.userFilter)+'"><span class="muted small">'+list.length+' people</span></div>'+
   '<div class="row" style="margin-bottom:8px"><span class="small"><b>Seat for the '+list.length+' people shown</b></span><select id="bulkseat" style="width:auto" aria-label="Seat for the people shown">'+Object.entries(SEATS).map(([k,v])=>'<option value="'+k+'">'+v.label+(k==='SUBSCRIPTION_SEAT_TYPE_PREMIUM'?' (paid)':'')+'</option>').join('')+'</select><button class="btn sec sm" data-act="bulkseat" '+(list.length?'':'disabled')+'>Apply</button><span class="small muted">Click Edit on a row to change one person.</span></div>'+personPane()+
-  '<div class="tbl"><table><thead><tr><th>Person</th><th>Seat</th><th>Sites</th><th>Groups</th><th>Roles</th><th>Hint</th><th></th></tr></thead><tbody>'+rows.map(u=>'<tr><td><b>'+esc((u.first+' '+u.last).trim()||'(no name)')+'</b>'+(u.emailless?'<div class="small"><span class="pill warn">no email</span> ID '+esc(u.email)+'</div>':'<div class="small muted">'+esc(u.email)+'</div>')+(u.allSites?'<div class="small"><span class="pill info" title="Marked as having access to all sites in the file. They are members of the top site, so they see everything below it.">all sites</span></div>':'')+'</td><td>'+seatPill(u.seat,u)+(u.existing?'<div class="small muted">existing</div>':'')+'</td><td>'+u.sites.map(s=>'<div class="small">'+esc(s.split(' > ').join(' › '))+'</div>').join('')+'</td><td><div class="chips">'+u.groups.map(g=>'<span class="pill">'+esc(g)+'</span>').join('')+'</div></td><td><div class="chips">'+u.roles.map(g=>'<span class="pill info">'+esc(g)+'</span>').join('')+'</div></td><td>'+hintHtml(u)+'</td><td><button class="btn sec sm" data-act="peedit" data-e="'+esc(u.email)+'">Edit</button></td></tr>').join('')+'</tbody></table></div>'+
+  '<div class="tbl"><table><thead><tr><th>Person</th><th>Seat</th><th>Sites</th><th>Groups</th><th>Roles</th><th title="A note about the person, never applied: a title that looks like an admin or a lead, or a seat name found in the file. You decide in Mitti.">Check</th><th></th></tr></thead><tbody>'+rows.map(u=>'<tr><td><b>'+esc((u.first+' '+u.last).trim()||'(no name)')+'</b>'+(u.emailless?'<div class="small"><span class="pill warn">no email</span> ID '+esc(u.email)+'</div>':'<div class="small muted">'+esc(u.email)+'</div>')+(u.allSites?'<div class="small"><span class="pill info" title="Marked as having access to all sites in the file. They are members of the top site, so they see everything below it.">all sites</span></div>':'')+'</td><td>'+seatPill(u.seat,u)+(u.existing?'<div class="small muted">existing</div>':'')+'</td><td>'+u.sites.map(s=>'<div class="small">'+esc(s.split(' > ').join(' › '))+'</div>').join('')+'</td><td><div class="chips">'+u.groups.map(g=>'<span class="pill">'+esc(g)+'</span>').join('')+'</div></td><td><div class="chips">'+u.roles.map(g=>'<span class="pill info">'+esc(g)+'</span>').join('')+'</div></td><td>'+hintHtml(u)+'</td><td><button class="btn sec sm" data-act="peedit" data-e="'+esc(u.email)+'">Edit</button></td></tr>').join('')+'</tbody></table></div>'+
   '<div class="row" style="margin-top:8px"><button class="btn sec sm" data-act="pgprev" '+(pg?'':'disabled')+'>Previous</button><button class="btn sec sm" data-act="pgnext" '+((pg+1)*size<list.length?'':'disabled')+'>Next</button><span class="muted small">Page '+(pg+1)+' of '+Math.max(1,Math.ceil(list.length/size))+'</span></div>'+seatCardHtml();
 }
 const CATL={site:'Sites',group:'Groups',role:'Roles'};
@@ -2078,10 +2180,20 @@ function cleanCats(){
   S.issues.filter(i=>i.type==='near-existing'&&i.sim<0.85).forEach(i=>add('n:'+i.dim,CATL[i.dim]+': close to a name already in the account',i));
   return cats;
 }
-const FLAGFIX={user:['Rows without email or ID','Rows with no valid email or employee ID are left out. Add the ID in the file to include them.'],sitegroup:['Groups that look like places','One click in Structure: a group that is a place becomes a site (its people go on it), and a group like "Leeds - Cooks" becomes the team "Cooks".'],depth:['Paths deeper than 5 levels','They are shortened to the bottom 5 levels.'],level:['Columns that add no level','A column with one value on every row is not a level. Set it to Ignore in the column table.'],sheet:['Sheet names used as values','Confirm the sheet name is a real group, site or role, or change how the columns are read.'],dupuser:['Possible duplicate people','Both are kept. Check they are different people, or delete one row in the file.'],identity:['People without email','Their employee ID is used as username.'],email:['Email problems','Corrections are listed. Domain typos that look like a free provider are shown, never changed.'],sharedemail:['One mailbox, several people','The first person keeps the email. The others log in with their employee ID.'],dupid:['Same employee ID, different people','Both are kept. Check the file.'],seathint:['Seat names in job titles','They are not groups. Shown as a hint on the People page; no seat is changed.'],nosite:['People with no site','They are on "Site to confirm" until you move them. Remove that site before upload.']};
+const FLAGFIX={seatrole:['Role does not fit the seat','The seat is decided first. A role that does not allow that seat is left out. Change the seat or the role in the People list.'],jobclass:['Job titles grouped by role','Titles are matched to a classic role or team name (Engineers, Supervisors, Safety...). The original title stays visible on the People page.'],user:['Rows without email or ID','Rows with no valid email or employee ID are left out. Add the ID in the file to include them.'],sitegroup:['Groups that look like places','One click in Structure: a group that is a place becomes a site (its people go on it), and a group like "Leeds - Cooks" becomes the team "Cooks".'],depth:['Paths deeper than 5 levels','They are shortened to the bottom 5 levels.'],level:['Columns that add no level','A column with one value on every row is not a level. Set it to Ignore in the column table.'],sheet:['Sheet names used as values','Confirm the sheet name is a real group, site or role, or change how the columns are read.'],dupuser:['Possible duplicate people','Both are kept. Check they are different people, or delete one row in the file.'],identity:['People without email','Their employee ID is used as username.'],email:['Email problems','Corrections are listed. Domain typos that look like a free provider are shown, never changed.'],sharedemail:['Several people share one email address','Mitti needs one login per person. When people share an email, each logs in with their employee ID, and the email is kept in the field "Shared mailbox". Someone with no ID cannot get a login: type one below.'],dupid:['Same employee ID, different people','Both are kept. Check the file.'],seathint:['Seat names in job titles','They are not groups. Shown as a hint on the People page; no seat is changed.'],nosite:['People with no site','They are on "Site to confirm" until you move them. Remove that site before upload.']};
+const idFixKey=(r)=>normKey((r.first||'')+' '+(r.last||''))+'|'+String(r.email||'').toLowerCase();
+const SEV_RANK={bad:0,warn:1,info:2}; const SEV_PILL={bad:'bad',warn:'warn',info:'ok'};
 function flagCards(other){ const by={}; other.forEach(i=>{ (by[i.type]=by[i.type]||[]).push(i); });
-  return '<h3>Flags</h3>'+Object.entries(by).map(([t,list])=>{ const f=FLAGFIX[t]||[t,'Check these items.']; return '<details class="card"><summary><b>'+esc(f[0])+'</b> <span class="pill '+(list.some(i=>i.sev==='bad')?'bad':'warn')+'">'+list.length+'</span><div class="small"><b>What I will do:</b> '+esc(f[1])+'</div></summary><ul class="clean small">'+list.slice(0,60).map(i=>'<li>'+esc(i.note)+'</li>').join('')+(list.length>60?'<li class="muted">and '+(list.length-60)+' more</li>':'')+'</ul></details>'; }).join(''); }
-function scanCard(){ if(!S.scan||!S.scan.length) return ''; return '<div class="card"><h3>File check <span class="muted small">what I found before cleaning</span></h3><ul class="clean">'+S.scan.map(f=>'<li><b>'+esc(f.title)+'</b>: '+esc(f.line)+(f.act?' <button class="btn sec sm" data-act="'+f.act+'">'+esc(f.actLabel)+'</button>':'')+(f.acts?f.acts.map(a=>' <button class="btn sec sm" data-act="'+a.act+'" data-v="'+esc(a.v)+'">'+esc(a.label)+'</button>').join(''):'')+'</li>').join('')+'</ul></div>'; }
+  const rank=(l)=>Math.min(...l.map(i=>SEV_RANK[i.sev]===undefined?1:SEV_RANK[i.sev])); // Red first, then Amber, then Green
+  const groups=Object.entries(by).sort((a,b)=>rank(a[1])-rank(b[1]));
+  const li=(i)=>'<li><span class="pill '+(SEV_PILL[i.sev]||'warn')+'">'+({bad:'red',warn:'amber',info:'green'}[i.sev]||'amber')+'</span> '+esc(i.note)+(i.items&&i.items.length?'<div class="small" style="margin:6px 0 2px">'+i.items.slice(0,50).map(it=>'<div class="row" style="margin:3px 0;align-items:center"><span style="min-width:200px">'+esc(it.label)+' <span class="muted">'+esc(it.email)+'</span></span><input type="text" data-idfix="'+esc(it.k)+'" placeholder="Employee ID" style="max-width:160px" value="'+esc((S.idFix||{})[it.k]||'')+'"></div>').join('')+(i.items.length>50?'<div class="muted">and '+(i.items.length-50)+' more: add their IDs in the file</div>':'')+'</div>':'')+'</li>';
+  return '<h3>Flags</h3>'+groups.map(([t,list])=>{ const f=FLAGFIX[t]||[t,'Check these items.']; const r=rank(list); const sorted=list.slice().sort((a,b)=>(SEV_RANK[a.sev]??1)-(SEV_RANK[b.sev]??1)); return '<details class="card" '+(r===0?'open':'')+'><summary><b>'+esc(f[0])+'</b> <span class="pill '+(['bad','warn','ok'][r]||'warn')+'">'+list.length+'</span><div class="small"><b>What I will do:</b> '+esc(f[1])+'</div></summary><ul class="clean small">'+sorted.slice(0,60).map(li).join('')+(list.length>60?'<li class="muted">and '+(list.length-60)+' more</li>':'')+'</ul></details>'; }).join(''); }
+function scanCard(){ if(!S.scan||!S.scan.length) return '';
+  // Only the choices you can still change are shown (Red > Amber). What the tool decided with confidence is folded away (Green).
+  const hasAct=(f)=>!!(f.act||(f.acts&&f.acts.length)); const R={bad:0,warn:1,info:2};
+  const li=(f)=>'<li><span class="pill '+(hasAct(f)?(f.sev==='bad'?'bad':'warn'):'ok')+'">'+(hasAct(f)?(f.sev==='bad'?'red':'amber'):'green')+'</span> <b>'+esc(f.title)+'</b>: '+esc(f.line)+(f.act?' <button class="btn sec sm" data-act="'+f.act+'">'+esc(f.actLabel)+'</button>':'')+(f.acts?f.acts.map(a=>' <button class="btn sec sm" data-act="'+a.act+'" data-v="'+esc(a.v)+'">'+esc(a.label)+'</button>').join(''):'')+'</li>';
+  const choices=S.scan.filter(hasAct).sort((x,y)=>(R[x.sev]??1)-(R[y.sev]??1)), decided=S.scan.filter(f=>!hasAct(f));
+  return '<div class="card"><h3>File check <span class="muted small">'+(choices.length?choices.length+' choice'+(choices.length>1?'s':'')+' for you':'nothing to decide')+'</span></h3>'+(choices.length?'<ul class="clean">'+choices.map(li).join('')+'</ul>':'')+(decided.length?'<details><summary class="small muted">Decided by the tool ('+decided.length+')</summary><ul class="clean">'+decided.map(li).join('')+'</ul></details>':'')+'</div>'; }
 function cleanSections(){
   const I=S.issues; const cats=cleanCats();
   const autoM=I.filter(i=>(i.type==='merge'||i.type==='near-existing')&&i.sim>=0.85);
@@ -2254,12 +2366,15 @@ function accessExample(){
   const lead=ex?'<p><b>'+esc(plain(ex.statement))+'</b></p>':'<p>Your people sit in two places at once: where they work, and what they do. Mitti keeps those apart on purpose, so you never have to rebuild one to change the other.</p>';
   const gTxt=grp?'the group <b>'+esc(grp.name)+'</b> ('+people(grp.count)+')':gv?'a group such as <b>'+esc(gv.name)+'</b> ('+people(gv.count)+')':'';
   const sTxt=st?'the site <b>'+esc(st.name)+'</b>':top?'a top site such as <b>'+esc(top.name)+'</b>':'';
-  const lines=[];
-  if(sTxt) lines.push('<li><b>Where people work</b> is the site tree. Someone added to '+sTxt+(st?(nBelow(st)?' also sees the '+nBelow(st)+' site'+(nBelow(st)===1?'':'s')+' below it':''):' sees every site below it')+', so a regional manager is added once, not site by site.</li>');
-  if(gTxt) lines.push('<li><b>What people do</b> is a group. When you share a checklist, assign a training or send a notice to '+gTxt+', it reaches those people on every site they work at, in one action. If someone changes site, the group follows them.</li>');
-  lines.push('<li><b>What people can do</b> is their role. It is set on top of their sites, so two people on the same site can have different access.</li>');
+  const col=(h,t)=>'<div><h4 style="margin:0 0 4px">'+h+'</h4><div class="small">'+t+'</div></div>';
+  const cols=[]; // three columns: sites, groups, roles
+  if(sTxt) cols.push(col('Where people work','The site tree. Someone added to '+sTxt+(st?(nBelow(st)?' also sees the '+nBelow(st)+' site'+(nBelow(st)===1?'':'s')+' below it':''):' sees every site below it')+', so a regional manager is added once, not site by site.'));
+  if(gTxt) cols.push(col('What people do','A group. When you share a checklist, assign a training or send a notice to '+gTxt+', it reaches those people on every site they work at, in one action. If someone changes site, the group follows them.'));
+  cols.push(col('What people can do','Their role, set on top of their sites. Two people on the same site can have different access.'));
+  const trn=groupView().filter(g=>g.node&&g.count).find(g=>/train|apprenti|stagiaire|azubi|aprendiz|estagi/i.test(g.name))||gv; // one example under the columns: a training for one group
+  const exTxt=trn?'<p class="small" style="margin-top:10px"><b>Example.</b> To assign a specific training to <b>'+esc(trn.name)+'</b> ('+people(trn.count)+'), use the Group × Membership assignation rule: the training reaches exactly those people, on every site, and new members of the group get it too.</p>':'';
   const setup=ex&&(grp||st)?'<p class="small">In this setup: '+(grp?'the group <b>'+esc(grp.name)+'</b> has '+people(grp.count)+'. ':'')+(st?'The site <b>'+esc(st.name)+'</b> ('+esc(levelName(st.level))+') includes '+nBelow(st)+' site'+(nBelow(st)===1?'':'s')+' below it.':'')+'</p>':'';
-  const body=lead+said+setup+(lines.length?'<p class="muted" style="margin-bottom:4px">What this means for you day to day:</p><ul class="clean">'+lines.join('')+'</ul>':'')+'<p class="small muted">If one of these does not match how you work, say so now: sites, groups and roles are easier to adjust before the first upload.</p>';
+  const body=lead+said+setup+'<p class="muted" style="margin-bottom:4px">What this means for you day to day:</p><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px">'+cols.join('')+'</div>'+exTxt+'<p class="small muted">If one of these does not match how you work, say so now: sites, groups and roles are easier to adjust before the first upload.</p>';
   return '<div class="card"><h3>Why this structure</h3>'+body+'</div>';
 }
 function demoView(){
@@ -2269,7 +2384,7 @@ function demoView(){
    '<div class="card"><h3>Sites</h3>'+demoSitesLegend()+treeHtml('demo')+'</div>'+
    '<div class="card"><h3>Groups</h3>'+demoGroupsLegend()+groupView().filter(g=>g.node).map(g=>'<div style="margin-bottom:8px"><b>'+esc(g.name)+'</b> <span class="pill">'+g.count+'</span> '+statusPill(g.status)+(g.acct&&g.acct.dynamic?' <span class="pill info" title="Members are set by rules in Mitti; people cannot be added by hand.">rule-based</span>':'')+'<div class="small muted">'+esc(descText('groups',g).text)+'</div></div>').join('')+'</div>'+
    (P.roles.length?'<div class="card"><h3>Roles</h3>'+demoRolesLegend()+'<div class="grid2">'+P.roles.map(r=>{ const rs=roleStats(r); return '<div><b>'+esc(r.name)+'</b> <span class="pill">'+rs.people+' '+(rs.people===1?'person':'people')+'</span> '+rs.seats.map(x=>'<span class="pill '+x.cls+'">'+x.n+' × '+esc(x.label)+'</span>').join(' ')+'<div class="small muted">'+esc(r.description)+'</div></div>'; }).join('')+'</div></div>':'')+
-   accessExample()+'</div>';
+   accessExample()+askCustomerCard()+'</div>';
 }
 
 
@@ -2355,13 +2470,22 @@ function loadSample(){
   toast('Loaded a small sample: '+S.plan.users.length+' people'); render();
 }
 async function loadFiles(list){
-  S.busy='file'; render();
+  const bytes=list.reduce((n,f)=>n+(f.size||0),0);
+  S.busy='file'; clockStart('file',Math.max(2,bytes/estGet('file')),{note:'file 1 of '+list.length}); render();
   try{
-    for(const f of list){ const sh=await readFile(f); S.sheets.push(...sh); }
+    let k=0;
+    for(const f of list){ if(S.clock) S.clock.note='file '+(++k)+' of '+list.length; const sh=await readFile(f); S.sheets.push(...sh); }
     S.inferred=false; S.cleanOk=false; S.reviewed={}; S.overrides={}; S.groupRuleOff=false; S.topSiteOff=false; S.orgParentOff=false; S.topWrap=true; S.mqueue=[]; S.reTouched=false; S.siteChanges=[]; S.allowRestructure=false; S.moveUsers=false; S.mapping=profileSheets(); buildPlan(); toast('Read '+S.sheets.length+' sheets, built a first plan with rules');
   }catch(e){ toast('Could not read file: '+(e.message||e)); }
+  { const took=clockStop(); if(bytes>50000&&took>1) estSet('file',bytes/took); }
   S.busy=''; render();
 }
+function resetFile(){
+  S.sheets=[]; S.plan=null; S.mapping=null; S.issues=[]; S.overrides={}; S.reviewed={}; S.cleanOk=false; S.inferred=false; S.structured=false;
+  S.mqueue=[]; S.siteChanges=[]; S.reTouched=false; S.allowRestructure=false; S.moveUsers=false; S.undo=[]; S.demo=false; S.preflight=null; S.confirm=false; S.resetAsk=false; S.idFix={};
+  toast('File cleared. Drop a new file.'); render();
+}
+const resetNeedsConfirm=()=>!!(S.inferred||S.cleanOk||Object.keys(S.overrides||{}).length||Object.keys(S.reviewed||{}).length||(S.undo||[]).length);
 /* ========================================================================
    Token bridge. The page never calls the Mitti API. It saves the token and the plan in the page database
    (collection "handoff") and sends a comment to Claude, who runs runner.mjs in the chat session (docs/runbook.md)
@@ -2758,6 +2882,7 @@ document.addEventListener('click',async(ev)=>{
     case 'keepinactive': S.keepInactive=!S.keepInactive; buildPlan(); break;
     case 'catall': { const el0=document.getElementById('cat-'+b.dataset.cat); if(el0) S._anc={id:'cat-'+b.dataset.cat,top:el0.getBoundingClientRect().top}; const c=cleanCats()[b.dataset.cat]; if(c){ c.items.forEach(i=>{ S.overrides[i.key]=b.dataset.v==='1'; }); S.reviewed[c.key]=true; buildPlan(); } break; }
     case 'sample': loadSample(); return;
+    case 'resetfile': if(resetNeedsConfirm()&&!S.resetAsk){ S.resetAsk=true; clearTimeout(S._rt); S._rt=setTimeout(()=>{ S.resetAsk=false; render(); },5000); break; } clearTimeout(S._rt); resetFile(); return;
     case 'pickreq': pickRequest(b.dataset.id); return;
     case 'clearreq': S.ctx.sel=null; S.reqs.q=''; render(); return;
     case 'reqretry': S.reqs.tried=false; S.reqs.loading=false; S.reqs.error=''; loadRequests(); return;
@@ -2806,6 +2931,7 @@ document.addEventListener('input',(ev)=>{
   else if(t.dataset.csvseat){ S.csv.seatName[t.dataset.csvseat]=t.value; }
   else if(t.dataset.csvps){ S.csv.ps[t.dataset.csvps]=t.value; }
   else if(t.dataset.rid){ S.roleIds[t.dataset.rid]=t.value.trim(); }
+  else if(t.dataset.idfix!==undefined){ (S.idFix||(S.idFix={}))[t.dataset.idfix]=t.value.trim(); }
 });
 document.addEventListener('change',async(ev)=>{
   const t=ev.target;
@@ -2826,7 +2952,8 @@ document.addEventListener('change',async(ev)=>{
   else if(t.id==='base'){ S.api.base=t.value; S.api.connected=false; S.api.transport=''; render(); }
   else if(t.id==='migdec'){ S.ctx.migDec=t.value==='add'?'':t.value; render(); }
   else if(t.id==='mode'){ S.modeOverride=t.value; annotateMigration(); render(); }
-  else if(t.id==='defseat'){ S.defaultSeat=t.value; render(); }
+  else if(t.id==='defseat'){ S.defaultSeat=t.value; S.seatTouched=true; render(); }
+  else if(t.dataset.idfix!==undefined){ (S.idFix||(S.idFix={}))[t.dataset.idfix]=t.value.trim(); buildPlan(); render(); toast(t.value.trim()?'ID saved, the person is back in the plan.':'ID removed.'); }
   else if(t.id==='structonly'){ S.structureOnly=t.checked; render(); }
   else if(t.id==='sendemail'){ S.sendEmail=t.checked; render(); }
   else if(t.id==='allowre'){ S.allowRestructure=t.checked; S.reTouched=true; render(); }
