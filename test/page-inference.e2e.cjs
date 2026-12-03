@@ -54,6 +54,18 @@ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'infer-')); fs.writeFileSync(path
  ok(JSON.stringify(misc.sep)===JSON.stringify([';',';',',','\t',',']),'CSV separator: a title row or a quoted first cell does not decide: '+JSON.stringify(misc.sep));
  ok(JSON.stringify(misc.lk)===JSON.stringify([2]),'an empty level is skipped, not an error: '+JSON.stringify(misc.lk));
  ok(misc.csv==="'=1+1,'+44 20,'-5,'@x,ok,\"a,b\",\"line\r\nbreak\"",'exported CSV: a leading = + - @ is neutralised, \\r is quoted: '+JSON.stringify(misc.csv));
+ // 9. D10: the account is re-read just before Write; if anything was created since, nothing is written
+ const wr=await p.evaluate(async()=>{
+   const out={}; const oldAcct={sites:[{id:'s1'}],groups:[{id:'g1'}],users:[{id:'u1'}],permissionSets:[],truncated:[]};
+   let wrote=0; window.mittiUpload=async()=>{ wrote++; return {mode:'write',created:{sites:0,groups:0,users:0},updated:{users:0},roleAssignments:0,errors:[]}; };
+   const attempt=async(fresh)=>{ S.account=oldAcct; S.api.token='t'; S.confirm=true; S.confirmSig=planSig(); window.mittiReadAccount=async()=>fresh; wrote=0; await runUpload(); return {wrote,err:(S.uploadReport.errors||[]).map(x=>x.message).join(' ')}; };
+   out.same=await attempt({...oldAcct});
+   out.newSite=await attempt({...oldAcct,sites:[{id:'s1'},{id:'s2'}]});
+   out.cut=await attempt({...oldAcct,truncated:['users']});
+   return out; });
+ ok(wr.same.wrote===1&&!wr.same.err,'an unchanged account: Write goes ahead with no extra step: '+JSON.stringify(wr.same));
+ ok(wr.newSite.wrote===0&&/1 new site/.test(wr.newSite.err)&&/Nothing was written/.test(wr.newSite.err),'a site created since the read stops Write, nothing written: '+JSON.stringify(wr.newSite));
+ ok(wr.cut.wrote===0&&/could not be read completely/.test(wr.cut.err),'an incomplete fresh read stops Write: '+JSON.stringify(wr.cut));
  ok(errs.length===0,'no page errors '+errs.join(' | '));
  await b.close(); console.log(fails?fails+' FAILED':'ALL PASSED'); process.exit(fails?1:0);
 })();

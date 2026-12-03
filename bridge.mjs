@@ -7,7 +7,7 @@
  *   result-doc     --report report.json --req-id R --plan-sha S --out F   the dry-run result the page shows
  *   apply-doc      --report report.json --result-id ID --out F            the apply result the page shows
  *   check-approval --approve A.json --result R.json --plan-meta M.json --plan mitti-plan.json
- *                                                                          exit 0 only if the button approved THIS result and THIS plan file
+ *                                                       [--max-age-min 60]   exit 0 only if the button approved THIS result and THIS plan file, recently
  *   whoami-doc     --report who.json --req-id R --out F                    the token check the page shows (organisation the token reaches)
  *   with-token     --secret S.json [--emailless P.json] -- <command...>   run a command with MITTI_TOKEN (and MITTI_EMAILLESS_PASSWORD) set, never printed
  */
@@ -21,7 +21,7 @@ const [cmd, ...rest] = process.argv.slice(2);
 const dd = rest.indexOf('--');
 const { values: a } = parseArgs({
   args: dd >= 0 ? rest.slice(0, dd) : rest,
-  options: { snapshot: { type: 'string' }, 'out-dir': { type: 'string' }, 'req-id': { type: 'string' }, 'in-dir': { type: 'string' }, out: { type: 'string' }, report: { type: 'string' }, 'plan-sha': { type: 'string' }, 'result-id': { type: 'string' }, approve: { type: 'string' }, result: { type: 'string' }, 'plan-meta': { type: 'string' }, plan: { type: 'string' }, secret: { type: 'string' }, emailless: { type: 'string' } },
+  options: { snapshot: { type: 'string' }, 'out-dir': { type: 'string' }, 'req-id': { type: 'string' }, 'in-dir': { type: 'string' }, out: { type: 'string' }, report: { type: 'string' }, 'plan-sha': { type: 'string' }, 'result-id': { type: 'string' }, approve: { type: 'string' }, result: { type: 'string' }, 'plan-meta': { type: 'string' }, plan: { type: 'string' }, secret: { type: 'string' }, 'max-age-min': { type: 'string' }, emailless: { type: 'string' } },
 });
 const MAX_DOC = 180000; // characters of JSON per document (the store allows 256 KiB)
 const read = (f) => JSON.parse(readFileSync(f, 'utf8'));
@@ -89,6 +89,12 @@ if (cmd === 'snapshot-docs') {
   // The file the runner will be given must be the plan the human approved, byte for byte.
   const fileSha = sha256(readFileSync(a.plan, 'utf8'));
   if (fileSha !== pm.sha256) why.push('the plan file given to the runner is not the plan that was saved and approved');
+  // An approval and its dry run are only good for a short time: the account can change in between (default 60 minutes, --max-age-min to change it).
+  const maxAge = Number(a['max-age-min'] || 60) * 60000;
+  for (const [label, at] of [['approval', ap.at], ['dry-run result', rs.at]]) {
+    const t = Date.parse(at || '');
+    if (!t) why.push(`the ${label} has no time`); else if (Date.now() - t > maxAge) why.push(`the ${label} is older than ${maxAge / 60000} minutes: run the dry run again`);
+  }
   if (!rs.ok) why.push('the dry-run result is not ok');
   if (ap.resultId !== rs.resultId) why.push('the approval is for a different result');
   if (ap.pageSha !== rs.planSha) why.push('the approval is for a different plan');

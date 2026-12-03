@@ -519,6 +519,37 @@ test('P6: a manual-list cell that starts with = + - @ cannot run as a formula', 
   await m.close();
 });
 
+test('S4: a roleId with characters an ID never has (it goes into a URL) stops the plan', async () => {
+  const m = await fresh();
+  const plan = basePlan(); plan.roles = [{ name: 'Auditor', description: 'y', permissions: [], roleId: '../users/x?y' }]; plan.users[0].roles = ['Auditor'];
+  const r = await run(m, plan, ['--confirm']);
+  assert.equal(r.code, 2, r.out + r.err); assert.match(r.out + r.err, /roleId with characters an ID never has/); assert.equal(m.db.log.length, 0); await m.close();
+});
+
+test('D6: the same site listed twice for one person is sent once', async () => {
+  const m = await fresh();
+  const plan = basePlan({ sites: [{ path: ['Depot 10'] }], groups: [], users: [{ username: 'dup@example.com', first: 'D', last: 'U', seat: 'SUBSCRIPTION_SEAT_TYPE_COLLABORATOR', groups: [], sites: ['Depot 10', 'Depot 10'], roles: [] }] });
+  const r = await run(m, plan, ['--confirm']);
+  assert.equal(r.code, 0, r.out + r.err);
+  const call = m.db.hits.find((h) => /users\/upsert$/.test(h.path) && !h.body.validate_only);
+  assert.equal(call.body.users[0].user.sites.add.length, 1); await m.close();
+});
+
+test('D7: a person who is inactive in the account is named in the dry run', async () => {
+  const m = await fresh();
+  m.seedUser('gone@example.com', { status: 'USER_ACTIVE_STATUS_INACTIVE' });
+  const plan = basePlan({ sites: [{ path: ['Depot 10'] }], groups: [], users: [{ username: 'gone@example.com', first: 'G', last: 'O', seat: 'SUBSCRIPTION_SEAT_TYPE_COLLABORATOR', groups: [], sites: ['Depot 10'], roles: [] }] });
+  const r = await run(m, plan);
+  assert.match(r.out, /gone@example.com" is inactive in the account/); assert.equal(m.db.log.length, 0); await m.close();
+});
+
+test('D9: a run that dies (network) still writes a partial report with the reason', async () => {
+  const m = await fresh(); await m.close(); // nothing is listening any more
+  const r = await run(m, basePlan(), ['--confirm']);
+  assert.equal(r.code, 1); assert.ok(r.report, 'a report exists'); assert.ok(r.report.errors.some((e) => e.where === 'run'));
+  assert.ok(!JSON.stringify(r.report).includes(TOKEN));
+});
+
 test('--whoami reads only the organisation name, writes nothing, and never prints the token', async () => {
   const m = await fresh();
   const dir = mkdtempSync(join(tmpdir(), 'who-'));

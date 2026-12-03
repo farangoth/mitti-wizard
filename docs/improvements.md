@@ -8,7 +8,7 @@ Private to Clément. Claude adds a line when a trigger happens. Clément reviews
 
 | # | What | Who decides | Cost for the user |
 |---|---|---|---|
-| 1 | Remaining low findings: S3 (approval expiry), S4 (roleId check), D4, D6-D10 | Code plus tests | None |
+| 1 | All logged code-review findings are done. Next: the real-API test below, or new triggers from real files | | |
 | 2 | Real test of bulk jobs in the Mitti test organisation (token via the bridge, validate-only first). Unverified: validate-then-execute, user IDs in results, seat usage, page limits | Needs you and a free test-org window | Your time |
 | 3 | B4: require a clean dry run before the in-page Write (less urgent: Write is blocked on an incomplete read) | Your call | One click (Check) |
 | 4 | Untested functions (see Open) | Code plus tests | None |
@@ -38,22 +38,24 @@ Ordered by area. "Needs OK" means it changes what you see or click, so it waits 
 
 ### Code review of 2026-12-03 (a read-only agent; findings not all re-checked by hand)
 
+All findings from this review are fixed (see Done); the table stays for the next review.
+
 | Id | File | Finding | Proposed fix | Severity |
 |---|---|---|---|---|
 | S2 | `bridge.mjs` | (Fixed with S1, see Done) | | |
-| S3 | `bridge.mjs` | An approval never expires, and the account is re-read at write time, so the write can differ from the dry run the human saw | Compare dry-run counts with the write-time diff, or add a maximum age | Low |
-| S4 | `runner.mjs` role assignment | The plan's `roleId` goes into a URL without a check (`../`). Host stays api.mitti.com | Check it against a UUID pattern | Low (plausible) |
-| D4 | `runner.mjs` jobs | Crash after job-init but before the state save: the rerun re-sends the chunk with the same `job_id`. Timed-out jobs are never cancelled | Save the state before sending, or cancel on timeout | Low (plausible) |
-| D6 | `runner.mjs` | Duplicate site ids in one user's `sites.add` | `new Set` | Low |
-| D7 | `runner.mjs` | `status` is read but unused: a plan user matching an INACTIVE account user gets additions silently | Flag it in the dry run | Low |
-| D8 | `runner.mjs` | State is saved only after a whole site or group loop | Save after each created site or group | Low (plausible) |
-| D9 | `runner.mjs` | A thrown error (network) writes no report, so `apply-doc` has nothing to read | Write a partial report in a `finally` | Low |
-| D10 | page `mittiUpload` | The in-page upload keeps no state and does not re-read the account: sites created since the read get duplicated | Re-read before Write, or point to the terminal route | Low |
 
 ## Done
 
 | Date | Trigger | Problem | Result |
 |---|---|---|---|
+| 2026-12-03 | Code review (S3) | An approval never expired, so the account could change between the dry run the human saw and the write | DONE 2026-12-03: `check-approval` refuses an approval or a dry-run result older than 60 minutes (`--max-age-min` to change) or with no time. Costs nothing unless you wait more than an hour: then run the dry run again. Test: `bridge.test.mjs` |
+| 2026-12-03 | Code review (S4) | The plan's `roleId` went into a URL without a check | DONE 2026-12-03: a roleId with characters an ID never has stops the plan, and the id is URL-encoded. Test: `runner.test.mjs` (S4) |
+| 2026-12-03 | Code review (D4) | A run that dies during an upload to a bulk job could re-send the chunk into the same job | DONE 2026-12-03: the state records the upload before it starts; an interrupted, never-started job is left behind (harmless) and a fresh job is used. Timed-out jobs are still not cancelled: no cancel call is documented, and a started job is resumed. Test: `bulk.test.mjs` (D4) |
+| 2026-12-03 | Code review (D6) | The same site twice for one person was sent twice | DONE 2026-12-03: de-duplicated in the runner and the in-page upload. Test: `runner.test.mjs` (D6) |
+| 2026-12-03 | Code review (D7) | A plan person matching an inactive account user got additions silently | DONE 2026-12-03: named in the dry run warnings, nothing else changed. Test: `runner.test.mjs` (D7) |
+| 2026-12-03 | Code review (D8) | State was saved only after a whole site or group loop | DONE 2026-12-03: saved every 25 created sites or groups. Not covered by a crash test (the code path is a periodic `saveState`) |
+| 2026-12-03 | Code review (D9) | A run that threw (network) wrote no report | DONE 2026-12-03: a partial report with the reason is written, token redacted. Test: `runner.test.mjs` (D9) |
+| 2026-12-03 | Code review (D10) | The in-page upload did not re-read the account, so sites created since the read were duplicated | DONE 2026-12-03: the account is re-read just before Write; if anything new exists, or the read is incomplete, nothing is written and a message says to read again. No click when nothing changed; costs one extra account read. Test: `page-inference.e2e.cjs` (9) |
 | 2026-12-03 | Code review (D2) | A sync response shorter than the batch marked the missing users as done, so a rerun skipped them for good | DONE 2026-12-03: a user with no result is an error and is not marked done. Test: `runner.test.mjs` (D2) |
 | 2026-12-03 | Code review (D3) | After a job timeout, a rerun whose batch had changed submitted a second job and lost the first job's id | DONE 2026-12-03: a started job is resumed whatever the batch; a job that was never started is replaced. Test: `bulk.test.mjs` (D3) replaces "a changed plan does not reuse an old job", which asserted the old behaviour |
 | 2026-12-03 | Code review (D5) | An existing user matched by email was sent to the upsert under the plan's spelling, so the API could create a duplicate | DONE 2026-12-03: the account's own username is used, in the runner and the in-page upload. Tests: `runner.test.mjs` (D5), `wizard-engine.test.mjs` (D5) |

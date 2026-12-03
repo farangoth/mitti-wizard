@@ -242,7 +242,7 @@ async function mittiUpload(plan, api, log, opts){
     const o={username:(u.existing&&u.accountUsername)||u.email,first_name:u.first||undefined,last_name:u.last||undefined};
     if(!u.existing){ o.seat_type=u.seat; if(u.permissionSetId) o.permission_set={id:u.permissionSetId}; o.status='USER_ACTIVE_STATUS_ACTIVE'; if(u.timezone) o.timezone=u.timezone; if(u.emailless&&opts.emaillessPassword) o.password=opts.emaillessPassword; } // email-less users need a password (3 of: upper, lower, number, symbol)
     if(refs){
-      const g=(u.groupKeys||[]).map(k=>ids[k]).filter(Boolean), s=(u.siteKeys||[]).map(k=>ids[k]).filter(Boolean);
+      const g=[...new Set((u.groupKeys||[]).map(k=>ids[k]).filter(Boolean))], s=[...new Set((u.siteKeys||[]).map(k=>ids[k]).filter(Boolean))];
       // verified against the real API: the field is `add`. `add_references` is silently ignored (no error, no membership).
       if(g.length) o.groups={add:g.map(id=>({id}))};
       if(s.length) o.sites={add:s.map(id=>({id}))};
@@ -2643,10 +2643,20 @@ async function runPreflight(){
   S.busy=''; render();
 }
 const planSig=()=>{ const s=JSON.stringify(uploadPlan()); let h=5381; for(let i=0;i<s.length;i++) h=((h<<5)+h+s.charCodeAt(i))|0; return h; }; // cheap fingerprint: the tick is only good for the plan that was on screen when it was given
+const accountNewSince=(a,b)=>{ const f=(k)=>{ const known=new Set(((a&&a[k])||[]).map(x=>x.id)); return ((b&&b[k])||[]).filter(x=>!known.has(x.id)).length; }; return {sites:f('sites'),groups:f('groups'),users:f('users')}; }; // what a fresh read has that the read the plan was matched to did not
 async function runUpload(){
   if(readIncomplete()||!S.confirm||S.confirmSig!==planSig()){ S.confirm=false; S.confirmSig=0; render(); return; }
   S.busy='up'; S.uploadLog=[]; render();
-  try{ S.uploadReport=await mittiUpload(uploadPlan(),transport,uploadLogFn,{mode:'write'}); }
+  try{
+    // The plan was matched to the account as it was read. If anything was created since, Write would duplicate it: check just before writing (no click when nothing changed).
+    const fresh=await mittiReadAccount(transport,()=>{}), c=accountNewSince(S.account,fresh);
+    if(c.sites||c.groups||c.users||(fresh.truncated&&fresh.truncated.length)||fresh.usersError){
+      const what=[c.sites&&c.sites+' new site'+(c.sites>1?'s':''),c.groups&&c.groups+' new group'+(c.groups>1?'s':''),c.users&&c.users+' new user'+(c.users>1?'s':'')].filter(Boolean).join(', ');
+      S.uploadReport={mode:'write',created:{sites:0,groups:0,users:0},updated:{users:0},roleAssignments:0,errors:[{where:'check before writing',message:'Nothing was written. '+(what?'The account changed since it was read ('+what+'). ':'The account could not be read completely. ')+'Read the account again, then check the plan.'}]};
+      S.busy=''; S.confirm=false; render(); return;
+    }
+    S.uploadReport=await mittiUpload(uploadPlan(),transport,uploadLogFn,{mode:'write'});
+  }
   catch(e){ uploadLogFn('FAILED: '+(e.message||e)); S.uploadReport={mode:'write',created:{sites:0,groups:0,users:0},updated:{users:0},roleAssignments:0,errors:[{where:'upload',message:e.message||String(e)}]}; }
   S.busy=''; S.confirm=false; render();
 }

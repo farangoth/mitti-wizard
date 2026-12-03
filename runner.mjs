@@ -302,6 +302,7 @@ function build(acct) {
     const b = badName(r.name);
     if (b) prob(`Role name "${r.name}" ${b}.`);
     if (String(r.name || '').length > 36) prob(`Role name "${r.name}" is over 36 characters.`);
+    if (r.roleId && !/^[A-Za-z0-9_-]{1,100}$/.test(String(r.roleId))) prob(`Role "${r.name}" has a roleId with characters an ID never has (it goes into a URL).`);
     if (String(r.description || '').length > 200) prob(`Role "${r.name}" description is over 200 characters.`);
     roles.set(normKey(r.name), r);
   }
@@ -338,6 +339,7 @@ function build(acct) {
     const found = byName.get(uk);
     row.state = found ? 'exists' : 'new';
     row.id = found?.id || '';
+    if (found && /INACTIVE|SUSPEND|DEACTIV|DISABLE/i.test(String(found.status || ''))) warnings.push(`User "${username}" is ${String(found.status).replace(/^USER_ACTIVE_STATUS_/, '').toLowerCase()} in the account: additions are applied but the person stays that way.`);
     row.apiUsername = found?.username || ''; // the account's own username: an existing user is addressed by it, never by the plan's spelling or email
     if (row.emailless || !username.includes('@')) { row.noEmail = true; warnings.push(`User "${username}" has no email: gets the default password from MITTI_EMAILLESS_PASSWORD (shared by all email-less users).`); }
     if (!found) {
@@ -435,16 +437,18 @@ async function upsertJob(batch, validateOnly) {
   // A job that was started may still be running at Mitti: resume it whatever the batch looks like now (a rerun re-reads the account, so the content can differ),
   // never submit a second one and lose the first id. People missing from its results get "no result" and are picked up by the next run.
   // A job that was never started holds only uploaded users and is harmless: a changed batch starts a new one.
-  if (rec && rec.id && rec.started && rec.fp !== fp) log(`  resuming bulk job ${rec.id} (already started; the plan content changed since, people it did not cover are picked up by the next run)`);
-  else if (!rec || rec.fp !== fp) rec = state.jobs[kind] = { fp, id: '', added: 0, started: false };
+  if (rec && rec.id && !rec.started && rec.sending >= 0) { log(`  an earlier upload to bulk job ${rec.id} was interrupted and the job was never started: starting a fresh job (the old one is harmless)`); rec = state.jobs[kind] = { fp, id: '', added: 0, started: false, sending: -1 }; }
+  else if (rec && rec.id && rec.started && rec.fp !== fp) log(`  resuming bulk job ${rec.id} (already started; the plan content changed since, people it did not cover are picked up by the next run)`);
+  else if (!rec || rec.fp !== fp) rec = state.jobs[kind] = { fp, id: '', added: 0, started: false, sending: -1 };
   else if (rec.id) log(`  resuming bulk job ${rec.id} (${rec.started ? 'already started' : rec.added + ' users added so far'}) instead of submitting again`);
   // 1) add the users, 2000 per call; the job_id comes back from the first call
   for (let from = rec.started ? batch.length : rec.added; from < batch.length; from += BULK_CHUNK) {
     const part = batch.slice(from, from + BULK_CHUNK);
     await pace('jobinit', 180);
+    rec.sending = from; saveState(); // if the run dies during this call, the rerun cannot tell whether the chunk arrived: it starts a fresh job (an unstarted job is harmless)
     const r = await api('POST', '/users/v1/users/upsert/jobs', { ...(rec.id ? { job_id: rec.id } : {}), users: part.map((u) => ({ user: u.body })) });
     if (r.status !== 200 || !r.json?.job_id) { addErr(where, r.status, 'bulk job: adding users failed: ' + apiMsg(r)); return null; }
-    rec.id = r.json.job_id; rec.added = from + part.length; saveState();
+    rec.id = r.json.job_id; rec.added = from + part.length; rec.sending = -1; saveState();
     log(`  job ${rec.id}: ${rec.added}/${batch.length} users added`);
   }
   // 2) start it. email_settings defaults to SENDING welcome emails when omitted, so it is always sent explicitly.
@@ -740,6 +744,7 @@ async function main() {
     const id = r.json?.structure?.id;
     if (r.status !== 200 || !id) { addErr(`site ${s.path.join(' > ')}`, r.status, apiMsg(r)); continue; }
     siteId[s.key] = id; state.siteIds[s.key] = id; report.created.sites++;
+    if (report.created.sites % 25 === 0) saveState(); // a crash keeps most of the ids, so a rerun does not create them again
   }
   state.stages.sites = 'done'; saveState();
   log(`  sites created: ${report.created.sites}`);
@@ -749,6 +754,7 @@ async function main() {
     const id = r.json?.structure?.id;
     if (r.status !== 200 || !id) { addErr(`group ${g.name}`, r.status, apiMsg(r)); continue; }
     groupId[g.key] = id; state.groupIds[g.key] = id; report.created.groups++;
+    if (report.created.groups % 25 === 0) saveState();
   }
   state.stages.groups = 'done'; saveState();
   log(`  groups created: ${report.created.groups}`);
@@ -776,7 +782,7 @@ async function main() {
     if (state.usersDone[u.username.toLowerCase()]) continue;
     // a site whose ancestor is also assigned is redundant (the API rejects it)
     const ks = new Set(u.siteKeys);
-    const sIds = u.siteKeys.filter((k) => { for (let p = siteByKey.get(k)?.parentKey; p; p = siteByKey.get(p)?.parentKey) if (ks.has(p)) return false; return true; }).map((k) => siteId[k]);
+    const sIds = [...new Set(u.siteKeys)].filter((k) => { for (let p = siteByKey.get(k)?.parentKey; p; p = siteByKey.get(p)?.parentKey) if (ks.has(p)) return false; return true; }).map((k) => siteId[k]);
     const gIds = [...new Set(u.groupKeys)].map((k) => groupId[k]);
     if (sIds.some((x) => !x) || gIds.some((x) => !x)) { addErr(`user ${u.username}`, 0, 'a site or group reference could not be resolved to an ID (its creation failed). User skipped.'); continue; }
     let body;
@@ -859,7 +865,7 @@ async function main() {
     for (const it of items) { const r = rounds.find((x) => !x.ids.has(it.pair.user_id)); if (r) { r.ids.add(it.pair.user_id); r.items.push(it); } else rounds.push({ ids: new Set([it.pair.user_id]), items: [it] }); }
     for (const rd of rounds) for (const part of chunk(rd.items, 100)) {
       await paceOther();
-      const r = await api('POST', `/structures/v1/roles/${rid}/members`, { user_structure_pairs: part.map((p) => p.pair) });
+      const r = await api('POST', `/structures/v1/roles/${encodeURIComponent(rid)}/members`, { user_structure_pairs: part.map((p) => p.pair) });
       if (r.status !== 200) { addErr(`role ${rid}`, r.status, apiMsg(r)); continue; }
       const errs = r.json?.errors || [];
       for (const e of errs) addErr(`role assignment ${e.user_name || e.user_id}`, 200, e.reason || e.message || JSON.stringify(e));
@@ -901,4 +907,8 @@ function printErrors() {
   for (const [k, w] of Object.entries(g)) log(`  ${k}: ${w.length} (${w.slice(0, 5).join(', ')}${w.length > 5 ? ', ...' : ''})`);
 }
 
-main().then((c) => process.exit(c), (e) => { console.error(redact(e.stack || e.message)); process.exit(1); });
+main().then((c) => process.exit(c), (e) => {
+  console.error(redact(e.stack || e.message));
+  try { report.errors.push({ where: 'run', status: 0, message: redact(String(e.message || e)).slice(0, 300) }); writeFileSync(args.out, redact(JSON.stringify(report, null, 1))); console.error(`Partial report written to ${args.out}`); } catch { /* the failure happened before the report existed */ }
+  process.exit(1);
+});

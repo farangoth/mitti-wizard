@@ -74,7 +74,7 @@ Trigger: a comment "Mitti plan check <reqId>: DRY RUN".
 Trigger: a comment "Mitti apply APPROVED with the page button".
 
 1. `get` `handoff/approve`, `handoff/plan-result`, `handoff/plan-meta` with `out_dir`.
-2. `node bridge.mjs check-approval --approve <approve.json> --result <plan-result.json> --plan-meta <plan-meta.json> --plan <scratch>/mitti-plan.json`. `--plan` is the exact file you will give to the runner: the check compares its sha256 with the approved plan.
+2. `node bridge.mjs check-approval --approve <approve.json> --result <plan-result.json> --plan-meta <plan-meta.json> --plan <scratch>/mitti-plan.json`. `--plan` is the exact file you will give to the runner: the check compares its sha256 with the approved plan. It also refuses an approval or a dry-run result older than 60 minutes (`--max-age-min N` to change): then run the dry run again.
    If it does not print `APPROVED ACK_SEATS=N`, **stop**: write nothing, and reply with the reason it printed.
 3. Run with the same plan file and flags as the dry run (including the same `--stages`), plus `--confirm` and, only when N is greater than 0, `--ack-seats N`:
    `node bridge.mjs with-token --secret <scratch>/secret/handoff/secret.json [--emailless <scratch>/secret/handoff/secret-emailless.json] -- node runner.mjs --plan <scratch>/mitti-plan.json --confirm [--ack-seats N] --state <scratch>/state-apply.json --out <scratch>/report-apply.json --manual-csv <scratch>/manual.csv`

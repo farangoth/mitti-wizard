@@ -56,10 +56,11 @@ test('check-approval: only a matching approve for this exact result and this exa
   const w = (n, o) => { writeFileSync(join(d, n), JSON.stringify(o)); return join(d, n); };
   const planText = JSON.stringify({ customer: 'Acme', users: [] }), plan = join(d, 'plan.json'); writeFileSync(plan, planText);
   const S1 = sha(planText);
-  const res = w('res.json', { ok: true, resultId: 'R1', planSha: S1, extraSeats: 2, stages: ['sites', 'groups', 'users', 'roles'] });
+  const NOW = new Date().toISOString();
+  const res = w('res.json', { ok: true, at: NOW, resultId: 'R1', planSha: S1, extraSeats: 2, stages: ['sites', 'groups', 'users', 'roles'] });
   const meta = w('meta.json', { sha256: S1, stages: 'sites,groups,users,roles' });
   const chk = (ap, extra = {}) => run(['check-approval', '--approve', w('a.json', ap), '--result', extra.res || res, '--plan-meta', extra.meta || meta, '--plan', extra.plan || plan]);
-  const ok = { resultId: 'R1', pageSha: S1, ackSeats: 2, stages: 'sites,groups,users,roles' };
+  const ok = { resultId: 'R1', pageSha: S1, ackSeats: 2, at: NOW, stages: 'sites,groups,users,roles' };
   const good = chk(ok);
   assert.equal(good.status, 0); assert.match(good.stdout, /APPROVED ACK_SEATS=2/);
   for (const [name, ap] of [['wrong result', { ...ok, resultId: 'R0' }], ['wrong plan', { ...ok, pageSha: 'S0' }], ['wrong seats', { ...ok, ackSeats: 0 }], ['wider scope than the dry run', { ...ok, stages: 'sites,groups,users,roles,removeold' }]]) {
@@ -68,8 +69,15 @@ test('check-approval: only a matching approve for this exact result and this exa
   }
   const changed = chk(ok, { meta: w('m2.json', { sha256: 'S9', stages: 'sites,groups,users,roles' }) });
   assert.equal(changed.status, 3); assert.match(changed.stderr, /plan changed/);
-  const notOk = chk(ok, { res: w('r2.json', { ok: false, resultId: 'R1', planSha: S1, extraSeats: 2, stages: ['sites'] }) });
+  const notOk = chk(ok, { res: w('r2.json', { ok: false, at: NOW, resultId: 'R1', planSha: S1, extraSeats: 2, stages: ['sites'] }) });
   assert.equal(notOk.status, 3);
+  // S3: an old approval or an old dry run is refused, and a missing time is refused
+  const OLD = new Date(Date.now() - 3 * 3600 * 1000).toISOString();
+  const oldAp = chk({ ...ok, at: OLD }); assert.equal(oldAp.status, 3); assert.match(oldAp.stderr, /approval is older than 60 minutes/);
+  const oldRes = chk(ok, { res: w('r3.json', { ok: true, at: OLD, resultId: 'R1', planSha: S1, extraSeats: 2, stages: ['sites', 'groups', 'users', 'roles'] }) });
+  assert.equal(oldRes.status, 3); assert.match(oldRes.stderr, /dry-run result is older/);
+  const noTime = chk({ resultId: 'R1', pageSha: S1, ackSeats: 2, stages: 'sites,groups,users,roles' }); assert.equal(noTime.status, 3); assert.match(noTime.stderr, /approval has no time/);
+  assert.equal(run(['check-approval', '--approve', w('a9.json', { ...ok, at: OLD }), '--result', w('r9.json', { ok: true, at: OLD, resultId: 'R1', planSha: S1, extraSeats: 2, stages: ['sites', 'groups', 'users', 'roles'] }), '--plan-meta', meta, '--plan', plan, '--max-age-min', '600']).status, 0, '--max-age-min widens the limit');
   // S1: an approval for plan A cannot be used with another plan file B
   const other = join(d, 'other.json'); writeFileSync(other, JSON.stringify({ customer: 'Acme', users: [{ username: 'x@acme.example' }] }));
   const swapped = chk(ok, { plan: other });
