@@ -2,7 +2,18 @@
 
 Private to Clément. Claude adds a line when a trigger happens. Clément reviews once a week; nothing here is changed or built without his approval.
 
-Last review: (none yet)
+Last review: 2026-12-03 (ranking below; nothing approved yet)
+
+## Next steps, ranked (review of 2026-12-03)
+
+1. Real test of bulk jobs in the Mitti test organisation (token via the bridge, validate-only first). Unverified: validate-then-execute, user IDs in results, seat usage, page limits. Needs the user.
+2. Runner risks with bulk jobs: duplicate users after a crash between init and saving state; timed-out jobs never cancelled; dry run and real run choose sync/jobs separately. Code plus tests.
+3. B4 decision: require a clean dry run before the in-page Write (costs one click). Needs the user's OK.
+4. B11 seat words ("Unpaid", "Not full" map to Full): whole words only. Recommended first.
+5. B10, B12-B17 (see lines below), one test per case.
+6. Untested functions (see line below).
+
+Suggested order: 4, 2, 5, 6; 1 when a test-org window is free; 3 is the user's call.
 
 ## Open
 
