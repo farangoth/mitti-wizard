@@ -299,13 +299,12 @@ async function mittiUpload(plan, api, log, opts){
   const byRole={};
   for(const u of people) for(const ro of (u.roles||[])){
     if(!ro.roleId||!uid[u.email]) continue;
-    const sids=(ro.siteKeys||[]).map(k=>ids[k]).filter(Boolean).slice(0,10);
-    if(!sids.length) continue;
-    (byRole[ro.roleId]=byRole[ro.roleId]||[]).push({user_id:uid[u.email],structure_ids:sids});
+    const sids=(ro.siteKeys||[]).map(k=>ids[k]).filter(Boolean);
+    for(let j=0;j<sids.length;j+=10) (byRole[ro.roleId]=byRole[ro.roleId]||[]).push({user_id:uid[u.email],structure_ids:sids.slice(j,j+10)}); // the API takes 10 structures per user and call: more sites become more pairs
   }
   for(const rid of Object.keys(byRole)){
-    const pairs=byRole[rid];
-    for(let i=0;i<pairs.length;i+=100){
+    const rounds=[]; for(const pr of byRole[rid]){ const rd=rounds.find(x=>!x.some(y=>y.user_id===pr.user_id)); if(rd) rd.push(pr); else rounds.push([pr]); } // one request never holds a user twice (same as runner.mjs)
+    for(const pairs of rounds) for(let i=0;i<pairs.length;i+=100){
       const r=await call('POST','/structures/v1/roles/'+rid+'/members',{user_structure_pairs:pairs.slice(i,i+100)});
       if(r.status>=300){ fail('role '+rid,r); continue; }
       rep.roleAssignments+=((r.json&&r.json.structure_memberships)||[]).length;
@@ -371,7 +370,7 @@ function isIdLike(p){
   return q.replace(/[^A-Za-z\u00C0-\u024F]/g,'').length<3;
 }
 function cleanName(raw,opts){
-  opts=opts||{}; const changes=[]; const ids=[]; const hints=[]; let cc='';
+  opts=opts||{}; const changes=[]; const ids=[]; const hints=[]; const dropped=[]; let cc=''; // dropped = every ID or counter removed from the name (two different ones under one name = two places)
   let s=String(raw==null?'':raw).normalize('NFC');
   const orig=s;
   s=s.replace(/[“”„″]/g,'"').replace(/[‘’]/g,"'").replace(/[ ​]/g,' ');
@@ -382,17 +381,18 @@ function cleanName(raw,opts){
   }
   if(s.indexOf('"')>=0){ s=s.replace(/"/g,''); changes.push('removed quotes'); }
   let before=s;
-  for(const re of ID_RES){ s=s.replace(re,m=>{ if(m.trim()) ids.push(m.trim()); return ' '; }); }
+  if(!opts.keep) for(const re of ID_RES){ s=s.replace(re,m=>{ if(m.trim()){ ids.push(m.trim()); dropped.push(m.trim()); } return ' '; }); } // opts.keep: the numbers tell two places apart
   if(s!==before) changes.push('removed ID-like text');
   s=s.replace(/\s+/g,' ').replace(/^[\s\-–—:,;.\/\\]+|[\s\-–—:,;.\/\\]+$/g,'').replace(/\s+([,.;:])/g,'$1').replace(/\(\s*\)|\[\s*\]/g,'').trim();
-  if(/\s*\(\d{1,2}\)\s*$/.test(s)&&s.replace(/\s*\(\d{1,2}\)\s*$/,'').length>=2){ s=s.replace(/\s*\(\d{1,2}\)\s*$/,'').trim(); changes.push('removed duplicate counter'); }
+  const cm=!opts.keep&&s.match(/\s*(\(\d{1,2}\))\s*$/);
+  if(cm&&s.replace(/\s*\(\d{1,2}\)\s*$/,'').length>=2){ dropped.push(cm[1]); s=s.replace(/\s*\(\d{1,2}\)\s*$/,'').trim(); changes.push('removed duplicate counter'); }
   if(opts.dim==='site'){ const m=s.match(/^([A-Z]{2})\s*[-\u2013\u2014]\s+(.{3,})$/); if(m){ s=m[2].trim(); cc=m[1]; changes.push('removed country prefix "'+m[1]+' -"'); } }
   before=s;
   for(const [re,rep] of TYPOS) s=s.replace(re,rep);
   if(s!==before) changes.push('typo fixed');
   if(s.length>3&&/[A-Za-z]/.test(s)&&(s===s.toUpperCase()||s===s.toLowerCase())){ s=titleCase(s,s===s.toUpperCase()); changes.push('case normalised'); }
-  const max=opts.max||250; if(s.length>max){ s=s.slice(0,max).trim(); changes.push('shortened'); }
-  return {name:s,orig,changes,ids,hints,cc};
+  const max=opts.max||250; if(s.length>max){ const sfx=opts.suffix||''; let tt=s.slice(0,max-sfx.length); const op=tt.lastIndexOf('('); if(op>12&&tt.indexOf(')',op)<0) tt=tt.slice(0,op); else { const sp=tt.lastIndexOf(' '); if(sp>=Math.floor(max*0.6)) tt=tt.slice(0,sp); } s=tt.trim()+sfx; changes.push('shortened'); } // cut at a word, never mid-word; opts.suffix keeps two long names apart
+  return {name:s,orig,changes,ids,hints,cc,dropped};
 }
 function normKey(s){ const C=normKey.c||(normKey.c=new Map()); /* cached: it runs millions of times on a big file */ const raw=s==null?'':(typeof s==='string'?s:String(s)); let v=C.get(raw); if(v!==undefined) return v; v=raw.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/&/g,'and').replace(/[^a-z0-9]+/g,' ').trim(); if(C.size>200000) C.clear(); C.set(raw,v); return v; }
 function lev(a,b){ if(a===b) return 0; const m=a.length,n=b.length; if(!m) return n; if(!n) return m; let p=Array.from({length:n+1},(_,i)=>i);
@@ -403,7 +403,7 @@ function lev(a,b){ if(a===b) return 0; const m=a.length,n=b.length; if(!m) retur
    "Sales Ops" = "Sales Operations", but "Sales Ops" != "Sales Managers", "Depot 1" != "Depot 2", "Zone A" != "Zone B". */
 const NM_STOP=new Set(['de','du','des','la','le','les','of','the','and','et','y','e','und','da','do','del','a','an','el','los','las','o','os','as','der','die','das']);
 const NM_LEX=[
- ['manager','managers','responsable','gerente','gerentes','leiter','gestionnaire','gestor','gestora','mgr'],
+ ['manager','managers','responsable','responsables','gerente','gerentes','gerant','gerante','leiter','leiterin','gestionnaire','gestor','gestora','mgr'],
  ['operations','operation','operacoes','operaciones','operationen','exploitation','ops','operativo','operacao'],
  ['sales','vente','ventes','ventas','venta','vendas','venda','vertrieb','commercial','comercial','verkauf'],
  ['team','equipe','equipo','equipa','mannschaft','teams'],
@@ -427,22 +427,25 @@ const NM_LEX=[
  ['support','soutien','soporte','suporte'],
  ['engineering','ingenierie','ingenieria','engenharia','technik','ingenieur'],
  ['construction','construccion','bau','construcao'],
- ['director','directeur','directora','direktor','diretor'],
- ['technician','technicien','tecnico','techniker','tecnica'],
- ['supervisor','superviseur','supervisor','vorarbeiter'],
+ ['director','directeur','directrice','directora','direktor','direktorin','diretor','diretora'],
+ ['technician','technicien','technicienne','tecnico','techniker','technikerin','tecnica'],
+ ['supervisor','superviseur','superviseuse','supervisora','supervisorin','vorarbeiter','vorarbeiterin'],
+ ['salesperson','seller','salesman','vendeur','vendeuse','vendedor','vendedora','verkaufer','verkauferin'],
+ ['worker','ouvrier','ouvriere','operario','operaria','trabajador','trabajadora','trabalhador','trabalhadora','arbeiter','arbeiterin'],
+ ['employee','employe','employee','empleado','empleada','funcionario','funcionaria','colaborador','colaboradora','collaborateur','collaboratrice','mitarbeiter','mitarbeiterin'],
  ['store','magasin','tienda','geschaft','loja','shop','boutique'],
  ['plant','usine','planta','werk','fabrica','factory'],
  ['office','bureau','oficina','buro','escritorio','hq','siege'],
  ['assistant','assistante','adjoint','adjointe','asistente','assistente','assistent'],
  ['senior','sr'],['junior','jr'],
- ['operator','operateur','operatrice','operador','operadora','bediener'],
- ['driver','chauffeur','conducteur','conductor','motorista','fahrer'],
- ['nurse','infirmier','infirmiere','enfermero','enfermera','enfermeiro','krankenpfleger'],
- ['cashier','caissier','caissiere','cajero','cajera','caixa','kassierer'],
- ['electrician','electricien','electricista','eletricista','elektriker'],
- ['mechanic','mecanicien','mecanico','mechaniker'],
- ['accountant','comptable','contador','contable','buchhalter'],
- ['receptionist','receptionniste','recepcionista','empfangsmitarbeiter'],
+ ['operator','operateur','operatrice','operador','operadora','bediener','bedienerin'],
+ ['driver','chauffeur','conducteur','conductrice','conductor','conductora','motorista','fahrer','fahrerin'],
+ ['nurse','infirmier','infirmiere','enfermero','enfermera','enfermeiro','enfermeira','krankenpfleger','krankenschwester'],
+ ['cashier','caissier','caissiere','cajero','cajera','caixa','kassierer','kassiererin'],
+ ['electrician','electricien','electricienne','electricista','eletricista','elektriker','elektrikerin'],
+ ['mechanic','mecanicien','mecanicienne','mecanico','mecanica','mechaniker','mechanikerin'],
+ ['accountant','comptable','contador','contadora','contable','buchhalter','buchhalterin'],
+ ['receptionist','receptionniste','recepcionista','empfangsmitarbeiter','empfangsmitarbeiterin'],
 ];
 const NM_CLS=(()=>{ const m=new Map(); NM_LEX.forEach((g,i)=>g.forEach(w=>{ if(!m.has(w)) m.set(w,i); })); return m; })();
 const nmSub=(a,b)=>{ let j=0; for(let i=0;i<b.length&&j<a.length;i++) if(b[i]===a[j]) j++; return j===a.length; };
@@ -487,13 +490,14 @@ const SITE_END=new Set(['site','store','branch','office','location','depot','war
 function dropEnd(k){ const w=k.split(' '); while(w.length>1&&SITE_END.has(w[w.length-1])) w.pop(); return w.join(' '); }
 function cluster(values,thr,opts){
   thr=thr||0.86; const sorted=[...values].sort((a,b)=>b.count-a.count||b.v.length-a.v.length); const canon=[]; const map={}; const issues=[];
-  for(const {v} of sorted){
+  for(const {v,count} of sorted){
     const k=normKey(v); let hit=null,hs=0;
     for(const c of canon){ if(c.key!==k&&confusable(c.v,v)) continue; let s=c.key===k?1:(k.length>=5&&c.key.length>=5?sim(c.v,v):0);
+      if(s===0.93&&count>=3&&count>=0.25*(c.count||1)) s=0.8; // one letter apart but both spellings are common (Oak Hill / Oak Hall): two real names, so proposed, not merged
       if(opts&&opts.generic&&c.key!==k&&s<0.8){ const a=dropEnd(k),b=dropEnd(c.key); if(((a===c.key&&a!==k)||(b===k&&b!==c.key))&&Math.min(a.length,b.length)>=3) s=0.8; }
       if(s>hs){hs=s;hit=c;} }
     if(hit&&hs>=thr){ map[v]=hit.v; if(v!==hit.v) issues.push({from:v,to:hit.v,sim:hs,kind:hs===1?'duplicate':'near'}); }
-    else { canon.push({v,key:k}); map[v]=v; }
+    else { canon.push({v,key:k,count}); map[v]=v; }
   }
   return {map,issues};
 }
@@ -679,6 +683,7 @@ function guessCol(h,vals){
   const share=(re)=>ne.length?ne.filter(v=>re.test(v.trim())).length/ne.length:0;
   const emailShare=share(EMAIL);
   if(/(^| )(last (login|seen|active|modified|update|sign)|created|updated|modified|derniere connexion|ultimo acceso|letzter login)( |$)/.test(n)) return {as:'ignore'};
+  if(/(^| )(manager|supervisor|superior|boss|approver|line manager|reports to|responsable|chef|vorgesetzter|gerente|jefe|superieur)( |$)/.test(n)&&/(^| )(e mail|email|courriel|correo|mail|upn)( |$)/.test(n)) return {as:'ignore'}; // "Manager Email" is the boss's address, never the person's
   if(ALLSITE_HDR.test(n0)) return {as:'allsites'}; // "ALL SITES", "TOUS SITES", ... = access to the whole company
   if(emailShare>=0.6||(/(^| )(e mail|email|courriel|correo|mail|adresse mail|upn)( |$)/.test(n)&&emailShare>0.2)) return {as:'email'};
   if(/(^| )(matricule|employee id|employee number|employee no|emp id|emp no|emp number|staff id|staff number|staff no|personnel number|personnel no|payroll|badge|worker id|user id|userid|username|login|id employe|numero employe|numero de salarie|numero salarie|id empleado|numero de empleado|no de empleado|n de empleado|nro de empleado|num de empleado|numero de funcionario|legajo|mitarbeiternummer|personalnummer|pers nr|personal nr|matricula|numero de colaborador|id colaborador|id utilisateur|matricule|matr|mat|identifiant|id personnel|numero personnel|cedula|dni|nif|codigo de empleado|codigo empleado|numero de matricula|numero do colaborador|codigo do colaborador|registro|mitarbeiter id|mitarbeiter nr|personalnr|ausweisnummer)( |$)/.test(n)) return {as:'empid'};
@@ -776,17 +781,32 @@ function splitName(full){
   const p=full.split(/\s+/); return [p[0],p.slice(1).join(' ')];
 }
 function buildPlan(){
+  S.confirm=false; S.confirmSig=0; S.undo=[]; // a rebuilt plan is a different plan: an old tick or undo step must not apply to it
   const M=S.mapping, issues=[], over=S.overrides;
-  const nameCache={};
+  let nameCache={}; const keepRaw=new Set(), sfx=new Map();
   const clean=(raw,kind)=>{
     const k=kind+'|'+raw; if(nameCache[k]) return nameCache[k];
-    const r=cleanName(raw,{max:kind==='role'?36:250,dim:kind}); nameCache[k]=r;
+    const r=cleanName(raw,{max:kind==='role'?36:250,dim:kind,keep:keepRaw.has(k),suffix:sfx.get(k)||''}); nameCache[k]=r;
     if(r.changes.length&&r.name) issues.push({id:uid(),type:'clean',dim:kind,from:String(raw),to:r.name,note:r.changes.join(', '),sev:'info'});
     return r;
   };
   /* pass 1: gather records */
-  const recs=[]; const vals={site:{},group:{},role:{}}; const defs={site:[],group:[],role:[]}; const srcJob=new Set(),srcCol=new Set(); // where each group name came from (job titles or team columns), for the group limit
+  let recs=[]; let vals={site:{},group:{},role:{}}; let defs={site:[],group:[],role:[]}; const srcJob=new Set(),srcCol=new Set(); // where each group name came from (job titles or team columns), for the group limit
   const bump=(dim,col,raw)=>{ const c=clean(raw,dim); if(!c.name) return null; const key=dim==='site'?col:'*'; (vals[dim][key]=vals[dim][key]||{}); vals[dim][key][c.name]=(vals[dim][key][c.name]||0)+1; return c; };
+  const issues0=issues.length; const keptNums=[], keptLong=[];
+  /* different names that differ only by a removed number (Store 1042 / Store 1043, Warehouse (2) / (3)) are different places: gather again keeping the numbers. Two long role names cut to the same 36 characters are numbered. */
+  const markKeep=()=>{ let any=false; const grp={};
+    for(const k of Object.keys(nameCache)){ const r=nameCache[k]; if(!r.name) continue; const kind=k.slice(0,k.indexOf('|')); const g=kind+'|'+normKey(r.name); (grp[g]=grp[g]||[]).push({k,kind,r}); }
+    for(const g of Object.keys(grp)){ const list=grp[g]; if(list.length<2) continue;
+      const sigs=new Set(list.map(x=>normKey(x.r.dropped.join(' '))).filter(Boolean));
+      if(sigs.size>=2){ const names=[]; for(const x of list) if(x.r.dropped.length&&!keepRaw.has(x.k)){ keepRaw.add(x.k); names.push(x.r.orig); any=true; } if(names.length) keptNums.push(names.slice(0,3).join(', ')+(names.length>3?' and '+(names.length-3)+' more':'')); continue; }
+      const longs=list.filter(x=>x.r.changes.includes('shortened')&&x.kind==='role'); const origs=[...new Set(list.map(x=>normKey(x.r.orig)))];
+      if(longs.length&&origs.length>1){ const plain=list.some(x=>!x.r.changes.includes('shortened')); let n=plain?1:0; const seen={}; const names=[];
+        for(const x of longs.slice().sort((a,b)=>a.r.orig<b.r.orig?-1:1)){ const ok=normKey(x.r.orig); if(!(ok in seen)){ seen[ok]=n; n++; } if(seen[ok]>0&&!sfx.has(x.k)){ sfx.set(x.k,' '+(seen[ok]+1)); names.push(x.r.orig); any=true; } }
+        if(names.length) keptLong.push(names.slice(0,2).join(' | ')); } }
+    return any; };
+  for(let pass=0;pass<2;pass++){
+  if(pass){ nameCache={}; recs=[]; vals={site:{},group:{},role:{}}; defs={site:[],group:[],role:[]}; srcJob.clear(); srcCol.clear(); issues.length=issues0; }
   for(const sh of S.sheets){
     const m=M.sheets.find(x=>x.name===sh.name&&x.file===sh.file); if(!m||m.kind==='other') continue;
     const idx={}; sh.headers.forEach((h,i)=>idx[h]=i);
@@ -817,12 +837,17 @@ function buildPlan(){
       for(const h of colsAs('allsites')){ const v=String(r[idx[h]]||'').trim(); if(v&&!/^(0|no|non|n|false|faux|nein|nao|não|-)$/i.test(v)) rec.allSites=true; }
       for(const h of siteCols){ const v=String(r[idx[h]]||'').trim(); if(!v) continue; if(isAllVal(v)){ rec.allSites=true; continue; } const c=bump('site',h,v); if(c){ rec.site.push({v:c.name,col:h,cc:c.cc||''}); if(c.hints.length) rec.hints.push(...c.hints); } }
       for(const dim of ['group','role']){ if(dim==='group'&&(GS==='titles'||GS==='none')) continue; for(const h of colsAs(dim)){ String(r[idx[h]]||'').split(/[;,\n\/]+/).map(x=>x.trim()).filter(Boolean).forEach(x=>{ if(dim==='group'&&isSeatWord(x)){ rec.seatHint=rec.seatHint||seatFromText(x); return; } const c=bump(dim,'*',x); if(c){ rec[dim].push(c.name); if(dim==='group') srcCol.add(c.name); } }); } }
-      for(const h of colsAs('job')){ String(r[idx[h]]||'').split(/[;,\n\/]+/).map(x=>x.trim()).filter(Boolean).forEach(x=>{ if(isSeatWord(x)){ rec.seatHint=rec.seatHint||seatFromText(x); return; } if(GS==='columns'||GS==='none'){ rec.job.push(cleanName(x).name); return; } const c=bump('group','*',x); if(c){ rec.group.push(c.name); rec.job.push(c.name); srcJob.add(c.name); } }); }
+      for(const h of colsAs('job')){ String(r[idx[h]]||'').split(/[;\n]+/).map(x=>x.trim()).filter(Boolean).forEach(x=>{ if(isSeatWord(x)){ rec.seatHint=rec.seatHint||seatFromText(x); return; } if(GS==='columns'||GS==='none'){ rec.job.push(cleanName(x).name); return; } const c=bump('group','*',x); if(c){ rec.group.push(c.name); rec.job.push(c.name); srcJob.add(c.name); } }); }
       for(const h of colsAs('flag')){ if(FLAG.test(String(r[idx[h]]||'').trim())){ const dim=m.cols[h].dim||'group'; const c=bump(dim,dim==='site'?h:'*',h); if(c){ if(dim==='site') rec.site.push({v:c.name,col:h}); else { rec[dim].push(c.name); if(dim==='group') srcCol.add(c.name); } } } }
       if(sheetVal&&sheetVal.name){ const dim=m.sheetValueAs; (dim==='site'?rec.site.push({v:sheetVal.name,col:'__sheet'}):rec[dim].push(sheetVal.name)); vals[dim]['*']=vals[dim]['*']||{}; vals[dim]['*'][sheetVal.name]=(vals[dim]['*'][sheetVal.name]||0)+1; }
       recs.push(rec);
     }
   }
+  if(pass===0&&markKeep()) continue; break;
+  }
+  S.keptNames=[...keepRaw].map(k=>normKey((nameCache[k]||{}).name||'')).filter(Boolean); // numbers kept on purpose: the Sites check must not ask to remove them
+  if(keptNums.length) issues.push({id:uid(),type:'clean',sev:'info',note:'Names that differ only by a number were kept apart, not merged: '+keptNums.slice(0,3).join('; ')+(keptNums.length>3?' and '+(keptNums.length-3)+' more':'')+'.'});
+  if(keptLong.length) issues.push({id:uid(),type:'clean',sev:'warn',note:'Role names over 36 characters would have become the same role. They were shortened and numbered: '+keptLong.slice(0,3).join('; ')+'.'});
   /* emails: a rare near-copy of the company domain is fixed (acme.cmo -> acme.com); anything else is shown, never changed */
   { const ec=emailChecks(recs.filter(r=>!r.emailless&&r.email).map(r=>r.email)); const fixed=[],prop=[];
     for(const r of recs){ const it=!r.emailless&&ec.items[r.email]; if(!it) continue; if(it.fix){ fixed.push(r.email+' -> '+it.fix); r.email=it.fix; } else prop.push(r.email+' (did you mean @'+it.to+'?)'); }
@@ -1012,7 +1037,12 @@ function buildPlan(){
   annotateMigration(); replayDecisions();
 }
 const GROUP_MAX=30; // above this many distinct groups the wizard looks for a repeated pattern
-const GENERIC_SITE_TOKENS=new Set(['depot','store','site','warehouse','office','plant','facility','branch','centre','center','location','area','zone','unit','building','floor','room','team','group','north','south','east','west']);
+/* Place words that say nothing about WHICH place (EN FR ES PT DE, accents removed): "Store manager" is a role, not the name of a site. Directions and "centre" included. */
+const GENERIC_SITE_TOKENS=new Set(['depot','store','stores','site','sites','warehouse','office','plant','facility','branch','centre','center','central','location','area','zone','unit','building','floor','room','team','group','north','south','east','west','shop','factory','headquarters',
+  'magasin','magasins','boutique','entrepot','usine','bureau','bureaux','siege','agence','succursale','etablissement','batiment','etage','salle','equipe','groupe','emplacement','lieu','nord','ouest','centrale',
+  'tienda','tiendas','almacen','planta','oficina','sucursal','sede','edificio','piso','sala','equipo','grupo','ubicacion','norte','oeste','este','centro','zona','fabrica',
+  'loja','lojas','armazem','escritorio','filial','predio','andar','equipa','localizacao','unidade','deposito','sul','leste',
+  'geschaft','laden','lager','werk','buro','buros','filiale','niederlassung','standort','gebaude','stockwerk','raum','bereich','mannschaft','gruppe','zentrale','zentrum','norden','sued','osten','westen','suden','hauptsitz']);
 function siteTokens(tree){ const s=new Set(); for(const f of flatSites(tree||S.plan.sites)) for(const w of normKey(f.n.name).split(' ')) if(w.length>=4&&!GENERIC_SITE_TOKENS.has(w)) s.add(w); return s; }
 function flatSites(arr=S.plan.sites,pre=[],out=[]){ for(const n of arr){ const p=[...pre,n.name]; out.push({n,path:p,key:p.join(' > '),depth:p.length}); flatSites(n.children,p,out); } return out; }
 function annotateMigration(){
@@ -1024,8 +1054,8 @@ function annotateMigration(){
   for(const g of S.plan.groups) g.count=S.plan.users.filter(u=>u.groups.some(x=>normKey(x)===normKey(g.name))).length;
   for(const r of S.plan.roles){ r.mergedInto=''; const list=(A&&A.permissionSets)||[]; let best=null,bs=0; for(const x of list){ const sc=sim(r.name,x.name); if(sc>bs){ bs=sc; best=x; } } if(best&&bs>=0.72){ r.mergedInto=best.name; r.mergedId=best.id; } }
 }
-function snapshot(){ S.undo.push(JSON.stringify({plan:S.plan,roleIds:S.roleIds})); if(S.undo.length>25) S.undo.shift(); S.dirty=true; }
-function undo(){ const s=S.undo.pop(); if(!s) return; const o=JSON.parse(s); S.plan=o.plan; S.roleIds=o.roleIds; annotateMigration(); render(); }
+function snapshot(){ S.confirm=false; S.confirmSig=0; S.undo.push(JSON.stringify({plan:S.plan,roleIds:S.roleIds})); if(S.undo.length>25) S.undo.shift(); S.dirty=true; }
+function undo(){ const s=S.undo.pop(); if(!s) return; S.confirm=false; S.confirmSig=0; const o=JSON.parse(s); S.plan=o.plan; S.roleIds=o.roleIds; annotateMigration(); render(); }
 
 
 
@@ -1075,6 +1105,9 @@ async function importAccountFiles(files){
   render();
 }
 function siteLevelMap(){ const m=new Map(); for(const v of flatAll()) m.set(v.key,v.level); return m; }
+/* The plan text is stored as a string inside a document (256 KiB limit, in bytes). Its quotes are escaped, so a 120000-character piece measured 145 KB for Latin text and more for Cyrillic or Chinese names: 90000 characters keeps a wide margin.
+   A piece never ends between the two halves of an emoji. */
+function chunkPlanText(s,CH){ CH=CH||90000; const out=[]; let pos=0; while(pos<s.length){ let end=Math.min(pos+CH,s.length); if(end<s.length){ const c=s.charCodeAt(end-1); if(c>=0xD800&&c<=0xDBFF) end--; } out.push(s.slice(pos,end)); pos=end; } return out.length?out:['']; }
 function planJson(stamp){
   const P=S.plan; const LM=siteLevelMap(); const ps=(S.account&&S.account.permissionSets)||[]; const psName=(id)=>(ps.find(x=>x.id===id)||{}).name||'';
   return JSON.stringify({
@@ -1450,12 +1483,12 @@ function inferProgress(){
   if(S.busy!=='infer') return ''; const I=S.infer||{}; const at=STAGE_ORDER.indexOf(I.stage);
   return '<div class="card" id="inferbox"><b>Claude is shaping the structure</b><ul class="stages">'+STAGE_ORDER.map((k,i)=>'<li class="'+(i<at?'done':i===at?'on':'')+'">'+(i<at?'✓ ':i===at?'● ':'○ ')+esc(STAGE_TXT[k])+'</li>').join('')+'</ul><p class="small muted">This takes about a minute. The buttons above unlock when it finishes. <span id="inferclock"></span></p></div>';
 }
-function nav(prev,next,nextLabel,disabled,reason){ return '<div class="row" style="margin-top:14px">'+(prev!=null?'<button class="btn sec" data-act="step" data-i="'+prev+'">Back</button>':'')+'<span class="grow"></span>'+(next!=null?'<button class="btn" data-act="step" data-i="'+next+'" '+(disabled?'disabled title="'+esc(reason||'')+'"':'')+'>'+(nextLabel||'Continue')+'</button>':'')+'</div>'+(disabled&&next!=null?why(reason):''); }
+function nav(prev,next,nextLabel,disabled,reason){ return '<div class="row" style="margin-top:14px">'+(prev!=null?'<button class="btn sec" data-act="step" data-i="'+prev+'">Back</button>':'')+'<span class="grow" style="min-width:0"></span>'+(next!=null?'<button class="btn" data-act="step" data-i="'+next+'" '+(disabled?'disabled title="'+esc(reason||'')+'"':'')+'>'+(nextLabel||'Continue')+'</button>':'')+'</div>'+(disabled&&next!=null?why(reason):''); }
 
 function stepContext(){
   const c=S.ctx;
   const SFID=/[a-zA-Z0-9]{15}(?:[a-zA-Z0-9]{3})?(?=[\/?#]|$)/; const picked=!!c.sel||(!!c.linkOk&&SFID.test(c.url.trim())); const reqOk=picked&&S.busy!=='ctx'&&c.status.some(x=>x.name==='Salesforce'&&x.ok); // green only after Gather context was pressed and Salesforce answered
-  return '<h2>Customer context</h2><p class="muted">One decision per area. Pick the onboarding request to get a recommendation from Salesforce, Gong calls and the GTM Atlas, then confirm or rewrite each one. Claude follows them when it shapes the structure.</p>'+
+  return '<h2>Customer context</h2>'+
   '<div class="card '+(reqOk?'done':'ask')+'" id="reqcard">'+(reqOk?'':'<p class="askhint">'+(picked||SFID.test(c.url.trim())?'Needs your input: press Gather context':'Needs your input: an onboarding request')+'</p>')+requestCard()+'<div class="row" style="margin-top:10px"><button class="btn" data-act="ctx" '+(S.busy==='ctx'||!MCP||(!c.sel&&!c.url.trim())?'disabled':'')+'>'+(S.busy==='ctx'?'Reading sources…':'Gather context')+'</button></div>'+why(!MCP?'Connectors are not available in this view.':S.busy==='ctx'?busyText():(!c.sel&&!c.url.trim())?'Choose an onboarding request above first.':'')+
   '<details class="sec" style="margin-top:10px" '+(c.url?'open':'')+'><summary class="small muted">Use a Salesforce link instead</summary><label class="f" for="sfurl" style="margin-top:8px">Salesforce link</label><input type="url" id="sfurl" placeholder="https://…lightning.force.com/lightning/r/…/view" value="'+esc(c.url)+'"></details>'+
   (!MCP?'<p class="small muted" style="margin-top:8px">Connectors are not available here. Write the decisions below, or add notes.</p>':'')+
@@ -1479,7 +1512,7 @@ function ctxSummary(x){
 }
 function stepAccount(){
   const A=S.account,a=S.api;
-  return '<h2>Mitti account</h2><p class="muted">Knowing what is already in the account lets the wizard tell a fresh setup from a migration, and merge new memberships with existing ones.</p>'+
+  return '<h2>Mitti account</h2>'+
   bridgeCard()+'<details class="sec" style="margin:14px 0" '+(fbOpen()?'open':'')+'><summary><b>Other ways to sync</b> <span class="muted small">terminal runner, in-page token, web-app exports</span></summary><div style="margin-top:10px">'+runnerRoute()+'<details class="card" '+(a.token||a.connected?'open':'')+'><summary><b>Alternative: connect with a token in this page</b> <span class="muted small">usually blocked (no CORS, locked-down frame); use the runner above</span></summary><div class="grid2" style="margin-top:8px"><div><label class="f" for="tok">API token</label><input type="password" id="tok" autocomplete="off" placeholder="Service user or user token" value="'+esc(a.token)+'"><p class="small muted">Kept in memory only. Needs Platform management for users, groups and permissions, and a full seat for user reads.</p></div>'+
   '<div><label class="f" for="base">API host</label><select id="base"><option value="https://api.mitti.com"'+(a.base==='https://api.mitti.com'?' selected':'')+'>api.mitti.com</option><option value="https://api.safetyculture.io"'+(a.base==='https://api.safetyculture.io'?' selected':'')+'>api.safetyculture.io (legacy host)</option></select>'+
   '<div style="margin-top:10px"><button class="btn" data-act="connect" '+(S.busy==='acct'||!a.token?'disabled':'')+'>'+(S.busy==='acct'?'Reading account…':'Connect and read structure')+'</button></div></div></div>'+
@@ -1509,7 +1542,7 @@ function runnerRoute(){
 function stepFile(){
   const loaded=S.sheets.length?'<div class="card"><h3>Detected content</h3><div class="tbl"><table><thead><tr><th>File</th><th>Sheet</th><th>Rows</th><th>Looks like</th><th>Columns</th></tr></thead><tbody>'+sheetGroups().map((g)=>{ const i=g.idx[0]; const m=S.mapping.sheets[i], sh=S.sheets[i]; const many=g.idx.length>1; return '<tr><td>'+esc(m.file)+'</td><td>'+(many?'<b>'+g.idx.length+' sheets</b>: '+esc(g.idx.map(k=>S.sheets[k].name).join(', ')):esc(m.name))+'</td><td>'+g.idx.reduce((n,k)=>n+S.sheets[k].rows.length,0)+'</td><td>'+kindLabel(m)+'</td><td>'+(many?'<div class="small muted">Same columns on every sheet, one map:</div>':'')+'<div class="chips">'+sh.headers.map(h=>{ const c=m.cols[h]||{as:'ignore'}; return '<span class="pill '+(c.as==='ignore'?'':'info')+'" title="'+esc(h)+'">'+esc(trunc(h,22))+' → '+esc(c.as==='flag'?'flag '+(c.dim||''):c.as)+'</span>'; }).join('')+'</div></td></tr>'; }).join('')+'</tbody></table></div>'+
     '<p class="small muted" style="margin-top:8px">Columns are recognised in English, French, Spanish, German and Portuguese. Next step: check how each column was read and clean the data.</p></div>':'';
-  return '<h2>Customer file</h2><p class="muted">CSV or Excel. One sheet or many: one row per user, one sheet per group, role or site, definition lists, or a matrix of x marks. Several files are fine.</p>'+
+  return '<h2>Customer file</h2>'+
   '<div class="drop" id="drop"><p><b>Drop files here</b></p><p class="small muted">or</p><input type="file" id="files" accept=".csv,.xlsx,.xls,.tsv" multiple></div>'+sampleCard()+loaded+
   nav(1,3,'Continue to cleaning',!S.plan,'Upload a customer file first.');
 }
@@ -1522,7 +1555,7 @@ function stepClean(){
   const found=[['Sites',has(['site'])],['Groups',has(['group','flag'])],['Roles',has(['role'])],['Job titles',has(['job'])]];
   const cmap=sheetGroups().map((g,gi)=>{ const si=g.idx[0]; const m=M[si]; const sh=S.sheets[si]; const rowsAll=g.idx.reduce((n,i)=>n+S.sheets[i].rows.length,0); const label=g.idx.length>1?'<b>'+g.idx.length+' sheets with the same columns</b> <span class="muted small">'+esc(g.idx.map(i=>S.sheets[i].name).join(', '))+' · '+rowsAll+' rows · one map for all</span> ':'<b>'+esc(m.name)+'</b> <span class="muted small">'+esc(m.file)+' · '+sh.rows.length+' rows</span> '; return '<details class="card" '+(gi<2?'open':'')+'><summary>'+label+kindLabel(m)+'</summary><div class="tbl" style="margin-top:8px"><table><thead><tr><th>Column</th><th>Examples (cleaned)</th><th>Read as</th></tr></thead><tbody>'+sh.headers.map((h,i)=>{ const c=m.cols[h]; const ex=[...new Set(sh.rows.slice(0,200).map(r=>String(r[i]).trim()).filter(Boolean))].slice(0,3).map(v=>/@/.test(v)?v.replace(/^(.).*(@.*)$/,'$1***$2'):(cleanName(v).name||v)); return '<tr><td>'+esc(h)+(c.maybe?' <span class="pill warn">unclear</span>':'')+'</td><td class="small muted">'+esc(ex.join(' · '))+'</td><td><select data-colmap="'+si+'|'+i+'" aria-label="Meaning of '+esc(h)+'">'+COLOPTS.map(([k,l])=>'<option value="'+k+'" '+(c.as===k?'selected':'')+'>'+esc(l)+'</option>').join('')+'</select></td></tr>'; }).join('')+'</tbody></table></div></details>'; }).join('');
   const catsC=cleanCats(); const merges=Object.values(catsC).filter(c=>!S.reviewed[c.key]).reduce((n,c)=>n+c.items.length,0); const openCats=Object.values(catsC).filter(c=>!S.reviewed[c.key]).length;
-  return '<h2>Clean the data</h2><p class="muted">Decisions about structure only make sense on a clean data set. Check what the wizard found, fix the column meanings if needed, and review the cleanup before moving on.</p>'+
+  return '<h2>Clean the data</h2>'+
   '<div class="card"><div class="chips">'+found.map(([l,ok])=>'<span class="pill '+(ok?'ok':'warn')+'">'+(ok?'✓ ':'? ')+l+(ok?' found':' not found')+'</span>').join('')+'</div>'+(found.some(f=>!f[1])?'<p class="small muted" style="margin-top:8px">Anything not found can be set in the column table below, or Claude can look for it in the next step.</p>':'')+
   '<div class="kpis"><div class="kpi"><b>'+S.sheets.reduce((n,s)=>n+s.rows.length,0)+'</b>rows read</div><div class="kpi"><b>'+P.users.length+'</b>people</div><div class="kpi"><b>'+P.users.filter(u=>u.emailless).length+'</b>without email</div><div class="kpi"><b>'+I.filter(i=>i.type==='clean').length+'</b>names cleaned</div><div class="kpi"><b>'+merges+'</b>matches to decide</div></div></div>'+
   scanCard()+'<h3>How each column was read</h3>'+cmap+fieldsCard()+'<h3 style="margin-top:14px">Cleanup</h3>'+cleanSections()+
@@ -1538,10 +1571,10 @@ function stepStructure(){
   const body={sites:tabSites,groups:tabGroups,roles:tabRoles,people:tabPeople}[S.tab||'sites']()+tabChecksHtml(S.tab||'sites');
   const gs=S.issues.filter(i=>i.type==='sitegroup');
   const sumCard='<details class="card flat" id="sumcard"><summary><b>Summary, hierarchy and options</b> <span class="muted small">what will be created, how the site levels work, migration options</span></summary><div style="margin-top:10px">'+execSummary()+(flatAll().length?'<div class="card"><h3>How the site hierarchy works in this account</h3>'+hierarchyExplain()+'</div>':'')+(((S.ctx.summary&&S.ctx.summary.openQuestions)||[]).length?'<div class="card"><h3>Open questions from context</h3><ul class="clean">'+S.ctx.summary.openQuestions.map(o=>'<li>'+esc(o)+'</li>').join('')+'</ul></div>':'')+'</div></details>';
-  return '<h2>Proposed structure</h2><p class="muted">Edit here or ask Claude in the side chat. Sites hold locations (max 5 levels), groups hold functions, roles are created by hand in Mitti.</p>'+
+  return '<h2>Proposed structure</h2>'+
   (S.claudeNotes.length?'<details class="card flat"><summary><b>Claude notes ('+S.claudeNotes.length+')</b></summary><ul class="clean">'+S.claudeNotes.map(n=>'<li>'+esc(n)+'</li>').join('')+'</ul></details>':'')+
   (gs.length?'<div class="alert bad"><b>'+gs.length+' group'+(gs.length>1?'s look':' looks')+' site-based.</b> Location belongs in the site tree. <button class="btn sm danger" data-act="fixsitegroups">Places become sites, teams stay groups</button><ul class="clean">'+gs.slice(0,5).map(i=>'<li>'+esc(i.note)+'</li>').join('')+'</ul></div>':'')+
-  '<div class="tabs" role="tablist">'+tabs.map(([k,l])=>'<button data-act="tab" data-k="'+k+'" aria-pressed="'+(S.tab===k)+'">'+esc(l)+(tabValid(k)?' ✓':'')+'</button>').join('')+'</div>'+body+sumCard+nav(3,5,'Go to the demo',!structureOk(),'Validate the four tabs first ('+TABS_ALL.filter(k=>!tabValid(k)).join(', ')+').');
+  '<div class="tabs" role="tablist">'+tabs.map(([k,l])=>'<button data-act="tab" data-k="'+k+'" aria-pressed="'+(S.tab===k)+'">'+esc(l)+(tabValid(k)?' ✓':'')+'</button>').join('')+'</div>'+body+sumCard+structNav();
 }
 function locate(node,arr,depth){ arr=arr||S.plan.sites; depth=depth||1; for(let i=0;i<arr.length;i++){ if(arr[i]===node) return {arr,i,depth}; const r=locate(node,arr[i].children,depth+1); if(r) return r; } return null; }
 function pathOf(node,arr,pre){ arr=arr||S.plan.sites; pre=pre||[]; for(const n of arr){ if(n===node) return [...pre,n.name]; const r=pathOf(node,n.children,[...pre,n.name]); if(r) return r; } return null; }
@@ -1597,7 +1630,15 @@ function sitePane(){
 function editPanel(){ return sitePane(); }
 function nodePath(idxPath){ let arr=S.plan.sites,names=[]; for(const i of idxPath){ const n=arr[i]; if(!n) return []; names.push(n.name); arr=n.children; } return names; }
 function nodeByIdx(idxPath){ let arr=S.plan.sites,n=null; for(const i of idxPath){ n=arr[i]; if(!n) return null; arr=n.children; } return n; }
-function countUsers(path){ if(!path||!path.length) return 0; const key=normKey(path.join(' > ')); return S.plan.users.filter(u=>u.sites.some(s=>normKey(s)===key||normKey(s).startsWith(key+' '))).length; }
+/* People per site, for the whole tree, in one pass over the users (a 15000-user file made the old per-site scan cost about 0.8 s per screen).
+   A user counts for a site when one of their sites is that site or below it: its normalised name equals the key or starts with key + ' ', i.e. the key is a whole-word prefix of it. */
+function countIndex(){
+  if(VC&&VC.cu) return VC.cu; const m=new Map();
+  for(const u of S.plan.users){ const seen=new Set(); for(const s of u.sites){ const w=normKey(s).split(' '); let p=''; for(let i=0;i<w.length;i++){ p=i?p+' '+w[i]:w[i]; if(!seen.has(p)){ seen.add(p); m.set(p,(m.get(p)||0)+1); } } } }
+  if(VC) VC.cu=m; return m;
+}
+const newUserSiteKeys=()=>{ if(VC&&VC.nk) return VC.nk; const k=new Set(); for(const u of S.plan.users) if(!u.existing) for(const s of u.sites) k.add(normKey(s)); if(VC) VC.nk=k; return k; }; // sites that gain a new person
+function countUsers(path){ if(!path||!path.length) return 0; return countIndex().get(normKey(path.join(' > ')))||0; }
 function parentOptions(p){
   const self=nodePath(p).join(' > '); const opts=['<option value="">(top level)</option>'];
   for(const f of flatSites()){ if(f.key===self||f.key.startsWith(self+' > ')) continue; if(f.depth>=MAX_DEPTH) continue; const cur=p.length>1&&normKey(nodePath(p.slice(0,-1)).join(' > '))===normKey(f.key); opts.push('<option value="'+esc(f.key)+'" '+(cur?'selected':'')+'>'+esc('— '.repeat(f.depth-1)+f.n.name)+'</option>'); }
@@ -1622,14 +1663,15 @@ function acctIndex(){
   return {byKey,kids};
 }
 let VC=null; // per-render cache: the site tree is built once per render, never between edits
-function siteView(){
+function siteView(){ if(VC) return siteViewB(); VC={}; try{ return siteViewB(); } finally{ VC=null; } } // outside a render (saving the plan) the per-call caches still apply, for this one call
+function siteViewB(){
   if(!S.plan) return []; if(VC&&VC.sv) return VC.sv; const {byKey,kids}=acctIndex(); const used=new Set();
   const countBelowV=(v)=>v.children.reduce((n,c)=>n+1+c.below,0);
   const heightP=(n)=>1+Math.max(0,...n.children.map(heightP));
   const acctOnly=(x)=>{ const path=x.path||[x.name]; const key=normKey(path.join(' > ')); used.add(key);
     const level=levelNum(x.label)||Math.min(path.length,5);
     const children=(kids.get(key)||[]).filter(c=>!used.has(normKey((c.path||[c.name]).join(' > ')))).map(acctOnly);
-    const gains=S.plan.users.some(u=>!u.existing&&u.sites.some(y=>normKey(y)===key)); // a site only in the account can still gain new people
+    const gains=newUserSiteKeys().has(key); // a site only in the account can still gain new people
     const v={key,name:x.name,path,depth:path.length,level,status:gains?'modified':'exists',node:null,acct:x,p:'',children,people:x.members||0}; v.below=countBelowV(v); return v; };
   const build=(arr,pre,prePath,parentLevel)=>arr.map((n,i)=>{
     const p=pre.concat(i), path=prePath.concat(n.name), key=normKey(path.join(' > ')); used.add(key);
@@ -1639,7 +1681,7 @@ function siteView(){
     const children=build(n.children,p,path,Math.max(1,Math.min(5,level)));
     for(const c of (kids.get(key)||[])){ if(!used.has(normKey((c.path||[c.name]).join(' > ')))) children.push(acctOnly(c)); }
     let status=n.status||'new';
-    if(status==='exists'&&(n.children.some(c=>c.status!=='exists')||S.plan.users.some(u=>!u.existing&&u.sites.some(x=>normKey(x)===key)))) status='modified';
+    if(status==='exists'&&(n.children.some(c=>c.status!=='exists')||newUserSiteKeys().has(key))) status='modified';
     const v={key,name:n.name,path,depth:path.length,level:Math.max(1,Math.min(5,level)),over:level>5||level<1,status,node:n,acct:acctHere,p:p.join('.'),children,people:countUsers(path)}; v.below=countBelowV(v); return v; });
   const top=build(S.plan.sites,[],[],0);
   for(const x of (S.account?S.account.sites:[])){ const path=x.path||[x.name]; if(path.length===1&&!used.has(normKey(path[0]))) top.push(acctOnly(x)); }
@@ -1975,6 +2017,12 @@ function tabSig(k){ const P=S.plan; if(!P) return '';
   return hashStr(JSON.stringify(P.users.map(u=>[u.email,u.seat,u.sites,u.groups,u.roles]))); }
 const tabValid=(k)=>!!S.plan&&S.tabOk[k]===tabSig(k);
 const structureOk=()=>TABS_ALL.every(tabValid);
+const TAB_NAMES={sites:'Sites',groups:'Groups',roles:'Roles',people:'People'};
+function structNav(){ // the bottom button walks through the four tabs, wrapping around, until all are checked; then it leads to the demo
+  if(structureOk()) return nav(3,5,'Go to the demo');
+  const cur=S.tab||'sites', nx=TABS_ALL[(TABS_ALL.indexOf(cur)+1)%TABS_ALL.length];
+  return '<div class="row" style="margin-top:14px"><button class="btn sec" data-act="step" data-i="3">Back</button><span class="grow" style="min-width:0"></span><button class="btn" data-act="nexttab" data-k="'+nx+'">Next: '+TAB_NAMES[nx]+'</button></div>'+why('Check the four tabs first ('+TABS_ALL.filter(k=>!tabValid(k)).map(k=>TAB_NAMES[k]).join(', ')+').');
+}
 function tabChecksHtml(k){
   const list=checks().filter(c=>c.tab===k); const bad=list.filter(c=>c.cls==='bad').length; const ok=tabValid(k);
   const ico=(c)=>'<span class="pill '+(c.cls==='bad'?'bad':c.cls==='warn'?'warn':'ok')+'">'+(c.cls==='bad'?'Fix':c.cls==='warn'?'Check':'OK')+'</span> ';
@@ -2029,7 +2077,7 @@ function decisionsCard(){
 }
 function stepReview(){
   if(!S.plan) return '<h2>Demo</h2><div class="alert info">Nothing to show yet.</div>'+nav(4,null);
-  return '<h2>Demo</h2><p class="muted">What the customer sees. Nothing to review or change here: checks and validation are in Structure.</p>'+decisionsCard()+demoView()+nav(4,6,'Go to hand-off');
+  return '<h2>Demo</h2>'+decisionsCard()+demoView()+nav(4,6,'Go to hand-off');
 }
 function emaillessBlock(){
   const n=S.plan.users.filter(u=>u.emailless&&!u.existing).length; if(!n) return '';
@@ -2050,7 +2098,8 @@ function checks(){
   const sg=S.issues.filter(i=>i.type==='sitegroup').length; out.push({tab:'groups',cls:sg?'bad':'ok',t:sg?'Fix':'OK',m:sg?sg+' site-based groups remain':'No site-based groups'});
   { const lc=ledgerConflicts(); if(lc.length) out.push({tab:'sites',cls:'warn',t:'Check',m:lc.length+' decision'+(lc.length>1?'s':'')+' from the calls disagree with the file: '+lc.slice(0,2).map(c=>c.text).join(' ')}); }
   { const stc=f.find(x=>keyOfName(x.n.name)==='site to confirm'); if(stc){ const n=P.users.filter(u=>u.sites.some(x=>normKey(x).startsWith('site to confirm'))).length; out.push({tab:'sites',cls:'bad',t:'Fix',m:n+' people are on "Site to confirm": move them to their real site, then remove that site'}); } }
-  const bad=[...f.map(x=>x.n.name),...P.groups.map(g=>g.name),...P.roles.map(r=>r.name)].filter(n=>/["|]/.test(n)||cleanName(n).name!==n&&cleanName(n).ids.length);
+  const kept=new Set(S.keptNames||[]);
+  const bad=[...f.map(x=>x.n.name),...P.groups.map(g=>g.name),...P.roles.map(r=>r.name)].filter(n=>/["|]/.test(n)||cleanName(n).name!==n&&cleanName(n).ids.length&&!kept.has(normKey(n)));
   out.push({tab:'sites',cls:bad.length?'bad':'ok',t:bad.length?'Fix':'OK',m:bad.length?bad.length+' names still contain quotes, pipes or ID-like text':'All names are clean'});
   const noMem=P.users.filter(u=>!u.sites.length&&!u.groups.length).length; out.push({tab:'people',cls:noMem?'warn':'ok',t:noMem?'Check':'OK',m:noMem?noMem+' people have no site or group':'Everyone has a site or group'});
   const emptyG=P.groups.filter(g=>!g.count).length; out.push({tab:'groups',cls:emptyG?'warn':'ok',t:emptyG?'Check':'OK',m:emptyG?emptyG+' groups have no members':'Every group has members'});
@@ -2155,7 +2204,7 @@ function stepUpload(){
   const bad=checks().filter(c=>c.cls==='bad'); const billable=P.users.filter(u=>!u.existing&&u.seat==='SUBSCRIPTION_SEAT_TYPE_PREMIUM').length;
   const dl=(act,label)=>'<button class="btn sec sm" data-act="'+act+'">'+label+'</button>';
   const v=S.verify;
-  return '<h2>Hand-off to Mitti</h2><p class="muted">This page writes nothing to the account itself. The default route is Claude with the token runner: it checks first and writes only after you press Apply. The terminal runner and the CSV files further down are the alternatives.</p>'+
+  return '<h2>Hand-off to Mitti</h2><p class="muted">Nothing is written to Mitti until you press Apply.</p>'+
   (bad.length?'<div class="alert bad"><b>Fix before uploading:</b> '+bad.map(b=>esc(b.m)).join('; ')+'</div>':'')+
   '<div class="kpis"><div class="kpi"><b>'+newSites+'</b>sites to add</div><div class="kpi"><b>'+newGroups+'</b>groups to add</div><div class="kpi"><b>'+newUsers+'</b>new users</div><div class="kpi"><b>'+upd+'</b>existing users updated</div><div class="kpi"><b>'+P.roles.length+'</b>roles by hand</div></div>'+
   (billable?'<div class="alert bad"><b>'+billable+' new user'+(billable>1?'s are':' is')+' on a full seat.</b></div>':'')+
@@ -2216,7 +2265,7 @@ const SCOPE_TXT='Scope: talk only about the groups, sites, roles and users of th
 const TOKEN_RE=/^[A-Za-z0-9_\-.]{30,400}$/;
 const newReq=()=>'r'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 async function sha256Hex(str){ const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(str)); return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join(''); }
-function explain(e){ const c=e&&e.code; return c==='claude_unavailable'||c==='no_session'?'Claude cannot be reached right now, so nothing was sent. Open the Claude Code session for this artifact, or use the terminal route.':c==='writers_only'?'Only editors of this artifact can message Claude.':c==='off'?'Messaging Claude is not offered in this view.':c==='consent_required'?'Allow this page to comment as you when asked, then try again.':'Could not complete: '+((e&&e.message)||c||e); }
+function explain(e){ const c=e&&e.code; return c==='claude_unavailable'||c==='no_session'?'Claude cannot be reached right now, so nothing was sent. Open the Claude Code session for this artifact, or use the terminal route.':c==='writers_only'?'Only editors of this artifact can message Claude.':c==='off'?'Messaging Claude is not offered in this view.':c==='consent_required'?'Allow this page to comment as you when asked, then try again.':c==='quota_exceeded'?'The page database is full (the message says which limit). For a plan this size use the terminal route.':'Could not complete: '+((e&&e.message)||c||e); }
 function canNote(){ const c=HAND.can; return !COMMENTS?'This view cannot message Claude. Use the terminal route below.':c==='writers_only'?'Only editors of this artifact can message Claude.':c==='no_session'?'No Claude session is listening for this artifact right now. Open its Claude Code session, or use the terminal route below.':c==='off'?'Messaging Claude is not offered in this view.':''; }
 async function initBridge(){
   try{ DB=await claude.use('db'); COMMENTS=await claude.use('comments'); }catch(e){}
@@ -2359,8 +2408,8 @@ async function checkPlan(btn){
     if(tok){ await putSecret(tok); if(el) el.value=''; }
     if(needPw()&&pw){ await putPw(pw); if(pwEl) pwEl.value=''; }
     for(const d of ['plan-result','approve','apply-result']) await DB.doc('handoff/'+d).delete();
-    const CH=120000, n=Math.max(1,Math.ceil(json.length/CH));
-    for(let i=0;i<n;i++) await DB.doc('handoff/plan-'+i).set({i,text:json.slice(i*CH,(i+1)*CH)});
+    const parts=chunkPlanText(json), n=parts.length; // 6 documents at a time: a 15000-user plan is about 70 of them
+    for(let i=0;i<n;i+=6) await Promise.all(parts.slice(i,i+6).map((text,k)=>DB.doc('handoff/plan-'+(i+k)).set({i:i+k,text})));
     for(let i=n;i<((HAND.planMeta&&HAND.planMeta.chunks)||0);i++) await DB.doc('handoff/plan-'+i).delete();
     const f=flatSites();
     await DB.doc('handoff/plan-meta').set({sha256:sha,chunks:n,stages:curStages(),reqId,savedAt:new Date().toISOString(),counts:{sites:f.length,groups:S.plan.groups.length,users:S.plan.users.length}});
@@ -2483,7 +2532,9 @@ async function runPreflight(){
   catch(e){ S.preflight={validated:0,errors:[{where:'validation',message:e.code==='NO_TRANSPORT'?'No route to the API from this page. Use the Node script.':e.message}]}; }
   S.busy=''; render();
 }
+const planSig=()=>{ const s=JSON.stringify(uploadPlan()); let h=5381; for(let i=0;i<s.length;i++) h=((h<<5)+h+s.charCodeAt(i))|0; return h; }; // cheap fingerprint: the tick is only good for the plan that was on screen when it was given
 async function runUpload(){
+  if(!S.confirm||S.confirmSig!==planSig()){ S.confirm=false; S.confirmSig=0; render(); return; }
   S.busy='up'; S.uploadLog=[]; render();
   try{ S.uploadReport=await mittiUpload(uploadPlan(),transport,uploadLogFn,{mode:'write'}); }
   catch(e){ uploadLogFn('FAILED: '+(e.message||e)); S.uploadReport={mode:'write',created:{sites:0,groups:0,users:0},updated:{users:0},roleAssignments:0,errors:[{where:'upload',message:e.message||String(e)}]}; }
@@ -2527,6 +2578,7 @@ document.addEventListener('click',async(ev)=>{
     case 'infer': inferWithClaude(); return;
     case 'infercode': S.inferred=true; S.step=4; break;
     case 'tab': S.tab=b.dataset.k; break;
+    case 'nexttab': S.tab=b.dataset.k; setTimeout(()=>window.scrollTo({top:0}),60); break;
     case 'expand': case 'collapse': (function w(arr){ arr.forEach(n=>{ n.open=a==='expand'; w(n.children); }); })(S.plan.sites); flatAll().forEach(v=>{ S.treeOpen[v.key]=a==='expand'; }); break;
     case 'sedit': S.edit={p}; S.info=null; break;
     case 'sinfo': S.info={k:b.dataset.k}; S.edit=null; break;
@@ -2656,7 +2708,7 @@ document.addEventListener('change',async(ev)=>{
   else if(t.id==='sendemail'){ S.sendEmail=t.checked; render(); }
   else if(t.id==='allowre'){ S.allowRestructure=t.checked; S.reTouched=true; render(); }
   else if(t.id==='moveusers'){ S.moveUsers=t.checked; render(); }
-  else if(t.id==='confirm'){ S.confirm=t.checked; render(); }
+  else if(t.id==='confirm'){ S.confirm=t.checked; S.confirmSig=t.checked?planSig():0; render(); }
   else if(t.id==='cleanok'){ S.cleanOk=t.checked; render(); }
   else if(t.dataset.colmap){ const [si,ci]=t.dataset.colmap.split('|').map(Number); const m=S.mapping.sheets[si],sh=S.sheets[si],h=sh.headers[ci]; const val={as:t.value,rank:siteRank(h),dim:t.value==='flag'?(dimOf(h)||'group'):undefined}; const sig=sheetSig(sh); S.sheets.forEach((s2,i2)=>{ if(sheetSig(s2)===sig){ const h2=s2.headers[ci]; const m2=S.mapping.sheets[i2]; m2.cols[h2]={...val}; reKind(m2,s2); } }); S.cleanOk=false; buildPlan(); render(); }
   else if(t.dataset.lvl){ S.levelProp=S.levelProp||{labels:{},why:''}; S.levelProp.labels[t.dataset.lvl]=t.value.trim().slice(0,24); render(); }

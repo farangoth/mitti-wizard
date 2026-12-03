@@ -4,7 +4,7 @@ The wizard (artifact) never calls the Mitti API. It saves the token and the plan
 (collection `handoff`) and sends a comment to Claude. Claude runs `runner.mjs` in the chat session and writes the
 results back to the same collection. The **Apply** button in the page is the only confirmation for a write.
 
-Artifact: `https://claude.ai/artifact/STChEFWt43NiHUT6u2U1MF`. Work from the repo root. Use the `ArtifactData` tool for the database.
+Artifact: `https://claude.ai/artifact/8Df7YU1FwHSmwpBfvJJKng`. Work from the repo root. Use the `ArtifactData` tool for the database.
 
 ## Ground rules
 

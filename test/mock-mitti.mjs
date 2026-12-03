@@ -1,11 +1,11 @@
 // In-memory mock of the Mitti endpoints the runner uses. Strict about the request shapes verified
-// against the real sandbox (structure_type object, page_size <= 100), so a regression fails loudly.
+// against the real test organisation (structure_type object, page_size <= 100), so a regression fails loudly.
 import http from 'node:http';
 import { randomUUID } from 'node:crypto';
 
 export function startMock(opts = {}) {
   const o = { upsertLimit: 1000, windowMs: 1000, freeSeats: 1000, strictUsername: false, token: 'test-token', ...opts };
-  const db = { sites: [], groups: [], users: [], memberships: [], newSeen: 0, roleMembers: [], userFields: [], attrs: [], log: [], hits: [], upsertStamps: [] };
+  const db = { sites: [], groups: [], users: [], memberships: [], newSeen: 0, roleMembers: [], userFields: [], attrs: [], log: [], hits: [], upsertStamps: [], jobs: {}, jobCalls: [], jobStarts: [] };
   const permsets = [
     { id: 'ps-std', name: 'Standard', seats: ['SUBSCRIPTION_SEAT_TYPE_PREMIUM'], def: ['SUBSCRIPTION_SEAT_TYPE_PREMIUM'], emailless: true },
     { id: 'ps-basic', name: 'Basic', seats: ['SUBSCRIPTION_SEAT_TYPE_LITE', 'SUBSCRIPTION_SEAT_TYPE_PREMIUM'], def: ['SUBSCRIPTION_SEAT_TYPE_LITE'], emailless: true },
@@ -14,8 +14,123 @@ export function startMock(opts = {}) {
   const ancestors = (s) => { const a = []; for (let p = s.parent; p;) { const ps = db.sites.find((x) => x.id === p); if (!ps) break; a.unshift({ uuid: ps.id, name: ps.name }); p = ps.parent; } return a; };
   const hasAncestor = (siteId, ids) => { for (let p = db.sites.find((x) => x.id === siteId)?.parent; p;) { if (ids.includes(p)) return true; p = db.sites.find((x) => x.id === p)?.parent; } return false; };
 
+  const idx = new Map(); let idxLen = 0; // lowercase username -> user, extended as users are added (db.users is append-only)
+  const findUser = (name) => { for (; idxLen < db.users.length; idxLen++) idx.set(String(db.users[idxLen].username).toLowerCase(), db.users[idxLen]); return idx.get(String(name).toLowerCase()); };
   const seed = (type, name, parent = '', label = 'country') => { const s = { id: randomUUID(), name, parent, label }; (type === 'site' ? db.sites : db.groups).push(s); return s; };
   const seedUser = (username, extra = {}) => { const u = { id: randomUUID(), username, email: username.includes('@') ? username : '', seat: 'SUBSCRIPTION_SEAT_TYPE_COLLABORATOR', groups: [], sites: [], ...extra }; db.users.push(u); return u; };
+
+  // Per-user processing shared by the sync upsert and the job flow (same results, same errors).
+  const processUsers = (users, validateOnly, opts = {}) => {
+    let premiumNew = 0;
+    const items = users.map(({ user: u }) => {
+      const errors = [];
+      const err = (reason) => errors.push({ level: 'LEVEL_ERROR', reason, message: reason });
+      const existing = findUser(u.username);
+      if (o.strictUsername && !String(u.username).includes('@') && !existing) err('REASON_INVALID_USERNAME_FORMAT');
+      for (const g of u.groups?.add || []) if (!db.groups.some((x) => x.id === g.id)) err('REASON_INVALID_VALUE_REFERENCE_ID_DOES_NOT_FOUND');
+      const sids = (u.sites?.add || []).map((s) => s.id);
+      for (const s of sids) { if (!db.sites.some((x) => x.id === s)) err('REASON_INVALID_VALUE_REFERENCE_ID_DOES_NOT_FOUND'); else if (hasAncestor(s, [...sids, ...(existing?.sites || [])])) err('REASON_USER_ALREADY_ASSIGNED_TO_ANCESTOR_SITE'); }
+      if (!existing && !String(u.username).includes('@') && !u.password) errors.push({ level: 'LEVEL_FATAL', reason: 'REASON_FIELD_MANDATORY_FOR_CREATION', message: 'Password is required for users with non-email usernames' });
+      if (!existing) {
+        if (!u.seat_type || !u.permission_set?.id) err('REASON_FIELD_MANDATORY_FOR_CREATION');
+        else if (!permsets.find((p) => p.id === u.permission_set.id)?.seats.includes(u.seat_type)) err('REASON_INVALID_SEAT_PERMISSION_SET_COMBINATION');
+        if (u.seat_type === 'SUBSCRIPTION_SEAT_TYPE_PREMIUM') premiumNew++;
+        if (o.seatInfoMode && !opts.noSeat && ++db.newSeen > o.freeSeats) errors.push({ level: 'LEVEL_INFO', reason: 'REASON_SEAT_LIMIT_REACHED', value_hint: u.seat_type, message: 'Additional seat purchase required - you will be charged for this seat' });
+      }
+      let op = { action: existing ? 'ACTION_UPDATE' : 'ACTION_CREATE', status: 'STATUS_VALIDATED', fields: [] }, id = existing?.id || '';
+      if (!validateOnly && !errors.length) {
+        const rec = existing || seedUser(u.username, { seat: u.seat_type });
+        id = rec.id;
+        rec.groups.push(...(u.groups?.add || []).map((g) => g.id));
+        rec.sites.push(...sids);
+      }
+      if (validateOnly && !existing) id = '';
+      return { operation: op, user: { id, username: u.username, groups: { add: (u.groups?.add || []).map((g) => ({ id: g.id, valid: true })), remove: [] }, sites: { add: (u.sites?.add || []).map((g) => ({ id: g.id, valid: true })), remove: [] } }, errors };
+    });
+    return { items, premiumNew };
+  };
+
+  // ---- bulk user jobs: strict about request shapes (docs: usersservice_init/start/get CreateOrUpdateUsersJob; limits 2000 users per init call)
+  // Status progression is driven by polls: GET #1 VALIDATING, #2 VALIDATED(_WITH_ERRORS), then (not validate-only) EXECUTING x(1 + opts.jobExtraPolls), then the final status.
+  // opts: job429 {init,start,get} = number of 429 answers to give first; jobStall = never leave EXECUTING; jobFinal = 'ERRORED' | 'CANCELLED'; jobShuffle = results in reverse order.
+  // Writes are applied to the db only when the job completes. The job endpoints are not logged as "writes" for validate_only jobs (nothing changes), so a dry run keeps db.log empty.
+  const fails = { init: 0, start: 0, get: 0 }; let failsInit = false;
+  const jobRoute = (method, id, query, body, send, write) => {
+    if (!failsInit) { Object.assign(fails, o.job429 || {}); failsInit = true; }
+    const bad = (m) => send(400, { code: 3, message: m });
+    const hit = (what, extra = {}) => { const h = { what, id, ...extra }; db.jobCalls.push(h); return h; };
+    const lim = (what) => { if (fails[what] > 0) { fails[what]--; send(429, { message: 'Too Many Requests' }, { 'x-ratelimit-reset': '1' }); return true; } return false; };
+    if (!id && method === 'POST') { // init
+      const ih = hit('init'); if (lim('init')) return;
+      const extra = Object.keys(body).filter((k) => !['job_id', 'users'].includes(k)); if (extra.length) return bad('unknown field ' + extra[0]);
+      if (!Array.isArray(body.users) || !body.users.length) return bad('users is required');
+      if (body.users.length > 2000) return bad('max 2000 users per request');
+      if (body.users.some((x) => !x || typeof x.user !== 'object' || !x.user || !x.user.username || Object.keys(x).length !== 1)) return bad('each entry needs a user object: { user: {...} }');
+      let job;
+      if (body.job_id !== undefined) { job = db.jobs[body.job_id]; if (!job) return send(404, { message: 'job not found' }); if (job.started) return bad('job already started'); }
+      else { job = { id: 'job-' + randomUUID().slice(0, 8), users: [], started: false, polls: 0, status: 'PENDING', calls: 0 }; db.jobs[job.id] = job; }
+      job.users.push(...body.users); job.calls++; ih.id = job.id;
+      return send(200, { job_id: job.id, users_count: job.users.length });
+    }
+    const job = db.jobs[id];
+    if (method === 'POST') { // start
+      hit('start'); if (lim('start')) return;
+      if (!job) return send(404, { message: 'job not found' });
+      if (job.started) return bad('job already started');
+      if (!job.users.length) return bad('job has no users');
+      if (typeof body.validate_only !== 'boolean') return bad('validate_only is required');
+      job.started = true; job.validateOnly = body.validate_only; job.sendEmail = body.email_settings ? body.email_settings.send_email : true; // the real API sends emails when email_settings is omitted
+      db.jobStarts.push({ id, validate_only: body.validate_only, email_settings: body.email_settings, sendEmail: job.sendEmail });
+      if (!job.validateOnly) write();
+      const v = processUsers(job.users.map((x) => x), true); job.val = v.items; job.premiumNew = v.premiumNew; // validation runs at start
+      return send(200, { job_id: id });
+    }
+    if (method === 'DELETE') { hit('cancel'); if (!job) return send(404, { message: 'job not found' }); if (!['COMPLETED', 'COMPLETED_WITH_ERRORS', 'ERRORED'].includes(job.status)) job.status = 'CANCELLED'; return send(200, {}); }
+    if (method === 'GET') { // poll / results
+      hit('get', { query: Object.fromEntries(query) }); if (lim('get')) return;
+      if (!job) return send(404, { message: 'job not found' });
+      if (!job.started) return bad('job has not been started');
+      const limit = query.has('limit') ? Number(query.get('limit')) : 50;
+      if (!Number.isInteger(limit) || limit < 1 || limit > 1000) return bad('limit must be 1..1000');
+      const terminal = ['VALIDATED', 'VALIDATED_WITH_ERRORS', 'COMPLETED', 'COMPLETED_WITH_ERRORS', 'ERRORED', 'CANCELLED'];
+      const hasErr = (items) => items.some((it) => (it.errors || []).some((e) => /ERROR|FATAL/.test(e.level)));
+      const stop = job.status === 'CANCELLED' || job.status === 'ERRORED' || job.status.startsWith('COMPLETED') || (job.validateOnly && job.status.startsWith('VALIDATED'));
+      if (!stop && !query.has('next_page_token')) {
+        job.polls++;
+        const n = job.polls, valStatus = hasErr(job.val) ? 'VALIDATED_WITH_ERRORS' : 'VALIDATED';
+        if (n === 1) job.status = 'VALIDATING';
+        else if (n === 2) job.status = valStatus;
+        else if (job.validateOnly) job.status = valStatus;
+        else if (o.jobStall || n < 4 + (o.jobExtraPolls || 0)) job.status = 'EXECUTING';
+        else if (o.jobFinal === 'CANCELLED') job.status = 'CANCELLED';
+        else if (o.jobFinal === 'ERRORED') job.status = 'ERRORED';
+        else {
+          // opts.jobExecFail(username) => true makes that user fail at execution time (after a clean validation): not written, LEVEL_ERROR REASON_INTERNAL
+          const failing = job.users.map((x) => !!o.jobExecFail?.(x.user.username));
+          const ex = processUsers(job.users.filter((x, i) => !failing[i]), false, { noSeat: true }); // the real write
+          let k = 0;
+          job.final = job.users.map((x, i) => {
+            const seatErrs = job.val[i].errors.filter((e) => e.reason === 'REASON_SEAT_LIMIT_REACHED');
+            if (failing[i]) return { operation: { action: 'ACTION_CREATE', status: 'STATUS_ERRORED', fields: [] }, user: { id: '', username: x.user.username }, errors: [{ level: 'LEVEL_ERROR', reason: 'REASON_INTERNAL', message: 'internal error' }] };
+            const it = ex.items[k++]; return { ...it, errors: [...it.errors, ...seatErrs] };
+          });
+          job.status = hasErr(job.final) ? 'COMPLETED_WITH_ERRORS' : 'COMPLETED';
+        }
+      }
+      const fin = job.status === 'CANCELLED' ? [] : job.final || job.val;
+      const shown = ['VALIDATING', 'PENDING'].includes(job.status) ? [] : o.jobShuffle ? fin.slice().reverse() : fin;
+      const off = Number(query.get('next_page_token') || 0);
+      const page = shown.slice(off, off + limit);
+      const done = job.status === 'EXECUTING' ? Math.floor(job.users.length / 2) : terminal.includes(job.status) ? job.users.length : 0;
+      const required = Math.max(0, job.premiumNew - o.freeSeats);
+      return send(200, {
+        job: { id, status: 'STATUS_' + job.status, total_users: job.users.length, validate_only: job.validateOnly, user_status_counts: [{ key: job.status === 'EXECUTING' ? 'STATUS_COMPLETED' : 'STATUS_' + job.status, value: done }], ...(o.seatInfoMode ? {} : { seat_usage: { used: [], required: required ? [{ key: 'SUBSCRIPTION_SEAT_TYPE_PREMIUM', value: required }] : [] } }) },
+        users: page.map((it) => ({ ...it, operation: { ...it.operation, status: 'STATUS_' + (job.status.startsWith('VALIDATED') ? 'VALIDATED' : job.status) } })),
+        page_token: off + limit < shown.length ? String(off + limit) : '',
+      });
+    }
+    return send(405, { message: 'method not allowed' });
+  };
 
   const server = http.createServer((req, res) => {
     let raw = '';
@@ -98,6 +213,8 @@ export function startMock(opts = {}) {
       if (path === '/permissions/v1/permission_sets') {
         return send(200, { permission_sets: permsets.map((p) => ({ permission_set: { identifier: { id: p.id, name: p.name, allowed_seat_types: p.seats, supports_email_less: p.emailless }, default_for_seat_types: p.def } })) });
       }
+      const jm = path.match(/^\/users\/v1\/users\/upsert\/jobs(?:\/([^/?]+))?(?:\?(.*))?$/);
+      if (jm) return jobRoute(req.method, jm[1], new URLSearchParams(jm[2] || ''), body, send, write);
       if (path === '/users/v1/users/upsert') {
         const now = Date.now();
         o.windowMs && db.upsertStamps.push(now);
@@ -105,32 +222,7 @@ export function startMock(opts = {}) {
         if (recent.length > o.upsertLimit) return send(429, { message: 'Too Many Requests' }, { 'x-ratelimit-reset': '1' });
         if (!body.validate_only) write();
         if (body.users.length > 10) return send(400, { message: 'max 10 users' });
-        let premiumNew = 0;
-        const items = body.users.map(({ user: u }) => {
-          const errors = [];
-          const err = (reason) => errors.push({ level: 'LEVEL_ERROR', reason, message: reason });
-          const existing = db.users.find((x) => x.username.toLowerCase() === String(u.username).toLowerCase());
-          if (o.strictUsername && !String(u.username).includes('@') && !existing) err('REASON_INVALID_USERNAME_FORMAT');
-          for (const g of u.groups?.add || []) if (!db.groups.some((x) => x.id === g.id)) err('REASON_INVALID_VALUE_REFERENCE_ID_DOES_NOT_FOUND');
-          const sids = (u.sites?.add || []).map((s) => s.id);
-          for (const s of sids) { if (!db.sites.some((x) => x.id === s)) err('REASON_INVALID_VALUE_REFERENCE_ID_DOES_NOT_FOUND'); else if (hasAncestor(s, [...sids, ...(existing?.sites || [])])) err('REASON_USER_ALREADY_ASSIGNED_TO_ANCESTOR_SITE'); }
-          if (!existing && !String(u.username).includes('@') && !u.password) errors.push({ level: 'LEVEL_FATAL', reason: 'REASON_FIELD_MANDATORY_FOR_CREATION', message: 'Password is required for users with non-email usernames' });
-          if (!existing) {
-            if (!u.seat_type || !u.permission_set?.id) err('REASON_FIELD_MANDATORY_FOR_CREATION');
-            else if (!permsets.find((p) => p.id === u.permission_set.id)?.seats.includes(u.seat_type)) err('REASON_INVALID_SEAT_PERMISSION_SET_COMBINATION');
-            if (u.seat_type === 'SUBSCRIPTION_SEAT_TYPE_PREMIUM') premiumNew++;
-            if (o.seatInfoMode && ++db.newSeen > o.freeSeats) errors.push({ level: 'LEVEL_INFO', reason: 'REASON_SEAT_LIMIT_REACHED', value_hint: u.seat_type, message: 'Additional seat purchase required - you will be charged for this seat' });
-          }
-          let op = { action: existing ? 'ACTION_UPDATE' : 'ACTION_CREATE', status: 'STATUS_VALIDATED', fields: [] }, id = existing?.id || '';
-          if (!body.validate_only && !errors.length) {
-            const rec = existing || seedUser(u.username, { seat: u.seat_type });
-            id = rec.id;
-            rec.groups.push(...(u.groups?.add || []).map((g) => g.id));
-            rec.sites.push(...sids);
-          }
-          if (body.validate_only && !existing) id = '';
-          return { operation: op, user: { id, username: u.username, groups: { add: (u.groups?.add || []).map((g) => ({ id: g.id, valid: true })), remove: [] }, sites: { add: (u.sites?.add || []).map((g) => ({ id: g.id, valid: true })), remove: [] } }, errors };
-        });
+        const { items, premiumNew } = processUsers(body.users, !!body.validate_only);
         const required = Math.max(0, premiumNew - o.freeSeats);
         if (o.seatInfoMode) return send(200, { users: items });
         return send(200, { users: items, seat_usage: { used: [], required: required ? [{ key: 'SUBSCRIPTION_SEAT_TYPE_PREMIUM', value: required }] : [] } });
@@ -146,5 +238,5 @@ export function startMock(opts = {}) {
     });
   });
   server.unref();
-  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ url: `http://127.0.0.1:${server.address().port}`, db, seed, seedUser, close: () => new Promise((r) => { server.close(r); server.closeAllConnections?.(); }) })));
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ url: `http://127.0.0.1:${server.address().port}`, db, opts: o, seed, seedUser, close: () => new Promise((r) => { server.close(r); server.closeAllConnections?.(); }) })));
 }

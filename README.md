@@ -8,7 +8,7 @@ Turns a customer's user file (Excel or CSV) into a clean structure of **sites, g
 | `runner.mjs` | Applies a `mitti-plan.json` to an account. One file, Node 18+, no dependencies. Read-only unless `--confirm`. |
 | `bridge.mjs` | Glue between the wizard page and the runner (documents saved in the page database, approval check, token injection). |
 | `docs/runbook.md` | The procedure Claude follows when the page asks it to read the account, check a plan or apply it. |
-| `docs/handoff.md` | Original design and rules for the runner. |
+| `docs/archive/handoff-2026-11-30.md` | Original design brief for the runner (archived; this README and the runbook are current). |
 | `test/` | Offline tests (mock Mitti server) and browser tests (Playwright). |
 | `samples/` | A small sample plan. |
 
@@ -61,9 +61,24 @@ Gather context reads up to four Gong calls in full (Glean `read_document`), then
   - `removeold`: people the file puts on other sites lose their old **direct** site memberships. A parent or child of a planned site, inherited access and people not in the plan are never touched. The dry run lists who loses what.
   - `fields`: user custom fields for the file columns that have no home. The dry run lists the fields it would create (text, number, list of choices) and what goes on the manual list (site and group fields, dates). With `--confirm` it creates the missing user fields and sets each person's value. Added only when the plan has such fields. Written from the developer docs and the mock; not yet run against the real API.
 - `--whoami file.json` reads only the organisation the token reaches (used by the Hand-off token check).
+- `--bulk-threshold N` (default 300), `--job-poll-ms`, `--job-timeout-min`: see "Long lists".
+- Host safety: the token is only sent to `https://api.mitti.com`. A plan whose `apiBase` is anything else is refused (exit 2, nothing sent). `--host` must be `https://`, except `http://127.0.0.1` or `http://localhost` (the test mock).
 - `--ack-seats N` is required when validation flags paid seats; N must be at least the number shown.
 - `--state state.json` makes a run resumable (refused for another plan or host).
 - Roles are assigned only when the plan carries a `roleId`; otherwise `role-assignments-manual.csv` is written.
+
+## Long lists
+
+The synchronous upsert takes 10 users per call and 5 calls per minute: 50 users a minute, so 15,000 users is about 5 hours, and the dry run costs the same again. Above `--bulk-threshold` users (default 300) the runner uses the asynchronous job flow instead; `--bulk-threshold 0` always uses jobs, a very large value never.
+
+- Dry run: one validate-only job for the new users. Real run: a second, separate job. The real run does not execute the validated job, because that is not verified (see below).
+- Each job: `POST /users/v1/users/upsert/jobs` with 2000 users per call (same `job_id` for the next calls), `POST .../jobs/{id}` to start with `validate_only` and `email_settings.send_email` always sent (the API sends welcome emails when `email_settings` is left out), then polling `GET .../jobs/{id}` every 5 to 10 seconds and paging the results with `page_token`.
+- Results go through the same handling as the synchronous ones (errors, seat flags, `--ack-seats`, the already-assigned-to-ancestor skip, state). They are matched to people by username, not by position. A person with no result is an error.
+- Progress is logged (`job abc: EXECUTING 3200/15000`). After `--job-timeout-min` (default 240) the runner stops with an error but the job keeps running at Mitti; its id stays in the state file and running the same command again resumes polling instead of submitting again. `ERRORED` and `CANCELLED` jobs mark nobody as done.
+- The dry run prints `time to write` (sync: users divided by 50 per minute; jobs: the number of 2000-user uploads, the work runs at Mitti) and keeps it in `report.summary.estimate`.
+- The mode is chosen separately for the dry run (new users) and the write (new users plus existing users with additions).
+
+Other 15,000-user limits: role assignments go 100 pairs per call (about 150 calls, paced under 800 per minute); the fields stage makes one call per user (15,000 calls, paced at 700 per minute, about 21 minutes; setting field values inside the upsert could remove this, not verified); reading the account stops with an error instead of working from a partial list above 100,000 users or 20,000 sites or groups; the state file holds one entry per person (about 1.5 MB at 15,000) and is written compact once large.
 
 ## Matching rules
 
@@ -99,7 +114,7 @@ Claude does: the customer context summary, one-line descriptions, the side chat,
 
 Mitti's ladder is country, state, region, area, location (level 1 to 5); an account can rename them. Work is recorded at level 5 only, levels cannot be skipped, and a site's level cannot change once it exists. New top-level sites get the level that puts their deepest site on level 5; the plan carries each site's `metaLabel`.
 
-## Verified against the real API (sandbox)
+## Verified against the real API (Mitti test organisation)
 
 | Item | Result |
 |---|---|
@@ -124,12 +139,13 @@ Mitti's ladder is country, state, region, area, location (level 1 to 5); an acco
 - User fields: `POST /users/v1/fields` (`data_type`, `name`, `description`, `settings`, `select_options`), values with `POST /users/v1/users/{id}/attributes` (`field_id`, `attribute_values`). Used for the file columns that have no home.
 - Site and group fields: only `POST /structures/v1/fields/list` is documented, so those fields go on the hand-off list.
 - Level names: `GET /directory/v1/organization/labels` reads them; no write endpoint is documented, so renames go on the hand-off list.
-- Roles: `POST /permissions/v1/roles` (`name` 1-36, `description` 1-200, `permissions`, `structure_type_ids`); it returned 403 in the sandbox where scoped roles are off.
+- Roles: `POST /permissions/v1/roles` (`name` 1-36, `description` 1-200, `permissions`, `structure_type_ids`); it returned 403 in the test organisation where scoped roles are off.
 - Deleting sites: only the legacy `DELETE /directory/v1/folders`, which cascades and cannot be undone. The runner never calls it; old branches are emptied and listed for you to archive or delete in Mitti.
-- Bulk user jobs (`initCreateOrUpdateUsersJob`, `start...`): not used; the synchronous upsert is enough for the sizes seen so far.
+- Bulk user jobs (`/users/v1/users/upsert/jobs`): used for long lists, see "Long lists". Written from the docs and the mock only.
 
 ## Not verified
 
+- Bulk jobs, everything except the shapes in the docs: executing a validated job (validate then execute on the same job) is not used; whether the job results carry the user ids (assumed from the shared response type with the synchronous upsert, needed for role assignment and fields); the largest `limit` accepted when paging results (500 is used, with a fallback to the default); how the job reports per-user seat purchases; how long a 15,000-user job takes at Mitti. Mock only, not run against the real API.
 Role assignment (`/structures/v1/roles/{id}/members`), email-less user write, upsert job endpoints, and a live rejection of a move that breaks a level rule (tested on the mock only).
 
 Salesforce `OpportunityContactRole` read (Role, IsPrimary, Contact.Name) used for the admin hint in the context step: standard object, best effort, not run against a live org.

@@ -8,7 +8,7 @@
  *   MITTI_TOKEN=... node runner.mjs --plan mitti-plan.json                 read-only: diff + validate_only
  *   MITTI_TOKEN=... node runner.mjs --plan mitti-plan.json --confirm [--ack-seats N]   writes
  *
- * Rules (docs/handoff.md section 4): read-only by default, add-only, idempotent, resumable,
+ * Rules (docs/archive/handoff-2026-11-30.md section 4): read-only by default, add-only, idempotent, resumable,
  * the token comes only from MITTI_TOKEN and is scrubbed from everything this script prints or writes.
  */
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
@@ -41,6 +41,9 @@ const { values: args } = parseArgs({
     'manual-csv': { type: 'string', default: 'role-assignments-manual.csv' },
     'upsert-limit': { type: 'string', default: '5' },
     'rate-window-ms': { type: 'string', default: '60000' },
+    'bulk-threshold': { type: 'string', default: '300' }, // users to write above which the async bulk job flow is used (0 = always jobs, huge = never)
+    'job-poll-ms': { type: 'string', default: '5000' }, // first poll interval for a bulk job; backs off to twice this
+    'job-timeout-min': { type: 'string', default: '240' }, // give up polling after this long (the job keeps running; a rerun resumes it)
     help: { type: 'boolean', default: false },
   },
 });
@@ -63,13 +66,27 @@ if (!TOKEN) { console.error('MITTI_TOKEN is not set. Set it as an environment se
 
 const plan = args.plan ? JSON.parse(readFileSync(args.plan, 'utf8')) : null;
 if (plan && plan.schema !== 'mitti-onboarding-plan/1') { console.error('Unsupported plan schema: ' + plan.schema); process.exit(2); }
-const HOST = (args.host || plan?.apiBase || DEFAULT_HOST).replace(/\/+$/, '');
+// Host safety: every request carries the Bearer token, so it may only go to Mitti's API (or a local mock server for tests).
+// A plan comes from the page and is not trusted: its apiBase is honoured only when it is the default. --host is the operator's own flag.
+const hostFail = (m) => { console.error(m); process.exit(2); };
+const isLocalHttp = (u) => u.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(u.hostname);
+if (plan?.apiBase && String(plan.apiBase).replace(/\/+$/, '').toLowerCase() !== DEFAULT_HOST) hostFail(`Refusing to run: the plan's apiBase "${redact(String(plan.apiBase)).slice(0, 80)}" is not ${DEFAULT_HOST}. The token is only sent to ${DEFAULT_HOST}. Nothing was sent.`);
+if (args.host) {
+  let u = null;
+  try { u = new URL(args.host); } catch { /* not a URL */ }
+  if (!u || !(u.protocol === 'https:' || isLocalHttp(u))) hostFail('Refusing --host: it must be an https:// address (plain http is only accepted for 127.0.0.1 or localhost). Nothing was sent.');
+}
+const HOST = (args.host || DEFAULT_HOST).replace(/\/+$/, '');
 const STAGES = new Set(args.stages.split(',').map((x) => x.trim()).filter(Boolean));
 for (const x of STAGES) if (!['sites', 'groups', 'users', 'roles', 'restructure', 'removeold', 'fields'].includes(x)) { console.error('Unknown stage: ' + x); process.exit(2); }
 const planHash = createHash('sha256').update(JSON.stringify(plan || {})).digest('hex').slice(0, 16);
 const ROOT_LABEL = args['root-label'] || plan?.rootLabel || '';
 const UPSERT_LIMIT = Number(args['upsert-limit']);
 const WINDOW = Number(args['rate-window-ms']);
+const BULK_THRESHOLD = Math.max(0, Number(args['bulk-threshold']));
+const JOB_POLL_MS = Number(args['job-poll-ms']), JOB_TIMEOUT_MS = Number(args['job-timeout-min']) * 60000;
+if (![BULK_THRESHOLD, JOB_POLL_MS, JOB_TIMEOUT_MS, UPSERT_LIMIT, WINDOW].every(Number.isFinite)) { console.error('--bulk-threshold, --job-poll-ms, --job-timeout-min, --upsert-limit and --rate-window-ms must be numbers.'); process.exit(2); }
+const useJobs = (n) => n > 0 && n > BULK_THRESHOLD; // jobs when more than the threshold users are to be written
 
 /* ------------------------------------------------------------------ http */
 async function api(method, path, body) {
@@ -95,15 +112,20 @@ async function api(method, path, body) {
   }
   throw new Error(`Rate limit retries exhausted for ${path}`);
 }
-const stamps = [];
-async function paceUpsert() { // proactive: at most UPSERT_LIMIT calls per WINDOW
+const stampsBy = {};
+async function pace(key, limit) { // proactive: at most `limit` calls per WINDOW for this endpoint family
+  const stamps = (stampsBy[key] ||= []);
   for (;;) {
     while (stamps.length && Date.now() - stamps[0] >= WINDOW) stamps.shift();
-    if (stamps.length < UPSERT_LIMIT) break;
+    if (stamps.length < limit) break;
     await sleep(stamps[0] + WINDOW - Date.now() + 50);
   }
   stamps.push(Date.now());
 }
+const paceUpsert = () => pace('upsert', UPSERT_LIMIT);
+// Documented limits (rate-limits page): sync upsert 5/min, job init 200/min, job start 5/min, job get 200/min, any other endpoint 800/min.
+// Stay a little under them: 700 for "other", 180 for init/get.
+const paceOther = () => pace('other', 700);
 const apiMsg = (r) => redact((r.json && (r.json.message || JSON.stringify(r.json))) || 'error').slice(0, 300);
 
 /* --------------------------------------------------------------- account */
@@ -120,6 +142,8 @@ async function readAccount() {
       all.push(...(r.json.results || []));
       tok = r.json.next_page_token;
       if (!tok) break;
+      // Scale: 200 pages x 100 = 20,000 structures per type. Stop loudly rather than read a truncated account (a truncated read would make existing sites look new).
+      if (i === 199) throw new Error(`Search ${type} has more than 20,000 results: the runner will not work from a partial account.`);
     }
     return all;
   };
@@ -143,6 +167,8 @@ async function readAccount() {
     }
     tok = r.json.next_page_token;
     if (!tok) break;
+    // Scale: 500 pages x 200 = 100,000 users. A silent cut-off would make existing users look new, so refuse instead.
+    if (i === 499) throw new Error('The account has more than 100,000 users: the runner will not work from a partial list.');
   }
   const ps = await api('POST', '/permissions/v1/permission_sets', { limit: 100, offset: 0 });
   if (ps.status !== 200) throw new Error(`Permission sets failed (${ps.status}) ${apiMsg(ps)}`);
@@ -334,7 +360,8 @@ function build(acct) {
 }
 
 /* ------------------------------------------------------------------ state */
-let state = { planHash, host: HOST, siteIds: {}, groupIds: {}, usersDone: {}, rolesDone: [], stages: {} };
+// state.jobs keeps the id of an unfinished bulk job per kind ('validate' | 'write') so a rerun resumes polling instead of resubmitting.
+let state = { planHash, host: HOST, siteIds: {}, groupIds: {}, usersDone: {}, rolesDone: [], stages: {}, jobs: {} };
 if (plan && existsSync(args.state)) {
   const prev = JSON.parse(readFileSync(args.state, 'utf8'));
   if (prev.planHash !== planHash || prev.host !== HOST) {
@@ -342,8 +369,11 @@ if (plan && existsSync(args.state)) {
     process.exit(2);
   }
   state = prev;
+  state.jobs ||= {};
 }
-const saveState = () => writeFileSync(args.state, redact(JSON.stringify(state, null, 1)));
+// Scale: usersDone grows by one entry per user (about 100 bytes each, roughly 1.5 MB at 15,000 users). Compact JSON once it is big, so the
+// sync flow, which saves after every batch, does not spend its time re-indenting it.
+const saveState = () => writeFileSync(args.state, redact(JSON.stringify(state, null, Object.keys(state.usersDone).length > 500 ? 0 : 1)));
 
 /* ------------------------------------------------------------ user upsert */
 const report = { mode: args.confirm ? 'write' : 'validate', host: HOST, planHash, created: { sites: 0, groups: 0, users: 0 }, updated: { users: 0 }, roleAssignments: 0, skipped: [], seat: { required: [] }, validated: 0, errors: [], problems: [], warnings: [] };
@@ -353,10 +383,13 @@ async function upsert(batch, validateOnly) {
   await paceUpsert();
   const body = { users: batch.map((u) => ({ user: u.body })), validate_only: validateOnly, email_settings: { send_email: !!plan.options?.sendEmail } };
   const r = await api('POST', '/users/v1/users/upsert', body);
+  if (r.status !== 200) { addErr(`users ${batch[0].label}..${batch[batch.length - 1].label}`, r.status, apiMsg(r)); return null; }
+  return handleResults(batch, r.json?.users || [], validateOnly, r.json?.seat_usage, r.json?.users?.length);
+}
+// Result handling shared by the sync upsert and the bulk jobs (items are aligned with batch; same shape as the sync response).
+function handleResults(batch, items, validateOnly, seat, received = items.length) {
   const first = batch[0].label, last = batch[batch.length - 1].label;
-  if (r.status !== 200) { addErr(`users ${first}..${last}`, r.status, apiMsg(r)); return null; }
-  const items = r.json?.users || [];
-  if (items.length !== batch.length) addErr(`users ${first}..${last}`, 200, `response had ${items.length} results for ${batch.length} users`);
+  if (received !== batch.length) addErr(`users ${first}..${last}`, 200, `response had ${received} results for ${batch.length} users`);
   const out = [];
   batch.forEach((u, i) => {
     const it = items[i] || {};
@@ -375,7 +408,92 @@ async function upsert(batch, validateOnly) {
     }
     out.push({ label: u.label, id: it.user?.id || '', op: typeof it.operation === 'object' ? it.operation?.action || '' : it.operation || '', ok: !real.length }); // real API: operation is { action: 'ACTION_...', status }
   });
-  return { out, seat: r.json?.seat_usage };
+  return { out, seat };
+}
+
+/* ------------------------------------------------------ bulk jobs (async) */
+// Flow (docs: bulk-user-operations): POST /users/v1/users/upsert/jobs {job_id?, users:[{user}]} (<= 2000 per call, repeat with the job_id for more)
+// -> POST .../jobs/{id} {validate_only, email_settings} (start) -> GET .../jobs/{id}?limit&next_page_token until a terminal status, then page the results.
+// The dry run and the real run are two separate jobs (validate_only true / false): we do not rely on executing a validated job (not verified).
+// Results have the shape of the sync response, so they go through handleResults() like a sync batch.
+const BULK_CHUNK = 2000, RESULT_PAGE = 500;
+const JOB_TERMINAL = { validate: ['VALIDATED', 'VALIDATED_WITH_ERRORS', 'COMPLETED', 'COMPLETED_WITH_ERRORS', 'ERRORED', 'CANCELLED'], write: ['COMPLETED', 'COMPLETED_WITH_ERRORS', 'ERRORED', 'CANCELLED'] };
+const jobStatusOf = (j) => String(j?.status || '').replace(/^STATUS_/, '');
+function jobProgress(j, status) { // processed users, from the per-status counts when the API sends them (array of { key, value })
+  const done = status === 'EXECUTING' || status.startsWith('COMPLETED') ? /COMPLETED|ERRORED/ : /VALIDATED|ERRORED/;
+  const n = (Array.isArray(j?.user_status_counts) ? j.user_status_counts : []).filter((c) => done.test(String(c.key || ''))).reduce((a, c) => a + Number(c.value || 0), 0);
+  return `${n}/${j?.total_users ?? '?'}`;
+}
+async function upsertJob(batch, validateOnly) {
+  const kind = validateOnly ? 'validate' : 'write';
+  const where = `users ${batch[0].label}..${batch[batch.length - 1].label}`;
+  const fp = createHash('sha256').update(JSON.stringify(batch.map((u) => u.body))).digest('hex').slice(0, 16); // same content => resume; changed content => new job
+  let rec = state.jobs[kind];
+  if (!rec || rec.fp !== fp) rec = state.jobs[kind] = { fp, id: '', added: 0, started: false };
+  else if (rec.id) log(`  resuming bulk job ${rec.id} (${rec.started ? 'already started' : rec.added + ' users added so far'}) instead of submitting again`);
+  // 1) add the users, 2000 per call; the job_id comes back from the first call
+  for (let from = rec.added; from < batch.length; from += BULK_CHUNK) {
+    const part = batch.slice(from, from + BULK_CHUNK);
+    await pace('jobinit', 180);
+    const r = await api('POST', '/users/v1/users/upsert/jobs', { ...(rec.id ? { job_id: rec.id } : {}), users: part.map((u) => ({ user: u.body })) });
+    if (r.status !== 200 || !r.json?.job_id) { addErr(where, r.status, 'bulk job: adding users failed: ' + apiMsg(r)); return null; }
+    rec.id = r.json.job_id; rec.added = from + part.length; saveState();
+    log(`  job ${rec.id}: ${rec.added}/${batch.length} users added`);
+  }
+  // 2) start it. email_settings defaults to SENDING welcome emails when omitted, so it is always sent explicitly.
+  if (!rec.started) {
+    await pace('jobstart', 5);
+    const r = await api('POST', `/users/v1/users/upsert/jobs/${rec.id}`, { validate_only: validateOnly, email_settings: { send_email: !!plan.options?.sendEmail } });
+    if (r.status !== 200) { addErr(where, r.status, `bulk job ${rec.id}: start failed: ` + apiMsg(r)); return null; }
+    rec.started = true; saveState();
+  }
+  // 3) poll with a gentle backoff (JOB_POLL_MS .. 2x), give up after JOB_TIMEOUT_MS but keep the job id so a rerun resumes
+  const deadline = Date.now() + JOB_TIMEOUT_MS, cap = JOB_POLL_MS * 2;
+  let delay = JOB_POLL_MS, status = '', job = null, lastLine = '';
+  for (;;) {
+    await pace('jobget', 180);
+    const r = await api('GET', `/users/v1/users/upsert/jobs/${rec.id}?limit=1`);
+    if (r.status === 404) { delete state.jobs[kind]; saveState(); addErr(where, 404, `bulk job ${rec.id} no longer exists at Mitti; run again to submit it afresh`); return null; }
+    if (r.status !== 200 || !r.json?.job) { addErr(where, r.status, `bulk job ${rec.id}: status check failed: ` + apiMsg(r)); return null; }
+    job = r.json.job; status = jobStatusOf(job);
+    const line = `  job ${rec.id}: ${status} ${jobProgress(job, status)}`;
+    if (line !== lastLine) { log(line); lastLine = line; }
+    if (JOB_TERMINAL[kind].includes(status)) break;
+    if (Date.now() >= deadline) {
+      addErr(where, 0, `bulk job ${rec.id} is still ${status} after ${args['job-timeout-min']} min. It keeps running at Mitti. Run the same command again to resume polling it (the job id is in ${args.state}).`);
+      return null;
+    }
+    await sleep(delay); delay = Math.min(cap, Math.ceil(delay * 1.3));
+  }
+  // 4) read every result page
+  const results = [];
+  let tok = '', withLimit = true;
+  for (let pages = 0; pages < 10000; pages++) {
+    await pace('jobget', 180);
+    const q = [withLimit ? 'limit=' + RESULT_PAGE : '', tok ? 'next_page_token=' + encodeURIComponent(tok) : ''].filter(Boolean).join('&');
+    const r = await api('GET', `/users/v1/users/upsert/jobs/${rec.id}${q ? '?' + q : ''}`);
+    if (r.status === 400 && withLimit && !pages) { withLimit = false; continue; } // the page size is not verified against the real API: fall back to its default
+    if (r.status !== 200) { addErr(where, r.status, `bulk job ${rec.id}: reading results failed: ` + apiMsg(r)); return null; }
+    results.push(...(r.json?.users || []));
+    job = r.json?.job || job;
+    const next = r.json?.page_token || '';
+    if (!next || next === tok) break;
+    tok = next;
+  }
+  // map back to the batch by username (order is not trusted); a user with no result is an error, never a silent success
+  const byName = new Map();
+  for (const it of results) { const k = String(it.user?.username || '').toLowerCase(); if (k) byName.set(k, it); }
+  const items = batch.map((u, i) => {
+    const it = byName.get(String(u.body.username).toLowerCase()) || (results.length === batch.length && !results[i]?.user?.username ? results[i] : null);
+    if (!it) return { errors: [{ level: 'LEVEL_ERROR', reason: 'REASON_NO_RESULT_IN_JOB', message: `bulk job ${rec.id} returned no result for this user` }] };
+    const hasErr = (it.errors || []).some((e) => /ERROR|FATAL/.test(e.level || ''));
+    if (/ERRORED/.test(it.operation?.status || '') && !hasErr) return { ...it, errors: [...(it.errors || []), { level: 'LEVEL_ERROR', reason: 'REASON_USER_ERRORED_IN_JOB', message: 'the job marked this user as errored without a reason' }] };
+    return it;
+  });
+  const res = handleResults(batch, items, validateOnly, job?.seat_usage, results.length);
+  if (status === 'ERRORED' || status === 'CANCELLED') { addErr(where, 0, `bulk job ${rec.id} ended ${status}${status === 'ERRORED' ? ' (blocking error; per-user reasons are listed when the API gave them)' : ''}`); delete state.jobs[kind]; saveState(); return null; }
+  delete state.jobs[kind]; saveState(); // results consumed: a rerun starts clean
+  return res;
 }
 const seatFlags = []; // per-user seat purchase / limit signals from validate_only (seat_usage is not always returned)
 const chunk = (a, n) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n));
@@ -442,7 +560,7 @@ async function main() {
   const rootsWithKids = newSites.filter((x) => !x.parentKey && parents.has(x.key) && !x.metaLabel);
   if (needSites && rootsWithKids.length && !ROOT_LABEL)
     b.problems.push(`New root site(s) with children (${rootsWithKids.map((x) => x.name).join(', ')}) need a hierarchy level label, otherwise they default to the lowest level ("location") and cannot have children. Pass --root-label <label> or set rootLabel in the plan (an existing level of your org, for example country or region).`);
-  /* optional stage: rename or move sites that already exist (off unless --stages has "restructure"; verified on the sandbox: PUT replaces name/description/fields, POST .../move sets a new parent) */
+  /* optional stage: rename or move sites that already exist (off unless --stages has "restructure"; verified on the test organisation: PUT replaces name/description/fields, POST .../move sets a new parent) */
   const changes = STAGES.has('restructure') ? (Array.isArray(plan?.changes) ? plan.changes : []) : [];
   const hasValue = (f) => Object.keys(f || {}).some((k) => (k === 'value' || (/_value$/.test(k) && k !== 'is_default_value')) && f[k] !== '' && f[k] != null && f[k] !== false);
   const restr = { rename: 0, move: 0, skip: 0, items: [] };
@@ -510,6 +628,12 @@ async function main() {
   }
   report.summary = { removeOld: { people: removal.people, memberships: removal.memberships, examples: removal.examples }, restructure: { rename: restr.rename, move: restr.move, skip: restr.skip }, host: HOST, org: acct.orgId, stages: [...STAGES], counts: { sites: { plan: b.sites.length, exists: b.sites.length - newSites.length, create: newSites.length }, groups: { plan: b.groups.length, exists: b.groups.length - newGroups.length, create: newGroups.length }, users: { plan: b.users.length, exists: oldUsers.length, create: newUsers.length } }, fullSeatNew: premium, extraSeats: 0, emailSends: !!plan.options?.sendEmail, newRoots: newSites.filter((x) => !x.parentKey).map((x) => ({ name: x.name, label: x.metaLabel || (parents.has(x.key) ? ROOT_LABEL : '') || 'location', levels: x.height })) };
   report.summary.fields = fieldsInfo;
+  // Time estimate for the write. Sync: 10 users per call at UPSERT_LIMIT calls per minute (50 users/min by default). Jobs: 2000 users per upload, the work runs at Mitti.
+  const writeUsers = STAGES.has('users') ? b.users.filter((u) => !state.usersDone[u.username.toLowerCase()] && (u.state === 'new' || u.siteKeys.length || u.groupKeys.length)).length : 0;
+  const estJobs = useJobs(writeUsers);
+  const estimate = { mode: estJobs ? 'jobs' : 'sync', users: writeUsers, ...(estJobs ? { uploads: Math.ceil(writeUsers / BULK_CHUNK) } : { minutes: Math.max(writeUsers ? 1 : 0, Math.ceil(writeUsers / (10 * UPSERT_LIMIT))) }) };
+  estimate.text = !writeUsers ? 'no users to write' : estJobs ? `runs in the background at Mitti, about ${estimate.uploads} upload${estimate.uploads > 1 ? 's' : ''} of up to ${BULK_CHUNK} users` : `about ${estimate.minutes} minute${estimate.minutes > 1 ? 's' : ''} to apply`;
+  report.summary.estimate = estimate; // extra key: bridge.mjs result-doc picks the fields it needs by name, so this does not change the doc the page reads
 
   log('\nStage A: diff (plan vs live account)');
   log('  item      plan  exists  to create');
@@ -546,8 +670,10 @@ async function main() {
   }));
   const reqSum = {};
   let usageRaw = null;
-  for (const batch of chunk(probes, 10)) {
-    const res = await upsert(batch, true);
+  const probeJobs = useJobs(probes.length);
+  if (probeJobs) log(`  ${probes.length} users to validate: using a validate-only bulk job (threshold ${BULK_THRESHOLD})`);
+  for (const batch of probeJobs ? [probes] : chunk(probes, 10)) {
+    const res = await (probeJobs ? upsertJob : upsert)(batch, true);
     if (!res) continue;
     report.validated += res.out.length;
     usageRaw ??= res.seat;
@@ -581,6 +707,7 @@ async function main() {
   log(`  full-seat users:   ${premium} new`);
   log(`  extra seats needed:${requiredTotal}`);
   log(`  welcome emails:    ${plan.options?.sendEmail ? 'ON' : 'off'}`);
+  log(`  time to write:     ${estimate.text}`);
 
   if (!args.confirm) {
     log('\nRead-only run finished. Nothing was written. Re-run with --confirm after the human says yes.');
@@ -655,9 +782,13 @@ async function main() {
   }
   const uid = Object.fromEntries(b.users.filter((u) => u.id).map((u) => [u.username.toLowerCase(), u.id]));
   Object.assign(uid, state.usersDone);
-  for (const batch of chunk(todo, 10)) {
-    const res = await upsert(batch, false);
+  const applyJobs = useJobs(todo.length);
+  if (applyJobs) log(`  ${todo.length} users to write: using a bulk job (threshold ${BULK_THRESHOLD})`);
+  let processed = 0;
+  for (const batch of applyJobs ? [todo] : chunk(todo, 10)) {
+    const res = await (applyJobs ? upsertJob : upsert)(batch, false);
     if (!res) continue;
+    processed += batch.length;
     for (const o of res.out) {
       if (o.id) { uid[o.label.toLowerCase()] = o.id; }
       if (!o.ok) continue;
@@ -665,7 +796,7 @@ async function main() {
       if (/CREATE/.test(o.op)) report.created.users++; else report.updated.users++;
     }
     saveState();
-    log(`  users processed ${Math.min(todo.indexOf(batch[batch.length - 1]) + 1, todo.length)}/${todo.length}`);
+    log(`  users processed ${processed}/${todo.length}`);
   }
   state.stages.users = 'done'; saveState();
 
@@ -687,15 +818,19 @@ async function main() {
         else attrs.push({ field_id: f.existing.id, attribute_values: [{ string_value: String(val) }] });
       }
       if (!attrs.length) continue;
+      // Scale: one call per user. At 15,000 users that is 15,000 calls; "other" endpoints allow 800/min, so paced to 700/min this is about 21 minutes.
+      await paceOther();
       const r = await api('POST', `/users/v1/users/${id}/attributes`, { attributes: attrs });
       if (r.status !== 200) { addErr(`user fields for ${u.username}`, r.status, apiMsg(r)); continue; }
       report.fields.valuesSet += attrs.length;
+      if (report.fields.valuesSet % 1000 === 0) log(`  user field values set: ${report.fields.valuesSet}`);
     }
     log(`  user fields created: ${report.fields.created}, values set: ${report.fields.valuesSet}`);
   }
 
   // role assignments (only roles with a roleId)
   const byRole = {};
+  const rolesDoneSet = new Set(state.rolesDone); // a Set: includes() on the array was quadratic at 15,000 users
   for (const u of STAGES.has('roles') ? b.users : []) {
     const id = uid[u.username.toLowerCase()];
     if (!id) continue;
@@ -705,16 +840,18 @@ async function main() {
       const sids = u.siteKeys.map((k) => siteId[k]).filter(Boolean);
       for (let i = 0; i < sids.length; i += 10) {
         const tag = `${rid}|${id}|${sids.slice(i, i + 10).join(',')}`;
-        if (state.rolesDone.includes(tag)) continue;
+        if (rolesDoneSet.has(tag)) continue;
         (byRole[rid] ||= []).push({ tag, pair: { user_id: id, structure_ids: sids.slice(i, i + 10) } });
       }
     }
   }
   for (const [rid, items] of Object.entries(byRole)) {
     // one request per "round" so a user never appears twice in the same request
+    // Scale: 100 pairs per call, so 15,000 users is about 150 calls per role (paced under the 800/min limit). Rounds use a Set per round: the old scan was quadratic.
     const rounds = [];
-    for (const it of items) { const r = rounds.find((x) => !x.some((y) => y.pair.user_id === it.pair.user_id)); if (r) r.push(it); else rounds.push([it]); }
-    for (const round of rounds) for (const part of chunk(round, 100)) {
+    for (const it of items) { const r = rounds.find((x) => !x.ids.has(it.pair.user_id)); if (r) { r.ids.add(it.pair.user_id); r.items.push(it); } else rounds.push({ ids: new Set([it.pair.user_id]), items: [it] }); }
+    for (const rd of rounds) for (const part of chunk(rd.items, 100)) {
+      await paceOther();
       const r = await api('POST', `/structures/v1/roles/${rid}/members`, { user_structure_pairs: part.map((p) => p.pair) });
       if (r.status !== 200) { addErr(`role ${rid}`, r.status, apiMsg(r)); continue; }
       const errs = r.json?.errors || [];

@@ -387,7 +387,7 @@ test('snapshot includes this account\'s own level names', async () => {
   await m.close();
 });
 
-/* ---- optional stage: rename / move existing sites (verified on the sandbox: PUT replaces, POST .../move) ---- */
+/* ---- optional stage: rename / move existing sites (verified on the test organisation: PUT replaces, POST .../move) ---- */
 test('restructure: off by default, so changes in the plan are ignored', async () => {
   const m = await fresh(); const a = m.seed('site', 'Old Name', '', 'region');
   const r = await run(m, basePlan({ sites: [], groups: [], users: [], changes: [{ type: 'rename', id: a.id, name: 'New Name' }] }), ['--confirm']);
