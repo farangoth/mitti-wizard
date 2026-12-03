@@ -51,21 +51,34 @@ test('result-doc and apply-doc summarise a runner report', () => {
   assert.equal(JSON.parse(readFileSync(join(d, 'res2.json'), 'utf8')).ok, false, 'problems make the result not ok');
 });
 
-test('check-approval: only a matching approve for this exact result passes', () => {
+test('check-approval: only a matching approve for this exact result and this exact plan file passes', () => {
   const d = tmp();
   const w = (n, o) => { writeFileSync(join(d, n), JSON.stringify(o)); return join(d, n); };
-  const res = w('res.json', { ok: true, resultId: 'R1', planSha: 'S1', extraSeats: 2, stages: ['sites', 'groups', 'users', 'roles'] });
-  const meta = w('meta.json', { sha256: 'S1', stages: 'sites,groups,users,roles' });
-  const good = run(['check-approval', '--approve', w('a1.json', { resultId: 'R1', pageSha: 'S1', ackSeats: 2, stages: 'sites,groups,users,roles' }), '--result', res, '--plan-meta', meta]);
+  const planText = JSON.stringify({ customer: 'Acme', users: [] }), plan = join(d, 'plan.json'); writeFileSync(plan, planText);
+  const S1 = sha(planText);
+  const res = w('res.json', { ok: true, resultId: 'R1', planSha: S1, extraSeats: 2, stages: ['sites', 'groups', 'users', 'roles'] });
+  const meta = w('meta.json', { sha256: S1, stages: 'sites,groups,users,roles' });
+  const chk = (ap, extra = {}) => run(['check-approval', '--approve', w('a.json', ap), '--result', extra.res || res, '--plan-meta', extra.meta || meta, '--plan', extra.plan || plan]);
+  const ok = { resultId: 'R1', pageSha: S1, ackSeats: 2, stages: 'sites,groups,users,roles' };
+  const good = chk(ok);
   assert.equal(good.status, 0); assert.match(good.stdout, /APPROVED ACK_SEATS=2/);
-  for (const [name, ap] of [['wrong result', { resultId: 'R0', pageSha: 'S1', ackSeats: 2 }], ['wrong plan', { resultId: 'R1', pageSha: 'S0', ackSeats: 2 }], ['wrong seats', { resultId: 'R1', pageSha: 'S1', ackSeats: 0, stages: 'sites,groups,users,roles' }], ['wider scope than the dry run', { resultId: 'R1', pageSha: 'S1', ackSeats: 2, stages: 'sites,groups' }], ['no scope', { resultId: 'R1', pageSha: 'S1', ackSeats: 2 }]]) {
-    const r = run(['check-approval', '--approve', w('a.json', ap), '--result', res, '--plan-meta', meta]);
+  for (const [name, ap] of [['wrong result', { ...ok, resultId: 'R0' }], ['wrong plan', { ...ok, pageSha: 'S0' }], ['wrong seats', { ...ok, ackSeats: 0 }], ['wider scope than the dry run', { ...ok, stages: 'sites,groups,users,roles,removeold' }]]) {
+    const r = chk(ap);
     assert.equal(r.status, 3, name); assert.match(r.stderr, /NOT APPROVED/, name);
   }
-  const changed = run(['check-approval', '--approve', w('a2.json', { resultId: 'R1', pageSha: 'S1', ackSeats: 2, stages: 'sites,groups,users,roles' }), '--result', res, '--plan-meta', w('m2.json', { sha256: 'S9', stages: 'sites,groups,users,roles' })]);
+  const changed = chk(ok, { meta: w('m2.json', { sha256: 'S9', stages: 'sites,groups,users,roles' }) });
   assert.equal(changed.status, 3); assert.match(changed.stderr, /plan changed/);
-  const notOk = run(['check-approval', '--approve', w('a3.json', { resultId: 'R1', pageSha: 'S1', ackSeats: 2, stages: 'sites,groups,users,roles' }), '--result', w('r2.json', { ok: false, resultId: 'R1', planSha: 'S1', extraSeats: 2, stages: ['sites'] }), '--plan-meta', meta]);
+  const notOk = chk(ok, { res: w('r2.json', { ok: false, resultId: 'R1', planSha: S1, extraSeats: 2, stages: ['sites'] }) });
   assert.equal(notOk.status, 3);
+  // S1: an approval for plan A cannot be used with another plan file B
+  const other = join(d, 'other.json'); writeFileSync(other, JSON.stringify({ customer: 'Acme', users: [{ username: 'x@acme.example' }] }));
+  const swapped = chk(ok, { plan: other });
+  assert.equal(swapped.status, 3); assert.match(swapped.stderr, /not the plan that was saved and approved/);
+  // S2: missing fields on all three documents (undefined === undefined) are refused
+  const empty = run(['check-approval', '--approve', w('e1.json', {}), '--result', w('e2.json', { ok: true }), '--plan-meta', w('e3.json', {}), '--plan', plan]);
+  assert.equal(empty.status, 3); assert.match(empty.stderr, /is missing/);
+  // --plan is required
+  assert.equal(run(['check-approval', '--approve', w('a.json', ok), '--result', res, '--plan-meta', meta]).status, 1);
 });
 
 test('with-token injects MITTI_TOKEN for the child and never prints it', () => {

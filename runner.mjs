@@ -584,7 +584,7 @@ async function main() {
     }
   }
   /* optional stage "removeold": people the file puts on other sites lose their old DIRECT site memberships (never ones related to a planned site; inherited access is untouched) */
-  const removal = { bySite: new Map(), people: 0, memberships: 0, examples: [] };
+  const removal = { bySite: new Map(), userOf: new Map(), people: 0, memberships: 0, examples: [] };
   if (STAGES.has('removeold')) {
     const members = new Map();
     for (const st of acct.sites.filter((x) => x.members > 0)) {
@@ -607,7 +607,7 @@ async function main() {
       const wantAnc = new Set(u.siteKeys.flatMap((k) => keyChain(k)));
       const related = (sid) => wantIds.has(sid) || wantAnc.has(sid) || chain(sid).some((a) => wantIds.has(a));
       const drop = [...cur].filter((sid) => !related(sid)); if (!drop.length) continue;
-      removal.people++; removal.memberships += drop.length;
+      removal.people++; removal.memberships += drop.length; removal.userOf.set(id, u.username.toLowerCase());
       for (const sid of drop) (removal.bySite.get(sid) || removal.bySite.set(sid, []).get(sid)).push(id);
       if (removal.examples.length < 5) removal.examples.push(`${u.username}: ${drop.map((sid) => acct.sites.find((x) => x.id === sid)?.path.join(' > ')).join('; ')}`);
     }
@@ -863,7 +863,11 @@ async function main() {
   state.stages.roles = 'done'; saveState();
   report.removed = 0;
   if (STAGES.has('removeold')) {
-    for (const [sid, ids] of removal.bySite) {
+    // Only for people whose new write succeeded: a person whose write failed or was skipped keeps their old sites, so nobody ends up with no access.
+    const written = (id) => !!state.usersDone[removal.userOf.get(id)];
+    let kept = 0;
+    for (const [sid, all] of removal.bySite) {
+      const ids = all.filter(written); kept += all.length - ids.length;
       for (let i = 0; i < ids.length; i += 100) {
         const chunk = ids.slice(i, i + 100);
         const r = await api('POST', `/structures/v1/structures/${sid}/members/remove`, { user_ids: chunk });
@@ -873,6 +877,7 @@ async function main() {
       }
     }
     log(`  old site memberships removed: ${report.removed}`);
+    if (kept) log(`  old memberships kept for ${kept} membership(s): the new write for that person did not succeed`);
   }
 
   log(`  users created: ${report.created.users}, updated: ${report.updated.users}, role assignments: ${report.roleAssignments}`);

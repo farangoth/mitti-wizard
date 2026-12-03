@@ -35,6 +35,17 @@ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'infer-')); fs.writeFileSync(path
  r=await run(['Email','First','Last','Employee ID','Site'],[['team@acme.com','Ann','Lee','E1','Leeds'],['team@acme.com','Bob','Ray','','Leeds'],['solo@acme.com','Cy','Day','E3','Leeds'],['solo@acme.com','Cy','Day','E3','Hull']]);
  ok(r.users.length===2&&r.users.some(u=>u.email==='e1'&&u.emailless&&u.sharedMail==='team@acme.com')&&r.users.some(u=>u.email==='solo@acme.com'),'one person on two rows is not a shared mailbox; the shared one uses the ID: '+JSON.stringify(r.users.map(u=>u.email)));
  ok(r.notes.some(x=>/^sharedemail\|bad\|Left out: shares a mailbox and has no employee ID.*Bob Ray/.test(x)),'the person with no ID is left out and named: '+r.notes.filter(x=>/sharedemail/.test(x)).join(' / '));
+ // 6. seat words are whole words: "Unpaid" is free, "Not full" is never paid, "Reviewer" and "Fulltime" are not seats
+ const seats=await p.evaluate(()=>['Full','Premium seat','Pro','Unpaid','Not full','non-paid','Fulltime','Reviewer','Lighting','Lite','Guest','Viewer','Free',''].map(x=>seatFromText(x)));
+ const P='SUBSCRIPTION_SEAT_TYPE_PREMIUM', C='SUBSCRIPTION_SEAT_TYPE_COLLABORATOR', L='SUBSCRIPTION_SEAT_TYPE_LITE';
+ ok(JSON.stringify(seats)===JSON.stringify([P,P,P,C,null,C,null,null,null,L,C,C,C,null]),'seat words: whole words only, a negated paid word is never paid: '+JSON.stringify(seats));
+ // 7. an incomplete account read switches the Write button off (a partial read makes existing items look new)
+ const gateHtml=await p.evaluate(()=>{ S.api.token='t'; S.confirm=true; S.busy=''; S.psBySeat={PREMIUM:'ps1',LITE:'ps1',COLLABORATOR:'ps1'}; S.psEmailless='ps1'; S.account={sites:[],groups:[],users:[],permissionSets:[],truncated:[]}; const full=apiRoute();
+   S.account.truncated=['sites']; const cut=apiRoute(); S.account.truncated=[]; S.account.usersError=403; const noUsers=apiRoute(); return {full,cut,noUsers}; });
+ const wDisabled=(h)=>/data-act="upload" disabled/.test(h);
+ ok(typeof gateHtml.full==='string'&&/Write to the account/.test(gateHtml.full)&&!/read is incomplete/.test(gateHtml.full)&&!wDisabled(gateHtml.full),'a complete read leaves Write available');
+ ok(/read is incomplete/.test(gateHtml.cut)&&/sites/.test(gateHtml.cut)&&wDisabled(gateHtml.cut),'a truncated read says so and disables Write');
+ ok(/read is incomplete/.test(gateHtml.noUsers)&&/user list/.test(gateHtml.noUsers)&&wDisabled(gateHtml.noUsers),'a failed user list says so and disables Write');
  ok(errs.length===0,'no page errors '+errs.join(' | '));
  await b.close(); console.log(fails?fails+' FAILED':'ALL PASSED'); process.exit(fails?1:0);
 })();

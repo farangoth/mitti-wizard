@@ -81,7 +81,8 @@ const STUB=`(()=>{ const store=new Map(window.__seed||[]); const subs=new Map();
  ok(/APPROVED/.test(cm[2])&&/check-approval/.test(cm[2])&&!cm.join('\n').includes(TOKEN),'apply request sent; no token in comments');
  // --- the real bridge gate accepts exactly this
  const tmp=fs.mkdtempSync(path.join(require('os').tmpdir(),'e2e-')); const w=(n,o)=>{fs.writeFileSync(path.join(tmp,n),JSON.stringify(o));return path.join(tmp,n);};
- const gate=(ap)=>cp.spawnSync('node',[path.resolve('bridge.mjs'),'check-approval','--approve',w('a.json',ap),'--result',w('r.json',st['handoff/plan-result']),'--plan-meta',w('m.json',st['handoff/plan-meta'])],{encoding:'utf8'});
+ const wp=(n,s)=>{ const f=path.join(tmp,n); fs.writeFileSync(f,Object.keys(s).filter(k=>/^handoff\/plan-\d+$/.test(k)).sort().map(k=>s[k].text).join('')); return f; }; // the exact plan text the page saved
+ const gate=(ap)=>cp.spawnSync('node',[path.resolve('bridge.mjs'),'check-approval','--approve',w('a.json',ap),'--result',w('r.json',st['handoff/plan-result']),'--plan-meta',w('m.json',st['handoff/plan-meta']),'--plan',wp('p.json',st)],{encoding:'utf8'});
  const g=gate(st['handoff/approve']); ok(g.status===0&&/ACK_SEATS=2/.test(g.stdout),'bridge.mjs check-approval accepts the page\'s approval: '+(g.stdout||g.stderr).trim());
  ok(gate({...st['handoff/approve'],ackSeats:0}).status===3,'... and rejects an approval with different seats');
  // --- apply result
@@ -142,7 +143,7 @@ const STUB=`(()=>{ const store=new Map(window.__seed||[]); const subs=new Map();
  await p.click('[data-act=approve]'); await p.waitForTimeout(500); st=await store();
  ok(st['handoff/approve'].stages==='sites,groups'&&st['handoff/approve'].ackSeats===0,'approval records the scope and zero seats');
  const w2=(n,o)=>{fs.writeFileSync(path.join(tmp,n),JSON.stringify(o));return path.join(tmp,n);};
- const gate2=(ap)=>cp.spawnSync('node',[path.resolve('bridge.mjs'),'check-approval','--approve',w2('a2.json',ap),'--result',w2('r2.json',st['handoff/plan-result']),'--plan-meta',w2('m2.json',st['handoff/plan-meta'])],{encoding:'utf8'});
+ const gate2=(ap)=>cp.spawnSync('node',[path.resolve('bridge.mjs'),'check-approval','--approve',w2('a2.json',ap),'--result',w2('r2.json',st['handoff/plan-result']),'--plan-meta',w2('m2.json',st['handoff/plan-meta']),'--plan',wp('p2.json',st)],{encoding:'utf8'});
  ok(gate2(st['handoff/approve']).status===0,'bridge check-approval accepts the sites-and-groups-only approval');
  ok(gate2({...st['handoff/approve'],stages:'sites,groups,users,roles'}).status===3,'... and rejects an approval that widens the scope to users');
  await p.evaluate(()=>{ HAND.approve=null; render(); }); await p.click('#structonly'); await p.waitForTimeout(300);

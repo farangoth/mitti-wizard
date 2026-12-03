@@ -28,6 +28,21 @@ test('mittiReadAccount: verified search shape, labels, org id and type UUIDs', a
   await m.close();
 });
 
+test('mittiReadAccount: a read that stops before the end says so (truncated), and a failed user list is flagged', async () => {
+  const endless = (usersStatus = 200) => async (method, path) => {
+    if (path.endsWith('/structures/search')) return { status: 200, json: { results: [{ structure_uuid: 's' + Math.random(), name: 'Site' }], next_page_token: 'more' }, headers: {} };
+    if (path.endsWith('/users/list')) return usersStatus === 200 ? { status: 200, json: { users: [], next_page_token: 'more' }, headers: {} } : { status: usersStatus, json: {}, headers: {} };
+    if (path.endsWith('/permission_sets')) return { status: 200, json: { permission_sets: Array.from({ length: 100 }, (_, i) => ({ permission_set: { identifier: { id: 'p' + i, name: 'P' + i } } })) }, headers: {} };
+    return { status: 404, json: {}, headers: {} };
+  };
+  const a = await mittiReadAccount(endless(), log);
+  assert.deepEqual(a.truncated.sort(), ['groups', 'permission sets', 'sites', 'users']);
+  const b = await mittiReadAccount(endless(403), log);
+  assert.equal(b.usersError, 403); assert.ok(!b.truncated.includes('users'));
+  const m = await startMock({ token: TOKEN }); m.seed('site', 'Region');
+  const ok = await mittiReadAccount(apiFor(m.url), log); assert.deepEqual(ok.truncated, []); await m.close();
+});
+
 const plan = (over = {}) => ({
   sites: [{ key: 's:fr', name: 'France', description: '', parentKey: '', existingId: '' }, { key: 's:fr > d', name: 'Dagneux', description: '', parentKey: 's:fr', existingId: '' }],
   groups: [{ key: 'g:maint', name: 'Maintenance', description: 'x', existingId: '' }],

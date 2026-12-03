@@ -471,6 +471,18 @@ test('removeold: --confirm removes the unrelated old membership only (a parent o
   assert.equal(r.report.removed, 1); await m.close();
 });
 
+test('removeold: a person whose new write failed keeps the old site (nobody ends with no access)', async () => {
+  const m = await fresh({ jobExecFail: (u) => u === 'bad@example.com' });
+  const A = m.seed('site', 'Old Site', '', 'country'), B = m.seed('site', 'New Site', '', 'country');
+  const good = m.seedUser('good@example.com', { sites: [A.id] }), bad = m.seedUser('bad@example.com', { sites: [A.id] });
+  const user = (username) => ({ username, first: 'X', last: 'Y', seat: 'SUBSCRIPTION_SEAT_TYPE_COLLABORATOR', groups: [], sites: ['New Site'] });
+  const plan = basePlan({ sites: [{ path: ['New Site'] }, { path: ['Old Site'] }], groups: [], users: [user('good@example.com'), user('bad@example.com')] });
+  const r = await run(m, plan, ['--stages', 'users,removeold', '--bulk-threshold', '0', '--confirm']);
+  assert.ok(!good.sites.includes(A.id) && good.sites.includes(B.id), 'the person who was written loses the old site and gets the new one');
+  assert.ok(bad.sites.includes(A.id), 'the person whose write failed keeps the old site');
+  assert.equal(r.report.removed, 1); assert.match(r.out, /old memberships kept for 1/); await m.close();
+});
+
 test('--whoami reads only the organisation name, writes nothing, and never prints the token', async () => {
   const m = await fresh();
   const dir = mkdtempSync(join(tmpdir(), 'who-'));

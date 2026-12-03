@@ -16,7 +16,8 @@ Turns a customer's user file (Excel or CSV) into a clean structure of **sites, g
 
 ```bash
 npm test                 # offline: runner, wizard engine, bridge, headers, matcher, cleaning rules (mock server, no network)
-npm run test:e2e         # browser suites (needs Playwright)
+npm run test:e2e         # browser suites (Playwright, one runner: all suites, or a name filter)
+npm run test:e2e -- inference   # only suites whose file name contains "inference"
 
 # terminal route: read-only dry run, then the real run
 MITTI_TOKEN=... node runner.mjs --plan mitti-plan.json
@@ -126,7 +127,6 @@ Mitti's ladder is country, state, region, area, location (level 1 to 5); an acco
 | Upsert response | `operation` is an object (`{ action, status }`). |
 | Seats | Billing shows as a per-user INFO `REASON_SEAT_LIMIT_REACHED`. The runner counts these and requires `--ack-seats`. |
 | Email-less users | Need a password with 3 of 4 character classes (`MITTI_EMAILLESS_PASSWORD`). Validation accepted; the write was not run. |
-
 | Organisation name | `GET /share/connections` returns the organisation (`type: organisation`). |
 | Rename a site | `PUT /structures/v1/structures/{id}` with `name`, `description`, `fields` (full replacement). |
 | Move a site | `POST /structures/v1/structures/{id}/move` with `new_parent_id`. Descendants move with it. |
@@ -141,13 +141,11 @@ Mitti's ladder is country, state, region, area, location (level 1 to 5); an acco
 - Level names: `GET /directory/v1/organization/labels` reads them; no write endpoint is documented, so renames go on the hand-off list.
 - Roles: `POST /permissions/v1/roles` (`name` 1-36, `description` 1-200, `permissions`, `structure_type_ids`); it returned 403 in the test organisation where scoped roles are off.
 - Deleting sites: only the legacy `DELETE /directory/v1/folders`, which cascades and cannot be undone. The runner never calls it; old branches are emptied and listed for you to archive or delete in Mitti.
-- Bulk user jobs (`/users/v1/users/upsert/jobs`): used for long lists, see "Long lists". Written from the docs and the mock only.
+- Bulk user jobs: used for long lists, see "Long lists" (what is unverified is under "Not verified").
 
 ## Not verified
 
 - User fields hidden on the profile: the runner sends `settings.show_on_profile: false` for a sensitive column (date of birth, ID, salary, ...). The mock accepts it; the real API has not been checked. Run one field in the test organisation and read it back before relying on it.
-
-- Bulk jobs, everything except the shapes in the docs: executing a validated job (validate then execute on the same job) is not used; whether the job results carry the user ids (assumed from the shared response type with the synchronous upsert, needed for role assignment and fields); the largest `limit` accepted when paging results (500 is used, with a fallback to the default); how the job reports per-user seat purchases; how long a 15,000-user job takes at Mitti. Mock only, not run against the real API.
-Role assignment (`/structures/v1/roles/{id}/members`), email-less user write, upsert job endpoints, and a live rejection of a move that breaks a level rule (tested on the mock only).
-
-Salesforce `OpportunityContactRole` read (Role, IsPrimary, Contact.Name) used for the admin hint in the context step: standard object, best effort, not run against a live org.
+- Bulk jobs (`/users/v1/users/upsert/jobs`), everything except the shapes in the docs: executing a validated job (validate then execute on the same job) is not used; whether the job results carry the user ids (assumed from the shared response type with the synchronous upsert, needed for role assignment and fields); the largest `limit` accepted when paging results (500 is used, with a fallback to the default); how the job reports per-user seat purchases; how long a 15,000-user job takes at Mitti. Mock only.
+- Role assignment (`/structures/v1/roles/{id}/members`), the email-less user write, and a live rejection of a move that breaks a level rule: tested on the mock only.
+- Salesforce `OpportunityContactRole` read (Role, IsPrimary, Contact.Name) used for the admin hint in the context step: standard object, best effort, not run against a live org.

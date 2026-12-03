@@ -6,7 +6,8 @@
  *   assemble-plan  --in-dir D --out mitti-plan.json                       rebuild the plan the page saved (sha256 verified)
  *   result-doc     --report report.json --req-id R --plan-sha S --out F   the dry-run result the page shows
  *   apply-doc      --report report.json --result-id ID --out F            the apply result the page shows
- *   check-approval --approve A.json --result R.json --plan-meta M.json    exit 0 only if the button approved THIS result
+ *   check-approval --approve A.json --result R.json --plan-meta M.json --plan mitti-plan.json
+ *                                                                          exit 0 only if the button approved THIS result and THIS plan file
  *   whoami-doc     --report who.json --req-id R --out F                    the token check the page shows (organisation the token reaches)
  *   with-token     --secret S.json [--emailless P.json] -- <command...>   run a command with MITTI_TOKEN (and MITTI_EMAILLESS_PASSWORD) set, never printed
  */
@@ -20,7 +21,7 @@ const [cmd, ...rest] = process.argv.slice(2);
 const dd = rest.indexOf('--');
 const { values: a } = parseArgs({
   args: dd >= 0 ? rest.slice(0, dd) : rest,
-  options: { snapshot: { type: 'string' }, 'out-dir': { type: 'string' }, 'req-id': { type: 'string' }, 'in-dir': { type: 'string' }, out: { type: 'string' }, report: { type: 'string' }, 'plan-sha': { type: 'string' }, 'result-id': { type: 'string' }, approve: { type: 'string' }, result: { type: 'string' }, 'plan-meta': { type: 'string' }, secret: { type: 'string' }, emailless: { type: 'string' } },
+  options: { snapshot: { type: 'string' }, 'out-dir': { type: 'string' }, 'req-id': { type: 'string' }, 'in-dir': { type: 'string' }, out: { type: 'string' }, report: { type: 'string' }, 'plan-sha': { type: 'string' }, 'result-id': { type: 'string' }, approve: { type: 'string' }, result: { type: 'string' }, 'plan-meta': { type: 'string' }, plan: { type: 'string' }, secret: { type: 'string' }, emailless: { type: 'string' } },
 });
 const MAX_DOC = 180000; // characters of JSON per document (the store allows 256 KiB)
 const read = (f) => JSON.parse(readFileSync(f, 'utf8'));
@@ -79,10 +80,15 @@ if (cmd === 'snapshot-docs') {
   const doc = { resultId: a['result-id'], at: new Date().toISOString(), ok: !(r.errors || []).length, created: r.created || {}, updated: r.updated || {}, roleAssignments: r.roleAssignments || 0, fields: r.fields || null, errors: trimList(r.errors, 50), skipped: trimList(r.skipped, 50), warnings: trimList(r.warnings, 20) };
   writeFileSync(a.out, JSON.stringify(doc)); console.log(`apply result written: ok=${doc.ok}`);
 } else if (cmd === 'check-approval') {
-  if (!a.approve || !a.result || !a['plan-meta']) fail('Need --approve, --result, --plan-meta');
+  if (!a.approve || !a.result || !a['plan-meta'] || !a.plan) fail('Need --approve, --result, --plan-meta, --plan');
   const ap = body(read(a.approve)), rs = body(read(a.result)), pm = body(read(a['plan-meta']));
   const norm = (x) => String(Array.isArray(x) ? x.join(',') : x || '').split(',').filter(Boolean).sort().join(',');
   const why = [];
+  // A missing field must never match another missing field (undefined === undefined).
+  for (const [label, v] of [['approval resultId', ap.resultId], ['approval pageSha', ap.pageSha], ['result resultId', rs.resultId], ['result planSha', rs.planSha], ['plan-meta sha256', pm.sha256]]) if (!v) why.push(`${label} is missing`);
+  // The file the runner will be given must be the plan the human approved, byte for byte.
+  const fileSha = sha256(readFileSync(a.plan, 'utf8'));
+  if (fileSha !== pm.sha256) why.push('the plan file given to the runner is not the plan that was saved and approved');
   if (!rs.ok) why.push('the dry-run result is not ok');
   if (ap.resultId !== rs.resultId) why.push('the approval is for a different result');
   if (ap.pageSha !== rs.planSha) why.push('the approval is for a different plan');

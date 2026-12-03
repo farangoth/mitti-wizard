@@ -174,7 +174,7 @@ details.sec>summary{cursor:pointer;font-weight:600}
    They only use their arguments: api(method,path,body) -> {status,json,headers}
    ======================================================================== */
 async function mittiReadAccount(api, log){
-  const out={sites:[],groups:[],users:[],permissionSets:[],orgId:'',orgName:'',typeIds:{site:'',group:''},rootLabels:[],levelNames:{}};
+  const out={sites:[],groups:[],users:[],permissionSets:[],orgId:'',orgName:'',typeIds:{site:'',group:''},rootLabels:[],levelNames:{},truncated:[]}; // truncated: lists the read stopped before the end (a partial read makes existing items look new)
   const pull=async(type)=>{
     let tok='',list=[];
     for(let i=0;i<80;i++){
@@ -184,6 +184,7 @@ async function mittiReadAccount(api, log){
       list.push(...((r.json&&r.json.results)||[]));
       tok=r.json&&r.json.next_page_token; if(!tok) break;
     }
+    if(tok) out.truncated.push(type==='SYSTEM_STRUCTURE_TYPE_SITE'?'sites':'groups');
     return list;
   };
   const norm=(l)=>l.map(s=>({id:s.structure_uuid||s.id,name:s.name,description:s.description||'',
@@ -212,9 +213,11 @@ async function mittiReadAccount(api, log){
     out.users.push(...((r.json&&r.json.users)||[]).map(u=>({id:u.user_id,email:(u.email||u.username||'').toLowerCase(),username:(u.username||'').toLowerCase(),first:u.first_name,last:u.last_name,seat:u.seat_type,status:u.status})));
     tok=r.json&&r.json.next_page_token; if(!tok) break;
   }
+  if(tok&&!out.usersError) out.truncated.push('users');
   log&&log('Read '+out.users.length+' users');
   const ps=await api('POST','/permissions/v1/permission_sets',{limit:100,offset:0});
   if(ps.status<300){
+    if(((ps.json&&ps.json.permission_sets)||[]).length>=100) out.truncated.push('permission sets'); // read without paging: the 101st would look missing
     out.permissionSets=((ps.json&&ps.json.permission_sets)||[]).map(x=>{const p=x.permission_set||x;const i=p.identifier||{};
       return {id:i.id,name:i.name,type:i.type,seats:i.allowed_seat_types||[],defaultFor:p.default_for_seat_types||[],emailless:!!(i.supports_email_less||p.supports_email_less)};});
   } else log&&log('Permission sets unavailable ('+ps.status+')');
@@ -795,9 +798,12 @@ function roleHeuristic(name){
 }
 function seatFromText(t){
   const s=String(t||'').toLowerCase(); if(!s) return null;
-  if(/full|premium|paid|standard|pro\b/.test(s)) return 'SUBSCRIPTION_SEAT_TYPE_PREMIUM';
-  if(/lite|light/.test(s)) return 'SUBSCRIPTION_SEAT_TYPE_LITE';
-  if(/collab|free|basic|guest|view/.test(s)) return 'SUBSCRIPTION_SEAT_TYPE_COLLABORATOR';
+  /* Whole words only ("Unpaid", "Fulltime", "Reviewer" are not seats), and a negated paid word never gives the paid seat. */
+  if(/\b(un|non)-?(paid|full|premium)\b/.test(s)) return 'SUBSCRIPTION_SEAT_TYPE_COLLABORATOR';
+  if(/\b(not|no|non)\s+(a\s+)?(full|premium|paid|standard|pro)\b/.test(s)) return null;
+  if(/\b(full|premium|paid|standard|pro)\b/.test(s)) return 'SUBSCRIPTION_SEAT_TYPE_PREMIUM';
+  if(/\b(lite|light)\b/.test(s)) return 'SUBSCRIPTION_SEAT_TYPE_LITE';
+  if(/\b(collab|collaborator|free|basic|guest|view|viewer)\b/.test(s)) return 'SUBSCRIPTION_SEAT_TYPE_COLLABORATOR';
   return null;
 }
 function splitName(full){
@@ -2257,17 +2263,19 @@ function demoView(){
 
 /* ---- upload ---- */
 function opCounts(){ const P=S.plan; const f=flatSites(); return {sites:f.filter(x=>!x.n.existingId).length,groups:P.groups.filter(g=>!g.existingId).length,newUsers:P.users.filter(u=>!u.existing).length,updUsers:P.users.filter(u=>u.existing).length,assign:P.users.reduce((n,u)=>n+u.roles.filter(r=>{const ro=P.roles.find(x=>normKey(x.name)===normKey(r));return ro&&S.roleIds[ro.id];}).length,0)}; }
+const readIncomplete=()=>!!(S.account&&((S.account.truncated&&S.account.truncated.length)||S.account.usersError)); // a partial read makes existing items look new: Write would duplicate them or change existing people's seats
 function apiRoute(){
   if(S.account&&S.account.source==='files') return '<div class="alert info">The API route needs the IDs of existing sites and groups, which web-app exports do not contain. Read the account with a token or the read script instead.</div>';
-  const o=opCounts(); const rep=S.uploadReport; const missingPs=(o.newUsers&&!Object.values(S.psBySeat).some(Boolean))||(S.plan.users.some(u=>u.emailless&&!u.existing)&&!S.psEmailless);
-  return 
+  const bad=readIncomplete(); const o=opCounts(); const rep=S.uploadReport; const missingPs=(o.newUsers&&!Object.values(S.psBySeat).some(Boolean))||(S.plan.users.some(u=>u.emailless&&!u.existing)&&!S.psEmailless);
+  return ''+
   '<div class="card"><h3>What will be written</h3><div class="kpis"><div class="kpi"><b>'+o.sites+'</b>sites to create</div><div class="kpi"><b>'+o.groups+'</b>groups to create</div><div class="kpi"><b>'+o.newUsers+'</b>users to create</div><div class="kpi"><b>'+o.updUsers+'</b>existing users to add memberships to</div><div class="kpi"><b>'+o.assign+'</b>role assignments</div></div>'+
   '<ul class="clean small"><li>Existing sites, groups and users are matched, never duplicated or renamed.</li><li>Memberships are only added. Nothing is removed from existing users.</li><li>Welcome emails: <b>'+(S.sendEmail?'on':'off')+'</b>. Seats: '+Object.entries(seatSummary()).filter(([k])=>k!=='existing').map(([k,n])=>n+' × '+SEATS[k].label).join(', ')+'.</li><li>Roles without a pasted ID are skipped and exported as a manual list.</li></ul></div>'+
   '<div class="card"><h3>1. Check without writing</h3><p class="small muted">Validates users against the account (seat usage, permission sets, errors) with <span class="mono">validate_only</span>. No users, sites or groups are created.</p><button class="btn sec" data-act="preflight" '+(S.busy||!S.api.token||missingPs?'disabled':'')+'>'+(S.busy==='pre'?'Checking…':'Run validation')+'</button>'+
   (missingPs?'<p class="small muted">Choose permission sets in Review first.</p>':'')+
   (S.preflight?'<div class="alert '+(S.preflight.errors.length||(S.preflight.seatFlags&&S.preflight.seatFlags.length)||(S.preflight.seat&&S.preflight.seat.required&&S.preflight.seat.required.length)?'warn':'ok')+'" style="margin-top:10px">'+preflightText(S.preflight)+'</div>':'')+'</div>'+
+  (bad?'<div class="alert bad"><b>The account read is incomplete</b>, so Write is off: '+(S.account.usersError?'the user list could not be read (needs Platform management: Users and a full seat). ':'')+((S.account.truncated||[]).length?'the read stopped before the end of: '+esc(S.account.truncated.join(', '))+'. ':'')+'Use the terminal route (runner.mjs), which reads the whole account.</div>':'')+
   '<div class="card"><h3>2. Write to the account</h3><label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="confirm" '+(S.confirm?'checked':'')+'><span>I confirm the proposed structure was reviewed with the customer and I want to create the items above in <b>'+esc(S.api.base.replace('https://',''))+'</b>.</span></label>'+
-  '<div class="row" style="margin-top:10px"><button class="btn danger" data-act="upload" '+(S.confirm&&S.api.token&&!S.busy&&!missingPs?'':'disabled')+'>'+(S.busy==='up'?'Writing…':'Write to Mitti')+'</button><span class="small muted">'+(S.api.token?'':'Add the token in step 2. ')+'</span></div>'+
+  '<div class="row" style="margin-top:10px"><button class="btn danger" data-act="upload" '+(S.confirm&&S.api.token&&!S.busy&&!missingPs&&!bad?'':'disabled')+'>'+(S.busy==='up'?'Writing…':'Write to Mitti')+'</button><span class="small muted">'+(S.api.token?'':'Add the token in step 2. ')+'</span></div>'+
   (S.uploadLog.length?'<div class="log" id="ulog" style="margin-top:10px">'+esc(S.uploadLog.join('\n'))+'</div>':'')+
   (rep&&rep.mode==='write'?'<div class="alert '+(rep.errors.length?'warn':'ok')+'" style="margin-top:10px"><b>Done.</b> Created '+rep.created.sites+' sites, '+rep.created.groups+' groups, '+rep.created.users+' users; updated '+rep.updated.users+' users; '+rep.roleAssignments+' role assignments.'+(rep.errors.length?'<ul class="clean">'+rep.errors.slice(0,30).map(e=>'<li>'+esc(e.where)+': '+esc(trunc(e.message,200))+'</li>').join('')+'</ul>':'')+'</div>':'')+'</div>'+
   '<div class="card"><h3>Exports</h3><p class="small muted">Use these when the browser cannot reach the API, or to hand the plan to the customer.</p><div class="row"><button class="btn sec" data-act="dlscript">Node upload script</button><button class="btn sec" data-act="dlusers">Users CSV</button><button class="btn sec" data-act="dlstruct">Sites and groups CSV</button><button class="btn sec" data-act="dlroles">Roles and assignments CSV</button></div><div style="margin-top:10px"><label class="f" for="repfile">Import the report the script wrote (mitti-validation-report.json or mitti-upload-report.json)</label><input type="file" id="repfile" accept=".json,application/json"></div>'+
@@ -2624,7 +2632,7 @@ async function runPreflight(){
 }
 const planSig=()=>{ const s=JSON.stringify(uploadPlan()); let h=5381; for(let i=0;i<s.length;i++) h=((h<<5)+h+s.charCodeAt(i))|0; return h; }; // cheap fingerprint: the tick is only good for the plan that was on screen when it was given
 async function runUpload(){
-  if(!S.confirm||S.confirmSig!==planSig()){ S.confirm=false; S.confirmSig=0; render(); return; }
+  if(readIncomplete()||!S.confirm||S.confirmSig!==planSig()){ S.confirm=false; S.confirmSig=0; render(); return; }
   S.busy='up'; S.uploadLog=[]; render();
   try{ S.uploadReport=await mittiUpload(uploadPlan(),transport,uploadLogFn,{mode:'write'}); }
   catch(e){ uploadLogFn('FAILED: '+(e.message||e)); S.uploadReport={mode:'write',created:{sites:0,groups:0,users:0},updated:{users:0},roleAssignments:0,errors:[{where:'upload',message:e.message||String(e)}]}; }
