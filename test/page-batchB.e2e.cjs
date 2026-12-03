@@ -37,7 +37,7 @@ const STUB=`(()=>{ window.__prompts=[]; const s=async()=>({text:''}); s.json=asy
  const dm=await p.evaluate(()=>document.body.innerText);
  ok(/Demo/.test(dm)&&!/Fix before the upload|Seat summary|Send welcome emails/.test(dm)&&await p.evaluate(()=>!!document.querySelector('.demo')),'step 6 is the demo only: no checks, seats or options');
  ok(await p.evaluate(()=>{ const d=document.querySelector('details.card.flat'); return !!d&&/Decisions behind this setup/.test(d.innerText)&&/Sites:/.test(d.textContent)&&/People:/.test(d.textContent); }),'it lists what was decided (not how)');
- ok(/Why this structure/.test(dm)&&/Assign a training or share a template to the group/.test(dm),'without a call example, the access example is built from this plan');
+ ok(/Why this structure/.test(dm)&&/it reaches those people on every site they work at/.test(dm),'without a call example, the access example is built from this plan');
  ok(await p.evaluate(()=>!document.querySelector('#demou')),'the person picker is gone');
  await p.evaluate(()=>{ S.ctx.ledger=[{id:'l1',topic:'example',kind:'none',value:'',statement:'Forklift refresher is assigned to Cooks at Leeds before the pilot',quote:'we start with the pilot at Leeds',source:'Call 12 Nov',group:'Cooks',site:'Leeds',status:'proposed'}]; render(); });
  const dm2=await p.evaluate(()=>document.querySelector('.demo').innerText);

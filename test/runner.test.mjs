@@ -518,6 +518,18 @@ test('fields stage, confirmed: creates the user fields once, sets each value wit
   await m.close();
 });
 
+test('a sensitive user field is created hidden on the profile, a normal one is shown', async () => {
+  const m = await fresh(); const dir = mkdtempSync(join(tmpdir(), 'hid-'));
+  const plan = basePlan({ fields: [
+    { name: 'Date of birth', place: 'user', type: 'FIELD_VALUE_TYPE_STRING', options: [], hidden: true, values: { 'bob@example.com': '1990-01-01' } },
+    { name: 'Badge', place: 'user', type: 'FIELD_VALUE_TYPE_STRING', options: [], values: { 'ann@example.com': 'B-1' } },
+  ] });
+  const r = await run(m, plan, ['--confirm', '--stages', 'sites,groups,users,fields'], dir);
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.equal(m.db.userFields.find((x) => x.name === 'Date of birth').settings.show_on_profile, false);
+  assert.equal(m.db.userFields.find((x) => x.name === 'Badge').settings.show_on_profile, true);
+});
+
 test('without the fields stage in --stages, nothing about fields happens', async () => {
   const m = await fresh();
   const r = await run(m, fieldsPlan(), ['--confirm']);

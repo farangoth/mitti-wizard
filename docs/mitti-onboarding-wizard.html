@@ -12,21 +12,21 @@
   --accent:#4A42C8; --accent-ink:#FFFFFF; --accent-soft:#E6E4F8; --ok:#257C42; --ok-soft:#D0E9D8; --warn:#844C08; --warn-soft:#F8E4C0;
   --bad:#B02010; --bad-soft:#FDF3F0; --info-soft:#D4E0F8;
   --font-display:'Funnel Display','Geist',system-ui,sans-serif; --font-body:'Geist',system-ui,-apple-system,'Segoe UI',sans-serif;
-  --r:10px; --link:#2E9E5B; --ask-soft:#E1F0F4; --ask-line:#2B8FA3;
+  --r:10px; --link:#A49EE8; --ask-soft:#EAF8FE; --ask-line:#5ECEFA; --ask-ink:#4A42C8; --timer-bg:#FFE8B0; --timer-ink:#1C1714; /* brand: Prism tint for tree lines, Horizon for 'needs your input', Daybreak for the timer */
 }
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
   --bg:#1C1714; --surface:#2A221E; --surface2:#352C27; --line:#454140; --fg:#F9F8F8; --muted:#BCB8B8;
   --accent:#A49EE8; --accent-ink:#1C1714; --accent-soft:#2A2478; --ok:#6EB888; --ok-soft:#144524; --warn:#F0C880; --warn-soft:#4A2804;
-  --bad:#E87860; --bad-soft:#520D04; --info-soft:#123070; --link:#57C98A; --ask-soft:#0F3340; --ask-line:#4FB6CC; color-scheme:dark}}
+  --bad:#E87860; --bad-soft:#520D04; --info-soft:#123070; --link:#6E68DA; --ask-soft:#0A2050; --ask-line:#5ECEFA; --ask-ink:#5ECEFA; --timer-bg:#FFC800; --timer-ink:#1C1714; color-scheme:dark}}
 :root[data-theme="dark"]{
   --bg:#1C1714; --surface:#2A221E; --surface2:#352C27; --line:#454140; --fg:#F9F8F8; --muted:#BCB8B8;
   --accent:#A49EE8; --accent-ink:#1C1714; --accent-soft:#2A2478; --ok:#6EB888; --ok-soft:#144524; --warn:#F0C880; --warn-soft:#4A2804;
-  --bad:#E87860; --bad-soft:#520D04; --info-soft:#123070; --link:#57C98A; --ask-soft:#0F3340; --ask-line:#4FB6CC; color-scheme:dark}
+  --bad:#E87860; --bad-soft:#520D04; --info-soft:#123070; --link:#6E68DA; --ask-soft:#0A2050; --ask-line:#5ECEFA; --ask-ink:#5ECEFA; --timer-bg:#FFC800; --timer-ink:#1C1714; color-scheme:dark}
 *{box-sizing:border-box}
 .ask,.card.ask{background:var(--ask-soft);border:1px solid var(--ask-line);border-left:6px solid var(--ask-line)}
 .card.done{background:color-mix(in srgb,var(--ok-soft) 45%,var(--surface));border:1px solid var(--ok);border-left:6px solid var(--ok)}
-.askhint{font-size:12px;color:var(--ask-line);font-weight:700;margin:0 0 6px}
-.waitclock{font-variant-numeric:tabular-nums}
+.askhint{font-size:12px;color:var(--ask-ink);font-weight:700;margin:0 0 6px}
+.waitclock{font-variant-numeric:tabular-nums;display:inline-block;padding:0 8px;border-radius:99px;background:var(--timer-bg);color:var(--timer-ink);font-weight:700}
 .hpane{position:fixed;right:16px;bottom:16px;width:min(400px,calc(100vw - 32px));max-height:72vh;overflow:auto;z-index:40;box-shadow:0 10px 32px rgba(0,0,0,.45);border:1px solid var(--accent);margin:0}
 .hpane h3{margin:0 0 4px}
 .simrow{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:3px 0}
@@ -73,6 +73,7 @@ textarea{min-height:90px;resize:vertical}
 .pill.ok{background:var(--ok-soft);color:var(--ok)} .pill.warn{background:var(--warn-soft);color:var(--warn)} .pill.bad{background:var(--bad-soft);color:var(--bad)} .pill.info{background:var(--info-soft);color:var(--accent)} .pill.new{background:var(--accent-soft);color:var(--accent)}
 .tabs{display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap}
 .tabs button{border:1px solid var(--line);background:var(--surface);border-radius:99px;padding:5px 12px;font-weight:600}
+.tabs button .tcount{display:block;font-size:11px;font-weight:500;opacity:.85}
 .tabs button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
 .tbl{overflow-x:auto;border:1px solid var(--line);border-radius:var(--r);background:var(--surface)}
 table{border-collapse:collapse;width:100%;font-size:13px}
@@ -334,7 +335,7 @@ const ADMIN_RULE=' Admins: name the 2 to 4 people who will administer Mitti, tak
 const INTERP='"buildDecisions":{"sites":'+DEC_SHAPE+',"groups":'+DEC_SHAPE+',"roles":'+DEC_SHAPE+',"users":'+DEC_SHAPE+'}';
 const RULES=`Mitti structure rules:
 - SITES are physical or organisational locations that people work at. Mitti's 5 levels, top to bottom: Country, State, Region, Area, Site (accounts can rename them). Level 5, Site, is where work happens; the levels above only group sites. Levels cannot be skipped, and a site's level cannot be changed once it exists. Build from the bottom up: put the real locations at level 5, then add Area, Region, State and Country above them only as the data needs them. Every branch must end at level 5 (work is recorded only at the lowest level), all branches under one top-level site have the same depth, and one level holds ONE type of site (never a country next to a city on the same level). Site names must not repeat parents ("Leeds Depot" under "North", not "North - Leeds Depot - Zone 1" flat).
-- GROUPS are cross-cutting collections of people by function, trade, team, shift, discipline or purpose (e.g. "Health & Safety Leads", "Night Shift", "Maintenance"). Groups must NEVER be site-based (no "Leeds Managers" or "Leeds Team"): location belongs to the site tree and membership of a site carries location.
+- GROUPS are cross-cutting collections of people by function, trade, team, shift, discipline or purpose (e.g. "Health & Safety Leads", "Night Shift", "Maintenance"). Groups are about who people are, not where they work: location belongs to the site tree and membership of a site carries location. A group may still follow a place naming convention (for example "Leeds - Cooks") and a site may be a team or a project, so never refuse one: flag it and let the user choose.
 - ROLES are permission bundles assigned to a user on a site (or group). They are created manually by the account admin. Allowed permissions: ${PERMS.join(', ')}.
 - Names must never contain double quotes, the pipe character, location suffixes after a pipe, or ID-like strings (UUIDs, codes such as ST0045, long digit strings). IDs belong in a separate attribute, not in the name.
 - Exception for location-flavoured groups: keep one only when the call decisions in the context explicitly ask for it (for example regional groups used for analytics alongside a site hierarchy). Otherwise remove it and use the site tree.
@@ -694,6 +695,7 @@ const ALLSITE_HDR=/(^| )(all|every|tous|toutes|tout|todos|todas|alle|alles)( (th
 const ALLSITE_VAL=/^(all|all sites?|every ?(thing|site)?|tous|toutes|tout|tous les sites|toutes les sites|tous sites|toutes sites|all locations|tout le groupe|todos|todas|todos los sitios|alle|alle standorte|full company|whole company|company wide|toda la empresa|entreprise|global)$/;
 const isAllVal=(v)=>{ const t=String(v||'').trim(); return t==='*'||ALLSITE_VAL.test(normKey(t)); };
 const EMAIL=/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
+const INACTIVE=/^(inactive|inactif|inactiv|inactivo|inativo|disabled|desactive|desactivado|deactivated|suspended|suspendu|suspendido|terminated|termine|left|leaver|former|former employee|ex employee|resigned|demissionnaire|parti|archived|archive|offboarded|dismissed|licencie|retired|retraite|not active|non actif|no activo|nao ativo|ausgeschieden|gekundigt)$/; // a value of a Status column that means the person is no longer here
 const TZ_RE=/^(?:(?:Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific|Etc)\/[A-Za-z0-9_+\-\/]+|UTC|GMT)$/;
 function guessCol(h,vals){
   const hh=String(h||'').trim(), n0=normKey(hh), ne=vals.filter(v=>v!==''&&v!=null).map(String);
@@ -719,6 +721,7 @@ function guessCol(h,vals){
   if(/permission set/.test(n)) return {as:'pset'};
   if(/(^| )(desc|description|notes?|purpose|descripcion|beschreibung|descricao|commentaire|objet)( |$)/.test(n)) return {as:'desc'};
   if(/(^| )(parent|reports to|belongs to|rattache|rattachement|padre|ubergeordnet|pai)( |$)/.test(n)) return {as:'parent'};
+  if(/(^| )(status|statut|estado|employment status|active|actif|activo|aktiv|employee status)( |$)/.test(n)&&ne.some(v=>INACTIVE.test(normKey(v)))) return {as:'status'}; // only when some value says inactive: a column of "active" tells nothing
   if(/(^| )(phone|mobile|tel|telephone|telefono|handy|cell|status|statut|language|langue|idioma|sprache|locale|manager email)( |$)/.test(n)) return {as:'ignore'};
   const distinct=[...new Set(ne.map(v=>v.toLowerCase()))];
   if(ne.length>=1&&distinct.length<=3&&distinct.every(v=>FLAG.test(v))) return {as:'flag',dim:dimOf(hh)||'group'};
@@ -856,6 +859,7 @@ function buildPlan(){
       if(f) rec.first=String(r[idx[f]]||'').trim(); if(l) rec.last=String(r[idx[l]]||'').trim();
       if(fu&&!rec.first&&!rec.last){ const [a,b]=splitName(r[idx[fu]]); rec.first=a; rec.last=b; }
       const sc=colsAs('seat')[0]; if(sc) rec.seat=seatFromText(r[idx[sc]]);
+      const stc=colsAs('status')[0]; if(stc&&INACTIVE.test(normKey(String(r[idx[stc]]||'')))) rec.inactive=true;
       for(const h of colsAs('allsites')){ const v=String(r[idx[h]]||'').trim(); if(v&&!/^(0|no|non|n|false|faux|nein|nao|não|-)$/i.test(v)) rec.allSites=true; }
       for(const h of siteCols){ const v=String(r[idx[h]]||'').trim(); if(!v) continue; if(isAllVal(v)){ rec.allSites=true; continue; } const c=bump('site',h,v); if(c){ rec.site.push({v:c.name,col:h,cc:c.cc||''}); if(c.hints.length) rec.hints.push(...c.hints); } }
       for(const dim of ['group','role']){ if(dim==='group'&&(GS==='titles'||GS==='none')) continue; for(const h of colsAs(dim)){ String(r[idx[h]]||'').split(/[;,\n\/]+/).map(x=>x.trim()).filter(Boolean).forEach(x=>{ const exId=dim==='group'&&/\|\|role_[0-9a-f]{8,}"?$/i.test(x); if(exId) x=x.replace(/\|\|[^|]*$/,'').trim(); /* an account export writes Name||role_id: the id is dropped and the group is a real one */ if(dim==='group'&&isSeatWord(x)){ rec.seatHint=rec.seatHint||seatFromText(x); return; } const c=bump(dim,'*',x); if(c){ rec[dim].push(c.name); if(dim==='group'){ srcCol.add(c.name); if(exId) srcEx.add(c.name); if(!srcColH.has(h)) srcColH.set(h,new Set()); srcColH.get(h).add(c.name); } } }); } }
@@ -977,18 +981,23 @@ function buildPlan(){
   for(const r of (S.claudeExtras!==false?(S.mapping.roles||[]):[])){ const c=clean(r.name,'role').name; addRole(c,r.description,r.permissions,'claude',r.rationale); }
   for(const r of rmap.values()){ if(!r.description) r.description=('Role for '+r.name.toLowerCase()+' responsibilities.').slice(0,200); r.description=r.description.slice(0,200); }
   for(const r of recs) for(const j of r.job){ const g=gmap.get(keyOf(cv('group','*',j))); if(g&&!g.rationale) g.rationale='From the job title column'; }
-  /* site-based groups */
-  for(const g of gmap.values()){
-    const hit=siteNames.find(sn=>new RegExp('(^|\\W)'+sn.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'(\\W|$)','i').test(g.name))||(function(){ const tk=siteTokens(root); return normKey(g.name).split(' ').find(w=>tk.has(w)); })();
-    if(hit||siteNames.some(sn=>keyOf(sn)===keyOf(g.name))||['country','continent'].includes(siteKind(g.name))) issues.push({id:uid(),type:'sitegroup',sev:'bad',group:g.name,site:hit||g.name,note:'Group "'+g.name+'" looks site-based ('+(hit||g.name)+'). Groups must describe a function or team, not a location.'});
-  }
+  /* groups that look like places or projects: a hint only. A site can be a team or a project, and a group may follow a naming convention, so the user decides (the default keeps the group). */
+  { const fs=flatSites(root); const tkc=new Map(); for(const f of fs){ for(const w of new Set(normKey(f.n.name).split(' '))) if(w.length>=4&&!GENERIC_SITE_TOKENS.has(w)) tkc.set(w,(tkc.get(w)||0)+1); }
+    const common=(w)=>fs.length>=8&&(tkc.get(w)||0)/fs.length>0.25; // a word in a quarter of the site names is the company or a brand, not a place
+    for(const g of gmap.values()){
+      const gw=normKey(g.name).split(' ').filter(Boolean);
+      const hit=siteNames.find(sn=>keyOf(sn)!==keyOf(g.name)&&gw.length>=2&&new RegExp('(^|\\W)'+sn.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'(\\W|$)','i').test(g.name))||(gw.length===1?(tkc.has(gw[0])&&!common(gw[0])?gw[0]:null):(gw.some(w=>!tkc.has(w))?gw.find(w=>tkc.has(w)&&!common(w)):null)); // one word that is a place word, or a place word next to a word that is not one
+      const same=siteNames.some(sn=>keyOf(sn)===keyOf(g.name)); const kind=['country','continent'].includes(siteKind(g.name));
+      if(hit||same||kind) issues.push({id:uid(),type:'sitegroup',sev:'warn',group:g.name,site:hit||g.name,why:same?'same':kind?'place':'named',note:'Group "'+g.name+'" looks like a place or a project ('+(hit||g.name)+').'});
+    } }
   /* users */
   const users=new Map();
-  const skipped=[],shared=[],sharedNoId=[],idSeen=new Map(),sameId=[];
+  const skipped=[],shared=[],sharedNoId=[],idSeen=new Map(),sameId=[]; let inactiveN=0; const inactiveSeen=new Set();
   /* a mailbox that belongs to two or more people is a team mailbox, not a person: nobody keeps it as a login */
   const mbox=new Map(); for(const r of recs){ if(!r.email||r.emailless||!EMAIL.test(r.email)) continue; const id=keyOf(r.first+' '+r.last)||r.empid; if(!mbox.has(r.email)) mbox.set(r.email,new Set()); mbox.get(r.email).add(id); }
   const sharedBox=new Set([...mbox].filter(([e,s])=>s.size>=2).map(([e])=>e));
   for(const r of recs){
+    if(r.inactive){ inactiveSeen.add(r.email); if(!S.keepInactive) continue; } // marked inactive in the file: left out unless the COM keeps them
     if(!r.email||(!EMAIL.test(r.email)&&!r.emailless)){ skipped.push(r); continue; }
     const who=(x)=>((x.first+' '+x.last).trim()||x.email);
     if(sharedBox.has(r.email)){ if(!r.empid){ sharedNoId.push(who(r)+' ('+r.email+')'); continue; } shared.push(who(r)+' ('+r.empid+') shares '+r.email); r.sharedMail=r.email; r.email=r.empid; r.emailless=true; }
@@ -1007,6 +1016,7 @@ function buildPlan(){
   listIssue(shared,'sharedemail','warn','One mailbox for several people: ',n=>n+' people share a mailbox with someone else ('+Math.round(n*100/Math.max(1,recs.length))+'% of the list). None of them keeps it as a login: each uses the employee ID as username, and the mailbox is kept in the user field "Shared mailbox".');
   listIssue(sharedNoId,'sharedemail','bad','Left out: shares a mailbox and has no employee ID, so no login is possible. Add an ID in the file: ',n=>n+' people share a mailbox and have no employee ID, so they are left out of the plan. Add an ID in the file.');
   listIssue(sameId,'dupid','warn','Same employee ID, different people: ',n=>n+' employee IDs are used by people with different names. Both are kept until you check.');
+  S.inactiveN=inactiveSeen.size;
   const nl=[...users.values()].filter(u=>u.emailless).length; if(nl) issues.push({id:uid(),type:'identity',sev:'info',note:nl+' people have no email. Their employee ID is used as username.'});
   const names=new Map(); for(const u of users.values()){ const k=keyOf(u.first+' '+u.last); if(k&&names.has(k)) issues.push({id:uid(),type:'dupuser',sev:'warn',note:'Possible duplicate person: '+u.first+' '+u.last+' ('+names.get(k)+' and '+u.email+')'}); else if(k) names.set(k,u.email); }
   { const bySite=new Map(); for(const u of users.values()){ const nm=(u.first+' '+u.last).trim(); if(nm.length<5) continue; for(const sp of u.sites){ if(!bySite.has(sp)) bySite.set(sp,[]); bySite.get(sp).push([nm,u.email]); } }
@@ -1019,12 +1029,13 @@ function buildPlan(){
   /* one top site named after the organisation, when a level is free above everything (new trees only: existing top sites would have to move) */
   const hgt=(n)=>1+Math.max(0,...n.children.map(hgt)); const accRoots=S.account?S.account.sites.filter(x=>x.path.length===1):[];
   const orgN=(S.account&&S.account.orgName)||(S.ctx.sel&&S.ctx.sel.team)||(S.ctx.summary&&S.ctx.summary.customer)||''; let wrapNote=''; S.topWrapName='';
+  const orgCand=(()=>{ if(!S.account||!accRoots.length) return null; const all=S.account.sites; const below=new Map(); for(const x of all){ const p=x.path||[x.name]; if(p.length>1){ const k=keyOf(p[0]); below.set(k,(below.get(k)||0)+1); } } const c=accRoots.map(x=>({x,n:below.get(keyOf(x.name))||0})).sort((p,q)=>q.n-p.n)[0]; return c&&all.length>=5&&c.n>=Math.ceil(all.length*0.8)?c:null; })(); // one existing top site that holds nearly every site: new top-level sites go under it instead of under a new top site
   if(orgN&&root.length>=1&&!accRoots.length&&Math.max(...root.map(hgt))<=4&&!root.some(n=>keyOf(n.name)===keyOf(orgN))){
     if(S.topSiteOff) wrapNote='A top site named "'+orgN+'" could group the '+root.length+' top-level sites (you turned it off).';
     else { const kids=root.splice(0,root.length); const wn=cleanName(orgN).name||orgN; root.push({id:uid(),name:wn,description:'',children:kids,src:'file',open:true,wrapper:true}); for(const u of users.values()) u.sites=u.sites.map(x=>wn+' > '+x); /* the people's paths go through the new top site too, or they would match no site at upload */ wrapNote='I added one top site named "'+orgN+'" above the '+kids.length+' top-level sites, because a level is free.'; }
   } else if(orgN&&root.length>=1&&!accRoots.length&&Math.max(...root.map(hgt))>4&&!root.some(n=>keyOf(n.name)===keyOf(orgN))){
     wrapNote='A top site named "'+orgN+'" could not be added: the tree already uses all 5 levels.';
-  } else if(orgN&&accRoots.length>=1&&!root.some(n=>keyOf(n.name)===keyOf(orgN))&&!S.account.sites.some(x=>keyOf(x.name)===keyOf(orgN))){
+  } else if(orgN&&accRoots.length>=1&&!orgCand&&!root.some(n=>keyOf(n.name)===keyOf(orgN))&&!S.account.sites.some(x=>keyOf(x.name)===keyOf(orgN))){
     const lv=new Set(accRoots.map(x=>levelNum(x.label)||5)); const L=levelNum(accRoots[0].label)||5;
     if(lv.size!==1||L<=1){ wrapNote='A top site named "'+orgN+'" could not go above the existing top-level sites: they are not all at the same level, or they are already at level 1. A site\'s level cannot be changed.'; }
     else {
@@ -1041,12 +1052,39 @@ function buildPlan(){
       else wrapNote='A level is free above the '+accRoots.length+' existing top-level site'+(accRoots.length>1?'s':'')+': one site named "'+orgN+'" could sit above all of them. Existing sites are moved in a separate step with its own dry run.';
     }
   }
+  /* an org-wide parent: one existing top-level site that holds nearly every site of the account. New top-level sites from the file go under it, and a new site whose name resembles a site that already has children is flagged (its people may belong higher up). */
+  S.orgParent=null; S.parentHints=[];
+  if(S.account&&orgCand&&!root.some(n=>n.wrapper)){
+    const all=S.account.sites; const cand=orgCand;
+    {
+      const L=levelNum(cand.x.label)||1; const acctKeys=new Set(all.map(x=>keyOf(x.name)));
+      const mine=root.find(n=>keyOf(n.name)===keyOf(cand.x.name));
+      const fresh=root.filter(n=>n!==mine&&!acctKeys.has(keyOf(n.name))&&L+hgt(n)<=5);
+      S.orgParent={name:cand.x.name,level:L,below:cand.n,n:fresh.length,off:!!S.orgParentOff};
+      if(fresh.length&&!S.orgParentOff){
+        const moved=new Set(fresh.map(n=>keyOf(n.name)));
+        for(const n of fresh) root.splice(root.indexOf(n),1);
+        for(const u of users.values()) u.sites=u.sites.map(x=>moved.has(keyOf(x.split(' > ')[0]))?cand.x.name+' > '+x:x);
+        if(mine) mine.children.push(...fresh); else root.push({id:uid(),name:cand.x.name,description:'',children:fresh,src:'file',open:true});
+      }
+    }
+  }
+  if(S.account){ const all=S.account.sites;
+    /* a new site that looks like a site which already has sites below it */
+    const parentsOf=all.filter(x=>all.some(c=>(c.path||[]).length>(x.path||[x.name]).length&&(c.path||[]).slice(0,(x.path||[x.name]).length).map(keyOf).join('>')===(x.path||[x.name]).map(keyOf).join('>')));
+    const seenH=new Set(), acctK=acctKeys0(all);
+    for(const f of flatSites(root)){ if(acctK.has(keyOf(f.n.name))) continue; for(const p of parentsOf){ if(keyOf(p.name)===keyOf(f.n.name)||seenH.has(f.key)||(orgCand&&p===orgCand.x)) continue; const r=nameRel(f.n.name,p.name); const words=normKey(p.name).split(' ').filter(w=>w.length>=4&&!GENERIC_SITE_TOKENS.has(w)); const share=words.length>=2&&words.every(w=>normKey(f.n.name).split(' ').includes(w));
+        if(r==='same'||r==='typo'||r==='abbrev'||r==='translation'||share){ seenH.add(f.key); S.parentHints.push({site:f.n.name,parent:p.name,parentPath:(p.path||[p.name]).join(' > '),kids:all.filter(c=>(c.path||[]).length>(p.path||[p.name]).length&&(c.path||[]).slice(0,(p.path||[p.name]).length).map(keyOf).join('>')===(p.path||[p.name]).map(keyOf).join('>')).length}); break; } } }
+  }
   S.plan={sites:root,groups:[...gmap.values()],roles:[...rmap.values()],users:[...users.values()]};
   /* people marked "all sites" get every top-level site (new ones and the account's own) */
   const allU=S.plan.users.filter(u=>u.allSites); let tops=[];
   if(allU.length){ const wrapNode=root.find(n=>n.wrapper); if(wrapNode) tops.push(wrapNode.name); else { const seen=new Set(); for(const n of root){ if(!seen.has(keyOf(n.name))){ seen.add(keyOf(n.name)); tops.push(n.name); } } for(const x of accRoots){ if(!seen.has(keyOf(x.name))){ seen.add(keyOf(x.name)); tops.push(x.name); } } }
     for(const u of allU) for(const t of tops) if(!u.sites.some(x=>keyOf(x)===keyOf(t))) u.sites.push(t); }
   S.scan=[];
+  if(S.inactiveN) S.scan.push({id:'inactive',title:'Inactive people',n:S.inactiveN,line:S.inactiveN+' people are marked inactive (left, suspended, ...) in the Status column. '+(S.keepInactive?'Resolution: they are kept as users.':'Resolution: they are left out of the plan, so no seat is used for them.'),act:'keepinactive',actLabel:S.keepInactive?'Leave them out':'Include them'});
+  if(S.orgParent&&(S.orgParent.n||S.orgParent.off)) S.scan.push({id:'orgparent',title:'Under the main site',n:S.orgParent.n,line:'"'+S.orgParent.name+'" already holds '+S.orgParent.below+' of the account\'s sites. '+(S.orgParent.off?'You chose to keep the new top-level sites on their own.':'Resolution: the '+S.orgParent.n+' new top-level site'+(S.orgParent.n>1?'s go':' goes')+' under it, so they sit with the others.'),act:'orgparent',actLabel:S.orgParent.off?'Put them under it':'Keep them on their own'});
+  if((S.parentHints||[]).length) S.scan.push({id:'parenthint',title:'Looks like an existing parent',n:S.parentHints.length,line:S.parentHints.slice(0,3).map(h=>'"'+h.site+'" looks like "'+h.parent+'", which already has '+h.kids+' site'+(h.kids>1?'s':'')+' below it').join('; ')+(S.parentHints.length>3?' and '+(S.parentHints.length-3)+' more':'')+'. If it is the same place, use the existing site: its people may need to be on the parent too. Nothing was changed.'});
   if(allU.length) S.scan.push({id:'allsites',title:'All-sites access',n:allU.length,line:allU.length+' people are marked "all sites" (a column, or the value ALL / TOUS). Resolution: I give them the top-level site'+(tops.length>1?'s':'')+': '+(tops.slice(0,3).join(', ')||'none yet')+(tops.length>3?' and '+(tops.length-3)+' more':'')+'.'});
   if(S.groupRule){ const g=S.groupRule; S.scan.push(g.off?{id:'groups',title:'Many groups',n:g.before,line:'The file has '+g.before+' distinct groups and you kept them all. Grouping by '+g.kind+' would give '+g.after+'.',act:'regroup',actLabel:'Group them'}:{id:'groups',title:'Many groups',n:g.before,line:'The file has '+g.before+' distinct groups. Resolution: I group by '+g.kind+', which gives '+g.after+' (for example '+g.example+').',act:'ungroup',actLabel:'Keep all '+g.before}); }
   else { const ng=gmap.size; if(ng>GROUP_MAX) S.scan.push({id:'groups',title:'Many groups',n:ng,line:ng+' groups and no repeated pattern found in the names. Resolution: ask Claude to propose a grouping in the next step.'}); }
@@ -1065,6 +1103,7 @@ function buildPlan(){
   S.issues=issues; S.dirty=false;
   annotateMigration(); replayDecisions();
 }
+const acctKeys0=(all)=>new Set(all.map(x=>normKey(x.name)));
 const GROUP_MAX=30; // above this many distinct groups the wizard looks for a repeated pattern
 /* Place words that say nothing about WHICH place (EN FR ES PT DE, accents removed): "Store manager" is a role, not the name of a site. Directions and "centre" included. */
 const GENERIC_SITE_TOKENS=new Set(['depot','store','stores','site','sites','warehouse','office','plant','facility','branch','centre','center','central','location','area','zone','unit','building','floor','room','team','group','north','south','east','west','shop','factory','headquarters',
@@ -1386,7 +1425,7 @@ async function inferWithClaude(){
   '"groups":[{"name":string,"description":string,"rationale":string}],'+
   '"roles":[{"name":string,"description":string,"permissions":[string],"rationale":string}],'+
     '"subsites":[string],"warnings":[string],"notes":[string]}\n'+
-  'Rules: groups are never site-based; site tree max 5 levels, every branch ends at the same bottom level with the real working locations, all branches have the same depth, and each level holds one type of site (never mix, for example, a region and a city on one level); group flat site lists into regions/areas only when the file or context supports it; role names max 36 chars, descriptions max 200; group descriptions one sentence on purpose; permission values only from the allowed list; every name free of quotes, pipes and IDs.';
+  'Rules: groups describe who people are, not where they work (a place-like group is flagged for the user to decide, never refused); site tree max 5 levels, every branch ends at the same bottom level with the real working locations, all branches have the same depth, and each level holds one type of site (never mix, for example, a region and a city on one level); group flat site lists into regions/areas only when the file or context supports it; role names max 36 chars, descriptions max 200; group descriptions one sentence on purpose; permission values only from the allowed list; every name free of quotes, pipes and IDs.';
   try{
     S.infer.stage='ask'; render();
     const out=await SAMPLE.json(prompt,{modelTier:'complex',cache:false});
@@ -1576,7 +1615,7 @@ function stepFile(){
   nav(1,3,'Continue to cleaning',!S.plan,'Upload a customer file first.');
 }
 
-const COLOPTS=[['allsites','All sites: access to the whole company'],['email','Email'],['empid','Employee ID / matricule (used as username)'],['first','First name'],['last','Last name'],['full','Full name'],['site','Site or location level'],['group','Group / team / department'],['role','Role / access'],['job','Job title'],['flag','x-mark column (group)'],['seat','Seat'],['timezone','Timezone'],['desc','Description'],['parent','Parent'],['ignore','Ignore']];
+const COLOPTS=[['allsites','All sites: access to the whole company'],['status','Status (inactive people are left out)'],['email','Email'],['empid','Employee ID / matricule (used as username)'],['first','First name'],['last','Last name'],['full','Full name'],['site','Site or location level'],['group','Group / team / department'],['role','Role / access'],['job','Job title'],['flag','x-mark column (group)'],['seat','Seat'],['timezone','Timezone'],['desc','Description'],['parent','Parent'],['ignore','Ignore']];
 function stepClean(){
   if(!S.plan) return '<h2>Clean the data</h2><div class="alert info">Upload a file first.</div>'+nav(2,null);
   const P=S.plan,I=S.issues; const M=S.mapping.sheets;
@@ -1596,14 +1635,17 @@ function kindLabel(m){ return m.kind==='users'?'<span class="pill ok">People</sp
 function stepStructure(){
   if(!S.plan) return '<h2>Structure</h2><div class="alert info">Upload a file first.</div>'+nav(3,null);
   if(!S.cleanOk) return '<h2>Structure</h2><div class="alert warn">Confirm the cleaned data in the Clean step first.</div>'+nav(3,null);
-  const P=S.plan; const tabs=[['sites','Sites ('+flatAll().length+')'],['groups','Groups ('+groupView().length+')'],['roles','Roles ('+(P.roles.filter(r=>!r.mergedInto).length+(((S.account&&S.account.permissionSets)||[]).length))+')'],['people','People ('+P.users.length+')']];
+  const P=S.plan; const tc=(arr)=>({ex:arr.filter(x=>x==='exists').length,nw:arr.filter(x=>x==='new'||x==='similar').length,md:arr.filter(x=>x==='modified').length});
+  const exs=(u)=>new Set([...(u.exGroups||[]),...(u.exSites||[])].map(normKey)); const grew=(u)=>u.existing&&(u.groups.some(g=>!exs(u).has(normKey(g)))||u.sites.some(x=>!exs(u).has(normKey(leafName(x)))));
+  const psN=((S.account&&S.account.permissionSets)||[]).length; const rolesN=P.roles.filter(r=>!r.mergedInto).length;
+  const tabs=[['sites','Sites',tc(flatAll().map(v=>v.status))],['groups','Groups',tc(groupView().map(v=>v.status))],['roles','Roles',{ex:psN,nw:rolesN,md:0}],['people','People',{ex:P.users.filter(u=>u.existing&&!grew(u)).length,nw:P.users.filter(u=>!u.existing).length,md:P.users.filter(grew).length}]];
   const body={sites:tabSites,groups:tabGroups,roles:tabRoles,people:tabPeople}[S.tab||'sites']()+tabChecksHtml(S.tab||'sites');
   const gs=S.issues.filter(i=>i.type==='sitegroup');
   const sumCard='<details class="card flat" id="sumcard"><summary><b>Summary, hierarchy and options</b> <span class="muted small">what will be created, how the site levels work, migration options</span></summary><div style="margin-top:10px">'+execSummary()+(flatAll().length?'<div class="card"><h3>How the site hierarchy works in this account</h3>'+hierarchyExplain()+'</div>':'')+(((S.ctx.summary&&S.ctx.summary.openQuestions)||[]).length?'<div class="card"><h3>Open questions from context</h3><ul class="clean">'+S.ctx.summary.openQuestions.map(o=>'<li>'+esc(o)+'</li>').join('')+'</ul></div>':'')+'</div></details>';
   return '<h2>Proposed structure</h2>'+
   (S.claudeNotes.length?'<details class="card flat"><summary><b>Claude notes ('+S.claudeNotes.length+')</b></summary><ul class="clean">'+S.claudeNotes.map(n=>'<li>'+esc(n)+'</li>').join('')+'</ul></details>':'')+
-  (gs.length?'<div class="alert bad"><b>'+gs.length+' group'+(gs.length>1?'s look':' looks')+' site-based.</b> Location belongs in the site tree. <button class="btn sm danger" data-act="fixsitegroups">Places become sites, teams stay groups</button><ul class="clean">'+gs.slice(0,5).map(i=>'<li>'+esc(i.note)+'</li>').join('')+'</ul></div>':'')+
-  '<div class="tabs" role="tablist">'+tabs.map(([k,l])=>'<button data-act="tab" data-k="'+k+'" aria-pressed="'+(S.tab===k)+'">'+esc(l)+(tabValid(k)?' ✓':'')+'</button>').join('')+'</div>'+body+sumCard+structNav();
+  (gs.length&&!S.sgKeep?'<div class="alert info"><b>'+gs.length+' group'+(gs.length>1?'s look':' looks')+' like a place or a project.</b> It is your call: a site can be a team or a project, and a group can follow a naming convention. Unless you change them they stay groups. Open the Groups tab to choose one by one. <div class="row" style="margin-top:6px"><button class="btn sm sec" data-act="fixsitegroups">Make all '+gs.length+' sites</button><button class="btn sm sec" data-act="keepsitegroups">Keep all as groups</button></div></div>':'')+
+  '<div class="tabs" role="tablist">'+tabs.map(([k,l,c])=>'<button data-act="tab" data-k="'+k+'" aria-pressed="'+(S.tab===k)+'">'+esc(l)+(tabValid(k)?' ✓':'')+'<span class="tcount">'+(S.account?c.ex+' existing · ':'')+c.nw+' new'+(S.account?' · '+c.md+' modified':'')+'</span></button>').join('')+'</div>'+body+sumCard+structNav();
 }
 function locate(node,arr,depth){ arr=arr||S.plan.sites; depth=depth||1; for(let i=0;i<arr.length;i++){ if(arr[i]===node) return {arr,i,depth}; const r=locate(node,arr[i].children,depth+1); if(r) return r; } return null; }
 function pathOf(node,arr,pre){ arr=arr||S.plan.sites; pre=pre||[]; for(const n of arr){ if(n===node) return [...pre,n.name]; const r=pathOf(node,n.children,[...pre,n.name]); if(r) return r; } return null; }
@@ -1928,11 +1970,16 @@ function tabGroups(){
   setTimeout(ensureDescriptions,0);
   const P=S.plan, view=groupView(); const cnt=(st)=>view.filter(x=>x.status===st).length;
   const note=(g)=>{ const d=descText('groups',g); return d.text?'<div class="small '+(d.ai?'muted':'')+'" title="'+esc(d.src)+'" style="'+(d.ai?'font-style:italic':'')+'">'+(d.ai?'✦ ':'')+esc(d.text)+'</div>':''; };
-  const rows=view.map(g=>g.node?
-    '<tr><td><input type="text" data-gi="'+g.i+'" data-f="name" value="'+esc(g.node.name)+'" aria-label="Group name"></td><td>'+statusPill(g.status)+'</td><td><input type="text" data-gi="'+g.i+'" data-f="description" value="'+esc(g.node.description)+'" aria-label="Group description">'+(g.node.description?'':note(g))+(g.node.rationale?'<div class="small muted">'+esc(g.node.rationale)+'</div>':'')+'</td><td>'+g.count+(g.acct&&g.acct.members?'<div class="small muted">'+g.acct.members+' in account</div>':'')+'</td></tr>':
+  const flt=S.gFilter||'new', srt=S.gSort||'name'; const isNew=(g)=>g.status==='new'||g.status==='similar';
+  const shown=view.filter(g=>flt==='all'||(flt==='new'?isNew(g):g.status===flt)).sort((a,b)=>srt==='people'?(b.count-a.count)||a.name.localeCompare(b.name):srt==='status'?(a.status.localeCompare(b.status))||a.name.localeCompare(b.name):a.name.localeCompare(b.name));
+  const looks=new Set(S.issues.filter(i=>i.type==='sitegroup').map(i=>normKey(i.group)));
+  const place=(g)=>looks.has(normKey(g.name))&&g.node?'<div class="small" style="margin-top:4px"><span class="pill warn" title="A site can be a team or a project, and a group can follow a naming convention. It stays a group unless you change it.">looks like a place</span> <button class="btn sec sm" data-act="sgsite" data-g="'+esc(g.name)+'">Make it a site</button></div>':'';
+  const rows=shown.map(g=>g.node?
+    '<tr><td><input type="text" data-gi="'+g.i+'" data-f="name" value="'+esc(g.node.name)+'" aria-label="Group name">'+place(g)+'</td><td>'+statusPill(g.status)+'</td><td><input type="text" data-gi="'+g.i+'" data-f="description" value="'+esc(g.node.description)+'" aria-label="Group description">'+(g.node.description?'':note(g))+(g.node.rationale?'<div class="small muted">'+esc(g.node.rationale)+'</div>':'')+'</td><td>'+g.count+(g.acct&&g.acct.members?'<div class="small muted">'+g.acct.members+' in account</div>':'')+'</td></tr>':
     '<tr><td><b>'+esc(g.name)+'</b>'+(g.acct&&g.acct.dynamic?' <span class="pill info" title="Members are set by rules in Mitti. The API cannot create or change rules, and people cannot be added by hand.">rule-based</span>':'')+'</td><td>'+statusPill('exists')+'</td><td>'+(note(g)||'<span class="muted">no description</span>')+'</td><td>'+(g.acct&&g.acct.members!=null?g.acct.members+'<div class="small muted">in account</div>':'—')+'</td></tr>').join('');
-  return '<div class="card"><b>'+view.length+' groups</b>'+(S.account?' · '+cnt('exists')+' in account · '+cnt('modified')+' modified · '+(cnt('new')+cnt('similar'))+' new':'')+legendHtml()+'</div>'+descBar()+
-  '<div class="tbl"><table><thead><tr><th>Group</th><th>State</th><th>Purpose</th><th>People</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+(view.length?'':'<p class="muted">No groups found. Ask Claude to propose some from the context.</p>')+'<div class="row" style="margin-top:8px"><button class="btn sec sm" data-act="gadd">+ Add group</button></div>';
+  const fsel='<div class="row" style="margin:8px 0;gap:10px;align-items:center"><label class="small" for="gfilter">Show</label><select id="gfilter" data-gfilter style="width:auto"><option value="new"'+(flt==='new'?' selected':'')+'>Only new ('+(cnt('new')+cnt('similar'))+')</option><option value="modified"'+(flt==='modified'?' selected':'')+'>Modified ('+cnt('modified')+')</option><option value="exists"'+(flt==='exists'?' selected':'')+'>In the account ('+cnt('exists')+')</option><option value="all"'+(flt==='all'?' selected':'')+'>All ('+view.length+')</option></select><label class="small" for="gsort">Sort by</label><select id="gsort" data-gsort style="width:auto"><option value="name"'+(srt==='name'?' selected':'')+'>Name</option><option value="people"'+(srt==='people'?' selected':'')+'>People (most first)</option><option value="status"'+(srt==='status'?' selected':'')+'>State</option></select>'+(shown.length<view.length?'<span class="small muted">'+(view.length-shown.length)+' hidden by the filter</span>':'')+'</div>';
+  return '<div class="card"><b>'+view.length+' groups</b>'+(S.account?' · '+cnt('exists')+' in account · '+cnt('modified')+' modified · '+(cnt('new')+cnt('similar'))+' new':'')+legendHtml()+'</div>'+descBar()+fsel+
+  '<div class="tbl"><table><thead><tr><th>Group</th><th>State</th><th>Purpose</th><th>People</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+(view.length?(shown.length?'':'<p class="muted">No group matches this filter.</p>'):'<p class="muted">No groups found. Ask Claude to propose some from the context.</p>')+'<div class="row" style="margin-top:8px"><button class="btn sec sm" data-act="gadd">+ Add group</button></div>';
 }
 function psCards(){
   const ps=(S.account&&S.account.permissionSets)||[]; if(!ps.length) return '';
@@ -1984,6 +2031,9 @@ const CATL={site:'Sites',group:'Groups',role:'Roles'};
 /* Columns the file has but no Mitti field exists for. User fields can be created through the API; site and group fields can only be listed there, so they go on the hand-off list. */
 const NOISE_HDR=/(^| )(phone|mobile|tel|telephone|telefono|login|created|modified|updated|status|statut|language|langue|idioma|locale|manager email|password|token|last seen)( |$)/;
 const FT={STRING:'Text',INTEGER:'Number',TIMESTAMP:'Date',SELECT:'List of choices'};
+/* Columns that hold personal or sensitive information: offered as user fields that are hidden on the profile (the COM can show one). */
+const SENSITIVE_HDR=/(^| )(date of birth|dob|birth ?date|birthday|born|age|naissance|geburtsdatum|nacimiento|nascimento|national id|national insurance|ni number|nin|ssn|social security|sozialversicherung|securite sociale|seguridad social|passport|passeport|pasaporte|reisepass|id card|identity card|carte d identite|cni|dni|nif|cin|salary|salaire|wage|pay ?rate|hourly rate|gehalt|salario|bank|iban|bic|health|medical|sante|disab|handicap|dbs|criminal|background check|police check|tax|visa|work permit|religion|ethnic|race|gender|sexe|sex|marital|nationality|nationalite|home address|adresse personnelle|street|postcode|post code|zip|emergency contact|next of kin|blood|allerg|vaccin|pregnan|union|syndicat)( |$)/;
+const fieldHidden=(f)=>{ const o=(S.fieldPlan[f.key]||{}).hidden; return o==null?!!f.sensitive:!!o; };
 function fieldCandidates(){
   if(!S.mapping||!S.sheets.length) return []; const out=[]; const seen=new Set();
   S.sheets.forEach((sh,si)=>{ const m=S.mapping.sheets[si]; if(!m||m.kind!=='users') return;
@@ -1991,21 +2041,21 @@ function fieldCandidates(){
     sh.headers.forEach((h,i)=>{ const c=m.cols[h]; if(!c||c.as!=='ignore'||NOISE_HDR.test(normKey(h))||seen.has(normKey(h))) return;
       const vals=sh.rows.map(r=>String(r[i]==null?'':r[i]).trim()); const filled=vals.filter(Boolean); const dist=[...new Set(filled)]; if(filled.length<2||dist.length<2) return; seen.add(normKey(h));
       const type=filled.every(v=>/^-?\d+$/.test(v))?'INTEGER':filled.every(v=>/^(\d{4}-\d{2}-\d{2}|\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4})$/.test(v))?'TIMESTAMP':(dist.length<=12&&filled.length/dist.length>=3)?'SELECT':'STRING';
-      let place='user',by='';
-      for(const [dim,as] of [['site','site'],['group','group']]){ for(const hh of sh.headers){ if(((m.cols[hh]||{}).as)!==as) continue; const j=sh.headers.indexOf(hh); const mp=new Map(); let ok=true,n=0; for(const r of sh.rows){ const a=String(r[j]||'').trim(), b=String(r[i]||'').trim(); if(!a||!b) continue; n++; if(!mp.has(a)) mp.set(a,b); else if(mp.get(a)!==b){ ok=false; break; } } if(ok&&mp.size>=2&&mp.size<n*0.8){ place=dim; by=hh; break; } } if(by) break; }
-      out.push({key:si+'|'+h,name:h,sheet:si,col:i,idCol,by,type,options:type==='SELECT'?dist.slice(0,50):[],examples:dist.slice(0,3),inferred:place}); }); });
+      let place='user',by=''; const sens=SENSITIVE_HDR.test(normKey(h));
+      if(!sens) for(const [dim,as] of [['site','site'],['group','group']]){ for(const hh of sh.headers){ if(((m.cols[hh]||{}).as)!==as) continue; const j=sh.headers.indexOf(hh); const mp=new Map(); let ok=true,n=0; for(const r of sh.rows){ const a=String(r[j]||'').trim(), b=String(r[i]||'').trim(); if(!a||!b) continue; n++; if(!mp.has(a)) mp.set(a,b); else if(mp.get(a)!==b){ ok=false; break; } } if(ok&&mp.size>=2&&mp.size<n*0.8){ place=dim; by=hh; break; } } if(by) break; }
+      out.push({key:si+'|'+h,name:h,sheet:si,col:i,idCol,by,type,options:type==='SELECT'?dist.slice(0,50):[],examples:dist.slice(0,3),inferred:place,sensitive:sens}); }); });
   if(S.plan&&S.plan.users.some(u=>u.sharedMail)) out.push({key:'__sharedmail',name:'Shared mailbox',sheet:-1,col:-1,idCol:-1,by:'',type:'STRING',options:[],examples:[...new Set(S.plan.users.filter(u=>u.sharedMail).map(u=>u.sharedMail))].slice(0,3),inferred:'user',synthetic:true}); // the team mailbox of people who do not log in with it
   return out;
 }
 const fieldPlaceOf=(f)=>(S.fieldPlan[f.key]||{}).place||f.inferred;
-function fieldList(){ if(!S.plan) return []; return fieldCandidates().map(f=>({f,place:fieldPlaceOf(f)})).filter(x=>x.place!=='skip').map(({f,place})=>{ if(f.synthetic) return {name:f.name,place,type:'FIELD_VALUE_TYPE_STRING',options:[],column:f.name,values:Object.fromEntries(S.plan.users.filter(u=>u.sharedMail).map(u=>[u.email.toLowerCase(),u.sharedMail]))}; const sh=S.sheets[f.sheet]; const m=S.mapping.sheets[f.sheet]; const values={};
+function fieldList(){ if(!S.plan) return []; return fieldCandidates().map(f=>({f,place:fieldPlaceOf(f)})).filter(x=>x.place!=='skip').map(({f,place})=>{ if(f.synthetic) return {name:f.name,place,type:'FIELD_VALUE_TYPE_STRING',options:[],column:f.name,hidden:place==='user'&&fieldHidden(f),values:Object.fromEntries(S.plan.users.filter(u=>u.sharedMail).map(u=>[u.email.toLowerCase(),u.sharedMail]))}; const sh=S.sheets[f.sheet]; const m=S.mapping.sheets[f.sheet]; const values={};
   if(place==='user'&&f.idCol>=0){ for(const r of sh.rows){ const k=String(r[f.idCol]||'').trim().toLowerCase(), v=String(r[f.col]==null?'':r[f.col]).trim(); if(k&&v&&!(k in values)) values[k]=v; } }
   else if(f.by){ const j=sh.headers.indexOf(f.by); for(const r of sh.rows){ const k=String(r[j]||'').trim(), v=String(r[f.col]==null?'':r[f.col]).trim(); if(k&&v&&!(k in values)) values[cleanName(k).name||k]=v; } }
-  return {name:f.name,place,type:'FIELD_VALUE_TYPE_'+f.type,options:f.options,column:f.name,values}; }); }
+  return {name:f.name,place,type:'FIELD_VALUE_TYPE_'+f.type,options:f.options,column:f.name,values,hidden:place==='user'&&fieldHidden(f)}; }); }
 function fieldsCard(){
   const L=fieldCandidates(); if(!L.length) return '';
   return '<div class="card" id="fieldscard"><h3>Columns with no home <span class="pill info">'+L.length+'</span></h3><p class="small muted">The file has information that is not a site, group, role or name. Each could become a Mitti custom field, in the place I think fits. User fields are created for you at hand-off. Site and group fields are only listed by the Mitti API, so you create them by hand (they go on the hand-off list). Nothing is created until you approve the dry run.</p>'+
-   '<div class="tbl"><table><thead><tr><th>Column</th><th>Examples</th><th>Type</th><th>Where</th></tr></thead><tbody>'+L.map(f=>'<tr><td><b>'+esc(f.name)+'</b></td><td class="small muted">'+esc(f.examples.join(' · '))+'</td><td>'+esc(FT[f.type])+(f.type==='SELECT'?' <span class="small muted">('+f.options.length+')</span>':'')+'</td><td><select data-fieldplace="'+esc(f.key)+'" aria-label="Where to keep '+esc(f.name)+'">'+[['user','User field'],['site','Site field'],['group','Group field'],['skip','Do not create']].map(([v,l])=>'<option value="'+v+'" '+(fieldPlaceOf(f)===v?'selected':'')+'>'+l+(v===f.inferred?' (suggested)':'')+'</option>').join('')+'</select></td></tr>').join('')+'</tbody></table></div></div>'; }
+   '<div class="tbl"><table><thead><tr><th>Column</th><th>Examples</th><th>Type</th><th>Where</th><th>On the profile</th></tr></thead><tbody>'+L.map(f=>'<tr><td><b>'+esc(f.name)+'</b>'+(f.sensitive?' <span class="pill warn" title="The column name looks personal or sensitive.">sensitive</span>':'')+'</td><td class="small muted">'+esc(f.examples.join(' · '))+'</td><td>'+esc(FT[f.type])+(f.type==='SELECT'?' <span class="small muted">('+f.options.length+')</span>':'')+'</td><td><select data-fieldplace="'+esc(f.key)+'" aria-label="Where to keep '+esc(f.name)+'">'+[['user','User field'],['site','Site field'],['group','Group field'],['skip','Do not create']].map(([v,l])=>'<option value="'+v+'" '+(fieldPlaceOf(f)===v?'selected':'')+'>'+l+(v===f.inferred?' (suggested)':'')+'</option>').join('')+'</select></td><td>'+(fieldPlaceOf(f)==='user'?'<select data-fieldhide="'+esc(f.key)+'" aria-label="Profile visibility of '+esc(f.name)+'"><option value="1" '+(fieldHidden(f)?'selected':'')+'>Hidden'+(f.sensitive?' (suggested)':'')+'</option><option value="0" '+(fieldHidden(f)?'':'selected')+'>Shown on the profile</option></select>':'<span class="muted small">not a user field</span>')+'</td></tr>').join('')+'</tbody></table></div></div>'; }
 function cleanCats(){
   const cats={}; const add=(k,label,i)=>{ (cats[k]=cats[k]||{key:k,label,items:[]}).items.push(i); };
   S.issues.filter(i=>i.type==='merge'&&i.sim<0.85).forEach(i=>add('m:'+i.dim,CATL[i.dim]+': similar names',i));
@@ -2125,7 +2175,7 @@ function checks(){
   const li=levelIssues(); if(li.newAbove.length) out.push({tab:'sites',cls:'bad',t:'Fix',m:li.newAbove.length+' new site'+(li.newAbove.length>1?'s have':' has')+' no level-5 ('+levelName(5)+') site below: '+li.newAbove.slice(0,4).map(v=>v.name).join(', ')});
   const lc=[...new Map([...codeLevels(),...S.levelCheck.levels].filter(x=>!x.consistent).map(x=>[x.level,x])).values()]; if(lc.length) out.push({tab:'sites',cls:'warn',t:'Check',m:'Level'+(lc.length>1?'s':'')+' '+lc.map(x=>x.level).join(', ')+' mix more than one type of site'});
   const overL=flatAll().filter(v=>v.over); if(overL.length) out.push({tab:'sites',cls:'bad',t:'Fix',m:overL.length+' site'+(overL.length>1?'s':'')+' would go below level 5 ('+levelName(5)+'): '+overL.slice(0,4).map(v=>v.name).join(', ')});
-  const sg=S.issues.filter(i=>i.type==='sitegroup').length; out.push({tab:'groups',cls:sg?'bad':'ok',t:sg?'Fix':'OK',m:sg?sg+' site-based groups remain':'No site-based groups'});
+  const sg=S.sgKeep?0:S.issues.filter(i=>i.type==='sitegroup').length; out.push({tab:'groups',cls:sg?'warn':'ok',t:sg?'Check':'OK',m:sg?sg+' group'+(sg>1?'s look':' looks')+' like a place or a project: keep or make a site, your choice':'No group needs a decision as a place'});
   { const lc=ledgerConflicts(); if(lc.length) out.push({tab:'sites',cls:'warn',t:'Check',m:lc.length+' decision'+(lc.length>1?'s':'')+' from the calls disagree with the file: '+lc.slice(0,2).map(c=>c.text).join(' ')}); }
   { const stc=f.find(x=>keyOfName(x.n.name)==='site to confirm'); if(stc){ const n=P.users.filter(u=>u.sites.some(x=>normKey(x).startsWith('site to confirm'))).length; out.push({tab:'sites',cls:'bad',t:'Fix',m:n+' people are on "Site to confirm": move them to their real site, then remove that site'}); } }
   const kept=new Set(S.keptNames||[]);
@@ -2179,9 +2229,18 @@ function accessExample(){
   const ex=S.ctx.ledger.find(r=>r.topic==='example'&&r.status!=='rejected'&&r.status!=='open');
   const gv=groupView().filter(g=>g.node&&g.count).sort((a,b)=>b.count-a.count)[0]; const all=flatAll(); const top=all.find(v=>v.level===1)||all[0];
   const grp=ex&&ex.group?groupView().find(g=>g.node&&normKey(g.name)===normKey(ex.group)):null; const st=ex&&ex.site?all.find(v=>normKey(v.name)===normKey(ex.site)):null;
-  let body;
-  if(ex) body='<p><b>'+esc(ex.statement)+'</b></p>'+(ex.quote?'<p class="small muted">“'+esc(ex.quote)+'”'+(ex.source&&!/^https?:/.test(ex.source)?' · '+esc(ex.source):'')+'</p>':'')+((grp||st)?'<p class="small">In this setup: '+(grp?'the group <b>'+esc(grp.name)+'</b> has '+grp.count+' '+(grp.count===1?'person':'people')+'. ':'')+(st?'The site <b>'+esc(st.name)+'</b> ('+esc(levelName(st.level))+') includes '+countBelow(st.node||{children:[]})+' site'+(countBelow(st.node||{children:[]})===1?'':'s')+' below it.':'')+'</p>':'');
-  else body='<p>'+(gv?'Assign a training or share a template to the group <b>'+esc(gv.name)+'</b> ('+gv.count+' '+(gv.count===1?'person':'people')+'): it reaches them on every site they work at, in one action. ':'')+(top?'A manager added to <b>'+esc(top.name)+'</b> ('+esc(levelName(top.level))+') sees everything below it, without being added site by site.':'')+'</p>';
+  const plain=(t)=>String(t||'').replace(/\|\|?\s*(role|user|group|site)_[0-9a-f-]{6,}/gi,'').replace(/\b(role|user|group|site)_[0-9a-f-]{6,}\b/gi,'').replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,'').replace(/\b[0-9a-f]{16,}\b/gi,'').replace(/["“”]\s*,\s*["“”]/g,', ').replace(/\s+/g,' ').replace(/^[\s"“”,;|]+|[\s"“”,;|]+$/g,'').trim(); // no IDs or database ids in front of a customer
+  const people=(n)=>n+' '+(n===1?'person':'people'); const nBelow=st=>countBelow(st.node||{children:[]});
+  const said=ex&&plain(ex.quote)?'<p><span class="muted">What you told us:</span> “'+esc(plain(ex.quote))+'”'+(ex.source&&!/^https?:|[\\/]/.test(ex.source)&&!/[0-9a-f]{12,}/i.test(ex.source)?' <span class="small muted">· '+esc(plain(ex.source))+'</span>':'')+'</p>':'';
+  const lead=ex?'<p><b>'+esc(plain(ex.statement))+'</b></p>':'<p>Your people sit in two places at once: where they work, and what they do. Mitti keeps those apart on purpose, so you never have to rebuild one to change the other.</p>';
+  const gTxt=grp?'the group <b>'+esc(grp.name)+'</b> ('+people(grp.count)+')':gv?'a group such as <b>'+esc(gv.name)+'</b> ('+people(gv.count)+')':'';
+  const sTxt=st?'the site <b>'+esc(st.name)+'</b>':top?'a top site such as <b>'+esc(top.name)+'</b>':'';
+  const lines=[];
+  if(sTxt) lines.push('<li><b>Where people work</b> is the site tree. Someone added to '+sTxt+(st?(nBelow(st)?' also sees the '+nBelow(st)+' site'+(nBelow(st)===1?'':'s')+' below it':''):' sees every site below it')+', so a regional manager is added once, not site by site.</li>');
+  if(gTxt) lines.push('<li><b>What people do</b> is a group. When you share a checklist, assign a training or send a notice to '+gTxt+', it reaches those people on every site they work at, in one action. If someone changes site, the group follows them.</li>');
+  lines.push('<li><b>What people can do</b> is their role. It is set on top of their sites, so two people on the same site can have different access.</li>');
+  const setup=ex&&(grp||st)?'<p class="small">In this setup: '+(grp?'the group <b>'+esc(grp.name)+'</b> has '+people(grp.count)+'. ':'')+(st?'The site <b>'+esc(st.name)+'</b> ('+esc(levelName(st.level))+') includes '+nBelow(st)+' site'+(nBelow(st)===1?'':'s')+' below it.':'')+'</p>':'';
+  const body=lead+said+setup+(lines.length?'<p class="muted" style="margin-bottom:4px">What this means for you day to day:</p><ul class="clean">'+lines.join('')+'</ul>':'')+'<p class="small muted">If one of these does not match how you work, say so now: sites, groups and roles are easier to adjust before the first upload.</p>';
   return '<div class="card"><h3>Why this structure</h3>'+body+'</div>';
 }
 function demoView(){
@@ -2271,14 +2330,14 @@ function loadSample(){
   S.defaultSeat=LITE; // set before buildPlan: users without a seat in the file take the default
   const guest=((S.account&&S.account.permissionSets)||[]).find(p=>/^guest$/i.test(p.name)&&(!p.seats.length||p.seats.includes(LITE)));
   if(guest) S.psBySeat[LITE]=guest.id;
-  S.cleanOk=false; S.reviewed={}; S.overrides={}; S.groupRuleOff=false; S.topSiteOff=false; S.topWrap=true; S.mqueue=[]; S.reTouched=false; S.siteChanges=[]; S.allowRestructure=false; S.moveUsers=false; S.mapping=profileSheets(); buildPlan();
+  S.cleanOk=false; S.reviewed={}; S.overrides={}; S.groupRuleOff=false; S.topSiteOff=false; S.orgParentOff=false; S.topWrap=true; S.mqueue=[]; S.reTouched=false; S.siteChanges=[]; S.allowRestructure=false; S.moveUsers=false; S.mapping=profileSheets(); buildPlan();
   toast('Loaded a small sample: '+S.plan.users.length+' people'); render();
 }
 async function loadFiles(list){
   S.busy='file'; render();
   try{
     for(const f of list){ const sh=await readFile(f); S.sheets.push(...sh); }
-    S.inferred=false; S.cleanOk=false; S.reviewed={}; S.overrides={}; S.groupRuleOff=false; S.topSiteOff=false; S.topWrap=true; S.mqueue=[]; S.reTouched=false; S.siteChanges=[]; S.allowRestructure=false; S.moveUsers=false; S.mapping=profileSheets(); buildPlan(); toast('Read '+S.sheets.length+' sheets, built a first plan with rules');
+    S.inferred=false; S.cleanOk=false; S.reviewed={}; S.overrides={}; S.groupRuleOff=false; S.topSiteOff=false; S.orgParentOff=false; S.topWrap=true; S.mqueue=[]; S.reTouched=false; S.siteChanges=[]; S.allowRestructure=false; S.moveUsers=false; S.mapping=profileSheets(); buildPlan(); toast('Read '+S.sheets.length+' sheets, built a first plan with rules');
   }catch(e){ toast('Could not read file: '+(e.message||e)); }
   S.busy=''; render();
 }
@@ -2337,7 +2396,7 @@ async function refreshCan(){
 async function expireToken(){ if(!DB||!HAND.hint||!HAND.expiresAt||Date.now()<HAND.expiresAt) return; try{ await DB.doc('handoff/secret').delete(); await DB.doc('handoff/secret-emailless').delete(); HAND.queued=null; HAND.waitSince=0; HAND.msg='The saved token expired after 30 minutes and was removed. Paste it again when Claude is ready.'; render(); }catch(e){} }
 /* R2: the request is saved first; the comment that wakes Claude goes out now if a session listens, otherwise as soon as one does */
 async function flushQueue(){ const q=HAND.queued; if(!q) return; try{ const anchor=await COMMENTS.anchorFor(document.querySelector('[data-act="'+q.btn+'"]')||document.body); await COMMENTS.sendToClaude({anchor,text:q.text}); HAND.queued=null; HAND.waitSince=Date.now(); waitClock(); HAND.msg=q.kind==='read'?'Request sent. Claude reads the account (read-only) and this page loads the result by itself.':q.kind==='whoami'?'Request sent. Claude checks which organisation the token reaches (read-only).':'Plan sent. Claude runs a dry run (nothing is written). The result appears below.'; }catch(e){ HAND.can='unreachable'; HAND.msg='Still no answer from Claude ('+((e&&(e.code||e.message))||'no answer')+'). The request stays saved and is tried again in 15 seconds.'; } render(); }
-function sessionLine(){ const c=HAND.can; return '<p class="small"><span class="pill '+(c==='available'?'ok':c?'warn':'')+'">Claude session: '+esc(CAN_TXT[c]||c||'checking…')+'</span> <button class="btn sec sm" data-act="cancheck">Check again</button>'+(c&&c!=='available'?' <span class="muted">You can still save the token: the request waits and is sent as soon as a session opens.</span>':'')+'</p>'; }
+function sessionLine(){ const c=HAND.can; return '<p class="small"><span class="pill '+(c==='available'?'ok':c?'warn':'')+'">Claude session: '+esc(CAN_TXT[c]||c||'checking…')+'</span> <button class="btn sec sm" data-act="cancheck" '+(HAND.waitSince&&!HAND.queued?'disabled title="Waiting for Claude"':'')+'>Check again</button>'+(c&&c!=='available'?' <span class="muted">You can still save the token: the request waits and is sent as soon as a session opens.</span>':'')+'</p>'; }
 const tokenLeft=()=>{ if(!HAND.hint||!HAND.expiresAt) return ''; const m=Math.max(0,Math.ceil((HAND.expiresAt-Date.now())/60000)); return ' It expires in '+m+' min.'; };
 const fbOpen=()=>!(DB&&COMMENTS)||HAND.fb||!!HAND.queued;
 async function readyToSend(btn){ // check first, so nothing is saved when Claude cannot be reached
@@ -2497,7 +2556,7 @@ function bridgeCard(){
   return head+
   (HAND.hint?'<p class="small">Token saved (ends <span class="mono">'+esc(HAND.hint)+'</span>).'+tokenLeft()+' <button class="btn sec sm" data-act="forgettok" '+(HAND.busy?'disabled':'')+'>Forget the token</button></p>':
    '<label class="f" for="htok">Mitti API token</label><input type="password" id="htok" autocomplete="off" placeholder="Service user or user token" style="max-width:460px"><p class="small muted">Create one in Mitti: service user token (help.mitti.com/005096) or user token (help.mitti.com/000007).</p><details class="small"><summary>What the token needs</summary>Platform management for Users, Groups, Permissions and Sites, and a full seat to list users.</details>')+
-  '<div class="row" style="margin-top:8px"><button class="btn" data-act="savetok" '+((HAND.busy||HAND.hint)?'disabled':'')+'>'+(HAND.busy==='save'?'Sending…':HAND.busy==='load'?'Loading…':'Save token and ask Claude to read the account')+'</button></div>'+
+  '<div class="row" style="margin-top:8px"><button class="btn" data-act="savetok" '+((HAND.busy||HAND.hint||HAND.waitSince)?'disabled':'')+'>'+(HAND.busy==='save'?'Sending…':HAND.busy==='load'?'Loading…':'Save token and ask Claude to read the account')+'</button></div>'+
   (COMMENTS?sessionLine():(note?'<div class="alert info" style="margin-top:8px">'+esc(note)+'</div>':''))+
   (HAND.waitSince&&HAND.snapLoaded!==HAND.readReq?'<p class="small" style="margin-top:8px">'+(HAND.queued?'Waiting for a Claude session to open':'Waiting for Claude')+' · <b class="waitclock" id="waitclock">'+(()=>{ const sec=Math.floor((Date.now()-HAND.waitSince)/1000); return Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0'); })()+'</b></p><p class="small muted" id="waithint" '+(Date.now()-HAND.waitSince<60000?'hidden':'')+'>Claude has not picked the request up yet. Check that the Claude Code session for this artifact is open.</p>':'')+
   (HAND.msg?'<div class="alert '+(/^(Request|Account loaded)/.test(HAND.msg)?'ok':'warn')+'" style="margin-top:8px">'+esc(HAND.msg)+'</div>':'')+
@@ -2525,14 +2584,14 @@ function bridgeHandoff(f){
   let st=''; if(who){ if(!who.ok) st='<div class="alert bad" style="margin-top:8px">The token could not read an organisation. Check that it is a valid Mitti token and try again.</div>'; else { const w=whoStatus(who); const chip=(l,v)=>'<span class="pill '+(v==='match'?'ok':v==='differs'?'bad':'')+'">'+l+': '+(v==='match'?'matches':v==='differs'?'differs':'not known')+'</span> ';
     st='<div style="margin-top:8px"><p><b>Reaches the organisation “'+esc(w.name)+'”.</b></p><p class="small">'+chip('Onboarding request'+(w.ctxName?' ('+esc(w.ctxName)+')':''),w.ctx)+chip('Account read in step 2'+(w.acctName?' ('+esc(w.acctName)+')':''),w.acct)+'</p>'+((w.ctx==='differs'||w.acct==='differs')?'<div class="alert warn"><label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="hoover" '+(S.ho.override?'checked':'')+'><span>The names differ, but this is the right account.</span></label></div>':'')+'</div>'; } }
   const p1=(HAND.hint?'<p class="small">Token saved (ends <span class="mono">'+esc(HAND.hint)+'</span>).'+tokenLeft()+' <button class="btn sec sm" data-act="forgettok" '+(HAND.busy?'disabled':'')+'>Forget the token</button></p>':'<label class="f" for="htok">Mitti API token</label><input type="password" id="htok" autocomplete="off" placeholder="Same token as step 2, only for this upload" style="max-width:460px">')+
-   '<div class="row" style="margin-top:8px"><button class="btn" data-act="checktok" '+(HAND.busy?'disabled':'')+'>'+(HAND.busy==='who'?'Sending…':who?'Check the token again':'Check the token')+'</button></div>'+sessionBits+(HAND.whoReq&&!who?wait('Waiting for Claude'):'')+st;
+   '<div class="row" style="margin-top:8px"><button class="btn" data-act="checktok" '+((HAND.busy||HAND.waitSince)?'disabled title="Waiting for Claude"':'')+'>'+(HAND.busy==='who'?'Sending…':who?'Check the token again':'Check the token')+'</button></div>'+sessionBits+(HAND.whoReq&&!who?wait('Waiting for Claude'):'')+st;
   /* 2. before the dry run */
   const p2=(roles.length?'<h3>Roles to create</h3><p class="small muted">Mitti creates roles by hand: create each one, then paste its ID in Structure › Roles so people can be assigned. '+roles.length+' role'+(roles.length>1?'s':'')+':</p><ul class="clean small">'+roles.slice(0,12).map(x=>'<li><b>'+esc(x.name)+'</b>'+(S.roleIds[x.id]?' <span class="pill ok">ID pasted</span>':'')+' <span class="muted">'+esc(x.description)+'</span></li>').join('')+'</ul><button class="btn sec sm" data-act="dlroles">Download roles.csv</button>':'<p class="small muted">No roles to create.</p>')+
    manualLists()+pwBox()+newRootsHtml()+'<label style="display:flex;gap:8px;align-items:flex-start;margin-top:10px"><input type="checkbox" id="structonly" '+(S.structureOnly?'checked':'')+'><span><b>Sites and groups only.</b> No users are created, so no seats are used or bought.</span></label>'+
    '<div class="row" style="margin-top:10px"><button class="btn" data-act="hoconfirm" '+(confirmed?'disabled':'')+'>'+(confirmed?'Confirmed':'Confirm')+'</button></div>';
   /* 3. dry run */
   const whyCheck=HAND.busy?'Sending to Claude.':!cur?'Preparing the plan…':'';
-  const p3='<p class="small muted">Claude reads the account and lists what it would create. Nothing is written.</p><div class="row"><button class="btn" data-act="checkplan" '+((HAND.busy||!cur)?'disabled':'')+'>'+(HAND.busy==='check'?'Sending…':r?'Run the dry run again':'Run the dry run')+'</button></div>'+((HAND.busy||!cur)?why(whyCheck):'')+sessionBits+((HAND.checkReq&&!(r&&r.reqId===HAND.checkReq))?wait('Claude is running the dry run'):'');
+  const p3='<p class="small muted">Claude reads the account and lists what it would create. Nothing is written.</p><div class="row"><button class="btn" data-act="checkplan" '+((HAND.busy||HAND.waitSince||!cur)?'disabled':'')+'>'+(HAND.busy==='check'?'Sending…':r?'Run the dry run again':'Run the dry run')+'</button></div>'+((HAND.busy||!cur)?why(whyCheck):'')+sessionBits+((HAND.checkReq&&!(r&&r.reqId===HAND.checkReq))?wait('Claude is running the dry run'):'');
   /* 4. result and apply */
   const whyApply=HAND.busy?busyText()||'Sending to Claude.':!r?'Run the dry run first.':!r.ok?'The dry run found problems: fix them, then run it again.':!fresh?'The plan or the scope changed after the dry run: run it again.':approved?'Approved: Claude is applying it.':'';
   const p4=(r?resultHtml(r,fresh)+(r.fields&&(r.fields.create||r.fields.manual)?'<p class="small muted">User fields: '+esc(r.fields.create)+' to create, '+esc(r.fields.exists)+' already exist, '+esc(r.fields.values)+' values to set'+((r.fields.manual||[]).length?'; '+r.fields.manual.length+' to create by hand':'')+'.</p>':''):'')+
@@ -2570,13 +2629,13 @@ async function runUpload(){
   catch(e){ uploadLogFn('FAILED: '+(e.message||e)); S.uploadReport={mode:'write',created:{sites:0,groups:0,users:0},updated:{users:0},roleAssignments:0,errors:[{where:'upload',message:e.message||String(e)}]}; }
   S.busy=''; S.confirm=false; render();
 }
-function fixSiteGroups(){
-  snapshot(); const notes=[]; const esc2=(w)=>w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+function fixSiteGroups(only){ // only: names of the groups to convert; none given = every flagged group
+  snapshot(); const onlyK=only&&only.length?new Set(only.map(normKey)):null; const notes=[]; const esc2=(w)=>w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
   const under=(x,key)=>{ const a=x.split(' > ').map(normKey),k=key.split(' > ').map(normKey); return k.every((w,i)=>a[i]===w); }; // already on the site or below it
   const addToSite=(g,key)=>{ let n=0; for(const u of S.plan.users){ if(u.groups.some(x=>normKey(x)===normKey(g.name))&&!u.sites.some(x=>under(x,key))){ u.sites.push(key); n++; } } return n; }; // a parent is never added to someone who is already below it
   const dropGroup=(g)=>{ const k=normKey(g.name); S.plan.groups=S.plan.groups.filter(x=>x!==g); S.plan.users.forEach(u=>u.groups=u.groups.filter(x=>normKey(x)!==k)); };
   for(const g of S.plan.groups.slice()){
-    const gk=normKey(g.name); const same=flatSites().find(f=>normKey(f.n.name)===gk); const kind=siteKind(g.name);
+    const gk=normKey(g.name); if(onlyK&&!onlyK.has(gk)) continue; const same=flatSites().find(f=>normKey(f.n.name)===gk); const kind=siteKind(g.name);
     if(same||kind==='country'||kind==='continent'){ // the group is a place: its people go on that site and the group goes
       let key; if(same) key=same.key; else { S.plan.sites.push({id:uid(),name:g.name,description:'',children:[],src:'file',open:true}); key=g.name; }
       const n=addToSite(g,key); notes.push((same?'':'new top site ')+g.name+(n?' ('+n+' people added)':'')); dropGroup(g); continue; }
@@ -2591,8 +2650,8 @@ function fixSiteGroups(){
     S.plan.users.forEach(u=>{ if(u.groups.some(x=>normKey(x)===normKey(old))){ u.groups=u.groups.filter(x=>normKey(x)!==normKey(old)); if(!u.groups.some(x=>normKey(x)===normKey(nm))) u.groups.push(nm); } });
     if(tgt) S.plan.groups=S.plan.groups.filter(x=>x!==g); else { g.name=nm; if(/^People in the /.test(g.description)) g.description='People in the '+nm+' function. Used for shared access, assignments and reporting.'; }
   }
-  S.issues=S.issues.filter(i=>i.type!=='sitegroup'); for(const g of S.plan.groups) g.count=S.plan.users.filter(u=>u.groups.some(x=>normKey(x)===normKey(g.name))).length; S.dirty=true;
-  S.claudeNotes.push('Groups that were places or repeated a site: '+(notes.join('; ')||'none changed')+'.'); toast('Places became sites, teams stayed groups'); render();
+  S.issues=S.issues.filter(i=>i.type!=='sitegroup'||(onlyK&&!onlyK.has(normKey(i.group)))); for(const g of S.plan.groups) g.count=S.plan.users.filter(u=>u.groups.some(x=>normKey(x)===normKey(g.name))).length; S.dirty=true;
+  S.claudeNotes.push('Groups that were places or repeated a site: '+(notes.join('; ')||'none changed')+'.'); toast(onlyK?'Done: '+(notes.join('; ')||'nothing changed'):'Places became sites, teams stayed groups'); render();
 }
 document.addEventListener('click',async(ev)=>{
   const b=ev.target.closest('[data-act]'); if(!b) return; const a=b.dataset.act; const p=b.dataset.p;
@@ -2632,6 +2691,8 @@ document.addEventListener('click',async(ev)=>{
     case 'gadd': snapshot(); S.plan.groups.push({id:uid(),name:'New group',description:'',rationale:'',src:'user',count:0}); break;
     case 'copyrole': { const r=S.plan.roles[Number(b.dataset.i)]; const t='Name: '+r.name+'\nDescription: '+r.description+'\nPermissions: '+r.permissions.map(x=>x.replace('PERMISSION_TYPE_','')).join(', '); try{ await navigator.clipboard.writeText(t); toast('Copied'); }catch(e){ toast('Copy is blocked here: select the text from the card'); } return; }
     case 'fixsitegroups': fixSiteGroups(); return;
+    case 'keepsitegroups': S.sgKeep=true; render(); return;
+    case 'sgsite': fixSiteGroups([b.dataset.g]); return;
     case 'useexisting': { const i=S.issues.find(x=>x.id===b.dataset.id); if(!i) return; snapshot(); if(i.dim==='site'){ const f=flatSites().find(x=>x.n.name===i.from); if(f) f.n.name=i.to; } else { const g=S.plan.groups.find(x=>x.name===i.from); if(g){ S.plan.users.forEach(u=>u.groups=u.groups.map(x=>x===i.from?i.to:x)); g.name=i.to; } } annotateMigration(); break; }
     case 'pgprev': S.userPage=Math.max(0,S.userPage-1); break;
     case 'pgnext': S.userPage++; break;
@@ -2654,7 +2715,7 @@ document.addEventListener('click',async(ev)=>{
     case 'ungroup': S.groupRuleOff=true; buildPlan(); break;
     case 'regroup': S.groupRuleOff=false; buildPlan(); break;
     case 'skipstep': S.skipped={...S.skipped,[b.dataset.i]:!S.skipped[b.dataset.i]}; break;
-    case 'cancheck': refreshCan(); return;
+    case 'cancheck': if(HAND.waitSince&&!HAND.queued) return; refreshCan(); return;
     case 'ccgroup': S.ccGroup=!S.ccGroup; buildPlan(); break;
     case 'manytitles': S.manyGroups={...(S.manyGroups||{}),titles:!(S.manyGroups||{}).titles}; buildPlan(); break;
     case 'manycols': S.manyGroups={...(S.manyGroups||{}),columns:!(S.manyGroups||{}).columns}; buildPlan(); break;
@@ -2663,13 +2724,15 @@ document.addEventListener('click',async(ev)=>{
     case 'cextra': S.claudeExtras=!S.claudeExtras; buildPlan(); break;
     case 'gsrc': S.groupSource=b.dataset.v||'both'; buildPlan(); break;
     case 'toptoggle': S.topSiteOff=!S.topSiteOff; buildPlan(); break;
+    case 'orgparent': S.orgParentOff=!S.orgParentOff; buildPlan(); break;
+    case 'keepinactive': S.keepInactive=!S.keepInactive; buildPlan(); break;
     case 'catall': { const el0=document.getElementById('cat-'+b.dataset.cat); if(el0) S._anc={id:'cat-'+b.dataset.cat,top:el0.getBoundingClientRect().top}; const c=cleanCats()[b.dataset.cat]; if(c){ c.items.forEach(i=>{ S.overrides[i.key]=b.dataset.v==='1'; }); S.reviewed[c.key]=true; buildPlan(); } break; }
     case 'sample': loadSample(); return;
     case 'pickreq': pickRequest(b.dataset.id); return;
     case 'clearreq': S.ctx.sel=null; S.reqs.q=''; render(); return;
     case 'reqretry': S.reqs.tried=false; S.reqs.loading=false; S.reqs.error=''; loadRequests(); return;
     case 'savetok': saveTokenAndRead(b); return;
-    case 'checktok': checkToken(b); return;
+    case 'checktok': if(HAND.waitSince) return; checkToken(b); return;
     case 'hoconfirm': confirmHandoff(); return;
     case 'proplevels': proposeLevels(); return;
     case 'proprestructure': proposeRestructure(); return;
@@ -2679,7 +2742,7 @@ document.addEventListener('click',async(ev)=>{
     case 'forgetpw': clearDocs(['secret-emailless'],'Password forgotten.'); return;
     case 'loadsnap': if(HAND.snap) loadSnapshot(HAND.snap); return;
     case 'forgetsnap': clearDocs(['snap-'],'Saved snapshot removed.'); return;
-    case 'checkplan': checkPlan(b); return;
+    case 'checkplan': if(HAND.waitSince) return; checkPlan(b); return;
     case 'approve': approvePlan(b); return;
     case 'clearplan': clearDocs(['plan-','request','approve','apply-result'],'Saved plan and results removed.'); return;
     case 'dlplan': save('mitti-plan.json',planJson()); return;
@@ -2742,7 +2805,10 @@ document.addEventListener('change',async(ev)=>{
   else if(t.id==='cleanok'){ S.cleanOk=t.checked; render(); }
   else if(t.dataset.colmap){ const [si,ci]=t.dataset.colmap.split('|').map(Number); const m=S.mapping.sheets[si],sh=S.sheets[si],h=sh.headers[ci]; const val={as:t.value,rank:siteRank(h),dim:t.value==='flag'?(dimOf(h)||'group'):undefined}; const sig=sheetSig(sh); S.sheets.forEach((s2,i2)=>{ if(sheetSig(s2)===sig){ const h2=s2.headers[ci]; const m2=S.mapping.sheets[i2]; m2.cols[h2]={...val}; reKind(m2,s2); } }); S.cleanOk=false; buildPlan(); render(); }
   else if(t.dataset.lvl){ S.levelProp=S.levelProp||{labels:{},why:''}; S.levelProp.labels[t.dataset.lvl]=t.value.trim().slice(0,24); render(); }
-  else if(t.dataset.fieldplace){ S.fieldPlan[t.dataset.fieldplace]={place:t.value}; render(); }
+  else if(t.dataset.fieldplace){ S.fieldPlan[t.dataset.fieldplace]={...(S.fieldPlan[t.dataset.fieldplace]||{}),place:t.value}; render(); }
+  else if(t.dataset.gfilter!==undefined){ S.gFilter=t.value; render(); }
+  else if(t.dataset.gsort!==undefined){ S.gSort=t.value; render(); }
+  else if(t.dataset.fieldhide){ S.fieldPlan[t.dataset.fieldhide]={...(S.fieldPlan[t.dataset.fieldhide]||{}),hidden:t.value==='1'}; render(); }
   else if(t.id==='hoover'){ S.ho.override=t.checked; render(); }
   else if(t.dataset.tabok){ S.tabOk[t.dataset.tabok]=t.checked?tabSig(t.dataset.tabok):''; render(); }
   else if(t.dataset.pe==='seat'){ const u=S.plan.users.find(x=>x.email===S.pedit); if(u&&SEATS[t.value]){ snapshot(); u.seat=t.value; u.seatFromFile=true; render(); } }

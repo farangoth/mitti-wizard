@@ -192,7 +192,7 @@ export function startMock(opts = {}) {
         if (!body.name) return send(400, { message: 'name is required' });
         if (typeof body.settings?.show_on_profile !== 'boolean' || typeof body.settings?.allow_self_update !== 'boolean') return send(400, { message: 'settings.show_on_profile and settings.allow_self_update are required' });
         if (body.data_type === 'FIELD_VALUE_TYPE_SELECT' && !(body.select_options || []).length) return send(400, { message: 'select_options are required for a select field' });
-        write(); const f = { id: randomUUID(), name: body.name, data_type: body.data_type, category: 'FIELD_CATEGORY_CUSTOM_FIELD', select_options: (body.select_options || []).map((x) => ({ id: randomUUID(), label: x.label, order: x.order })) };
+        write(); const f = { id: randomUUID(), name: body.name, data_type: body.data_type, category: 'FIELD_CATEGORY_CUSTOM_FIELD', settings: body.settings, select_options: (body.select_options || []).map((x) => ({ id: randomUUID(), label: x.label, order: x.order })) };
         db.userFields.push(f); return send(200, { field: f });
       }
       const am = path.match(/^\/users\/v1\/users\/([^/]+)\/attributes$/);

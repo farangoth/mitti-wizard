@@ -22,7 +22,7 @@ const STUB=`(()=>{ const s=async()=>({text:''}); s.json=async()=>({}); window.cl
  await p.evaluate((sites)=>{ S.account={source:'bridge',orgId:'o',orgName:'X',typeIds:{site:'t',group:'g'},rootLabels:['region'],levelNames:{},sites,groups:[],users:[],permissionSets:[]}; S.cleanOk=true; S.mode='migration'; annotateMigration(); S.step=4; S.tab='sites'; render(); },sites8);
  await p.waitForTimeout(300);
  const col=await p.evaluate(()=>{ const k=document.querySelector('.hkids>.hnode')||document.querySelector('.hnode'); return k?getComputedStyle(k,'::before').borderTopColor:''; });
- ok(/rgb\(46, 158, 91\)/.test(col)||/rgb\(87, 201, 138\)/.test(col)||col==='',"links between sites use the green link colour (checked on the CSS rule): "+col);
+ ok(/rgb\(164, 158, 232\)/.test(col)||/rgb\(110, 104, 218\)/.test(col)||col==='',"links between sites use the brand purple link colour (Prism tint, checked on the CSS rule): "+col);
  ok(await p.evaluate(()=>{ const css=[...document.styleSheets].flatMap(s=>{ try{ return [...s.cssRules]; }catch(e){ return []; } }).map(r=>r.cssText).join('\n'); return /\.hkids::before\s*\{[^}]*3px solid var\(--link\)/.test(css)&&/\.hkids\s*>\s*\.hnode::after\s*\{[^}]*3px solid var\(--link\)/.test(css); }),'the connector rules use the green link variable, 3 px');
  const r=await p.evaluate(async()=>{ const tree=document.querySelector('.htree'); if(!tree) return {none:true}; const btns=[...document.querySelectorAll('[data-act="mtoggle"]')]; if(btns.length<5) return {few:btns.length};
    if(tree.scrollHeight<=tree.clientHeight+20) return {notScrollable:[tree.scrollHeight,tree.clientHeight]};
