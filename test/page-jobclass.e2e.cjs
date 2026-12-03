@@ -31,6 +31,18 @@ let fails=0; const ok=(c,m)=>{ console.log((c?'PASS ':'FAIL ')+m); if(!c) fails+
      S.sheets=[{file:'a.csv',name:'S',headers:['Email','First name','Last name','Role'],rows:[['a@acme.example','A','B','Inspector'],['b@acme.example','C','D','Learner']]}]; S.mapping=profileSheets(); buildPlan();
      return {roles:S.plan.users.map(u=>u.roles),note:(S.issues||[]).some(i=>i.type==='seatrole')}; });
    ok(r2.roles[0].length===0&&r2.roles[1].includes('Learner')&&r2.note,'a Full-only role is not given to a Lite person, a Lite role stays: '+JSON.stringify(r2)); }
+
+ // review fixes: whole-word stems, opt-out, name check on ID match, roles come back with the seat
+ { const q=await p.evaluate(()=>({a:jobClass('Internal Auditor'),b:jobClass('Personalized support'),c:jobClass('Intern'),d:jobClass('Trainees'),e:jobClass('Ingenieurin')}));
+   ok(q.a==='Inspectors'&&q.b===''&&q.c==='Trainees'&&q.d==='Trainees'&&q.e==='Engineers','"Internal" is not "Intern", "Personalized" is not HR, plural and gender endings still match: '+JSON.stringify(q));
+   const off=await p.evaluate(()=>{ S.account=null; S.api.connected=false; S.sheets=[{file:'a.csv',name:'S',headers:['Email','First name','Last name','Job title'],rows:[['a@x.example','A','B','Senior Engineer'],['b@x.example','C','D','Junior Engineer']]}]; S.mapping=profileSheets(); buildPlan(); const on=S.plan.groups.map(g=>g.name).sort().join(); const has=S.scan.some(x=>x.id==='jobclass'&&x.act==='jobclass'); S.jobClassOff=true; buildPlan(); return {on,has,off:S.plan.groups.map(g=>g.name).sort().join()}; });
+   ok(off.on==='Engineers'&&off.has&&/Junior Engineer/.test(off.off),'the File check has a button that turns job-title grouping off: '+JSON.stringify(off));
+   const id=await p.evaluate(()=>{ S.jobClassOff=false; S.account={source:'api',orgName:'Acme',sites:[],groups:[],permissionSets:[],users:[{id:'x1',username:'e3',email:'',first:'Bob',last:'Ray',seat:'SUBSCRIPTION_SEAT_TYPE_LITE',sites:[],groups:[]}]}; S.api.connected=true;
+     S.sheets=[{file:'a.csv',name:'S',headers:['Email','First name','Last name','Employee ID'],rows:[['ann@x.example','Ann','Lee','e3']]}]; S.mapping=profileSheets(); buildPlan(); return S.plan.users.map(u=>u.existing); });
+   ok(id.length===1&&id[0]===false,'an employee ID that belongs to another person does not merge them: '+id);
+   const rs=await p.evaluate(()=>{ S.account={source:'api',orgName:'Acme',sites:[],groups:[],users:[],permissionSets:[{id:'p1',name:'Inspector',seats:['SUBSCRIPTION_SEAT_TYPE_PREMIUM']}]}; S.api.connected=true; S.seatTouched=true; S.defaultSeat='SUBSCRIPTION_SEAT_TYPE_LITE';
+     S.sheets=[{file:'a.csv',name:'S',headers:['Email','First name','Last name','Role'],rows:[['a@x.example','A','B','Inspector']]}]; S.mapping=profileSheets(); buildPlan(); const u=S.plan.users[0]; const before=u.roles.slice(); u.seat='SUBSCRIPTION_SEAT_TYPE_PREMIUM'; reseatRoles(); const after=u.roles.slice(); u.seat='SUBSCRIPTION_SEAT_TYPE_LITE'; reseatRoles(); return {before,after,again:u.roles.slice()}; });
+   ok(rs.before.length===0&&rs.after.includes('Inspector')&&rs.again.length===0,'a dropped role comes back when the seat changes, and goes again: '+JSON.stringify(rs)); }
  ok(errs.length===0,'no page errors'+(errs.length?': '+errs[0]:''));
  console.log(fails?('\n'+fails+' FAILED'):'\nALL PASSED'); await b.close(); process.exit(fails?1:0);
 })();

@@ -423,7 +423,7 @@ const NM_LEX=[
  ['finance','finances','finanzas','finanzen','financas','financier'],
  ['logistics','logistique','logistica','logistik'],
  ['production','produccion','produktion','producao','fabrication'],
- ['warehouse','entrepot','almacen','lager','armazem'],
+ ['warehouse','entrepot','almacen*','lager','armazem'],
  ['purchasing','achats','achat','compras','einkauf','procurement'],
  ['it','ti','dsi','informatique','informatica','edv'],
  ['training','formation','formacion','schulung','treinamento','capacitacion','capacitacao'],
@@ -477,7 +477,7 @@ function nameRel(a,b){ // 'same' | 'typo' | 'translation' | 'abbrev' | null
     if(k<0) return null; left.splice(k,1); if(best!=='same'&&kind==='same') kind=best; else if(best!=='same'&&kind!==best) kind='translation'; }
   return kind;
 }
-/* A file site that is the first words of one existing site ("Atlas" -> "Atlas Coatings", "Bri-Stor" -> "Bri-Stor systems"). Looks at the highest level first. Unique there: merged automatically. Several: proposed, the biggest first. */
+/* A file site that is the first words of one existing site ("Harbor" -> "Harbor Coatings", "North" -> "North Systems"). Looks at the highest level first. Unique there: merged automatically. Several: proposed, the biggest first. */
 function siteStartsWith(v,sites){
   const tv=normKey(v).split(' ').filter(w=>w&&!NM_STOP.has(w)); if(!tv.length||tv.join('').length<3) return null;
   const hits=(sites||[]).filter(x=>{ const tx=normKey(x.name).split(' ').filter(w=>w&&!NM_STOP.has(w)); return tx.length>tv.length&&tx.length<=tv.length+2&&tv.every((w,i)=>tx[i]===w); });
@@ -562,30 +562,31 @@ const RH_LEAD=/\b(director|directeur|directrice|owner|proprietaire|chief|manager
 /* Job titles -> classic group names. A title is stripped of level words (senior, junior, adjoint...) and matched, in FR/DE/ES/EN/PT,
    to the role noun it contains. First match wins, role nouns before departments. No match: the title is kept as it is. */
 const JOB_CLASSES=[
- ['Trainees',['trainee','stagiaire','apprenti','alternant','azubi','auszubild','praktikant','aprendiz','estagiar','apprentice','intern']],
- ['Supervisors',['supervis','chef equipe','chef d equipe','chef de equipe','team lead','team leader','shift lead','shift leader','foreman','contremaitre','schichtleit','vorarbeiter','encargad','encarregad','capataz','teamleit','gruppenleit','lider de equipo','lider de equipa','chef de poste']],
+ ['Trainees',['trainee','stagiaire','apprenti','alternant','azubi','auszubild*','praktikant','aprendiz*','estagiar*','apprentice','intern']],
+ ['Supervisors',['supervis*','chef equipe','chef d equipe','chef de equipe','team lead','team leader','shift lead','shift leader','foreman','contremaitre','schichtleit*','vorarbeiter','encargad*','encarregad*','capataz','teamleit*','gruppenleit*','lider de equipo','lider de equipa','chef de poste']],
  ['Managers',['manager','responsable','directeur','directrice','director','gerente','gerant','leiter','gestor','direktor','head of','chef de service','jefe','chefe','gestionnaire']],
- ['Engineers',['engineer','ingenieur','ingenier','ingeniero','engenheir']],
- ['Technicians',['technician','technicien','techniker','tecnico','tecnica','tecnic','fitter','monteur','mecanicien','mechanic','mecanico','electrician','electricien','elektriker','eletricista','electricista']],
+ ['Engineers',['engineer','ingenieur','ingenier*','ingeniero','engenheir*']],
+ ['Technicians',['technician','technicien','techniker','tecnico','tecnica','tecnic*','fitter','monteur','mecanicien','mechanic','mecanico','electrician','electricien','elektriker','eletricista','electricista']],
  ['Operators',['operator','operateur','operatrice','bediener','operador','operario','operatore','maschinenbediener','opérateur']],
  ['Drivers',['driver','chauffeur','conducteur','fahrer','conductor','motorista','camionneur']],
  ['Inspectors',['inspector','inspecteur','controleur','pruefer','prufer','inspetor','auditor','auditeur','inspektor']],
- ['Administrators',['administrator','administrateur','administrador','administrad']],
- ['Assistants',['assistant','assistent','asistente','assistente','secretar','sekretar','secretaire']],
- ['Warehouse',['warehouse','magasinier','lagerist','lagerarbeiter','almacen','almoxarife','armazem','logisticien','storekeeper']],
+ ['Administrators',['administrator','administrateur','administrador','administrad*']],
+ ['Assistants',['assistant','assistent','asistente','assistente','secretar*','sekretar*','secretaire']],
+ ['Warehouse',['warehouse','magasinier','lagerist','lagerarbeiter','almacen*','almoxarife','armazem','logisticien','storekeeper']],
  ['Safety',['hse','qhse','ehs','safety','securite','sicherheit','seguridad','seguranca','prevention','arbeitsschutz','prevencion']],
  ['Quality',['quality','qualite','qualitat','calidad','qualidade','qualitaet']],
  ['Maintenance',['maintenance','mantenimiento','manutencao','wartung','instandhaltung','entretien']],
  ['Sales',['sales','commercial','comercial','vertrieb','ventas','vendas','ventes','verkauf','vendeur','vendedor']],
  ['HR',['human resources','ressources humaines','recursos humanos','personal','rh','hr','rrhh','personalabteilung']],
- ['Finance',['finance','comptab','accountant','buchhalt','contable','contabil','financ','buchhaltung']],
+ ['Finance',['finance','comptab*','accountant','buchhalt*','contable','contabil*','financ*','buchhaltung']],
  ['IT',['informatique','informatik','informatica','it support','helpdesk','sysadmin','developer','developpeur','entwickler']],
  ['Logistics',['logistique','logistik','logistica','logistics','transport']],
  ['Production',['production','produktion','produccion','producao','fabrication','fertigung','fabricacion','fabricacao']],
  ['Operations',['operations','operacoes','operaciones','exploitation','betrieb']]];
-const JOB_CLASS_RE=JOB_CLASSES.map(([n,stems])=>[n,stems.map(x=>normKey(x)).filter(Boolean)]);
+const JOB_END=/^(s|e|es|n|en|in|innen|a|as|o|os|ne|nne|x)$/; // a whole word, with an optional plural or gender ending. A stem ending in * is a truncated word and matches as a prefix.
+const JOB_CLASS_RE=JOB_CLASSES.map(([n,stems])=>[n,stems.map(x=>{ const star=/\*$/.test(x); const k=normKey(x.replace(/\*$/,'')); return k?(star?k+'*':k):''; }).filter(Boolean)]);
 function jobClass(title){ const t=normKey(title); if(!t) return ''; const words=t.split(/[^a-z0-9]+/).filter(Boolean); const joined=' '+words.join(' ')+' ';
-  for(const [name,stems] of JOB_CLASS_RE){ for(const st of stems){ if(st.includes(' ')){ if(joined.includes(' '+st+' ')||joined.includes(' '+st)) return name; } else if(st.length<=3){ if(words.includes(st)) return name; } else if(words.some(w=>w.startsWith(st)&&w.length<=st.length+4)) return name; } }
+  for(const [name,stems] of JOB_CLASS_RE){ for(const st of stems){ if(st.includes(' ')){ if(joined.includes(' '+st+' ')||joined.includes(' '+st)) return name; } else if(st.endsWith('*')){ const b=st.slice(0,-1); if(words.some(w=>w.startsWith(b))) return name; } else if(words.some(w=>w===st||(w.startsWith(st)&&JOB_END.test(w.slice(st.length))))) return name; } }
   return ''; }
 function roleHint(title){ const t=normKey(title); if(!t) return null;
   if(RH_ADMIN.test(t)) return {role:'Admin',text:'Could be an admin (title says administrator). Never set for you: decide in Mitti.'};
@@ -711,7 +712,7 @@ const uploadLogFn=(m)=>{ S.uploadLog.push(new Date().toLocaleTimeString()+'  '+m
 const GENERIC_SHEET=/^(sheet|feuil|feuille|hoja|tabelle|blatt|folha|data|export|users?|utilisateurs?|usuarios?|benutzer|all|list|liste|master|raw|import|template|table)\s*\d*$/i;
 /* Multilingual header vocabulary: English, French, Spanish, German, Portuguese (matched on accent-stripped, lower-case headers) */
 const W=(a)=>new RegExp('(?:^| )(?:'+a.join('|')+')s?(?: |$)');
-const L_SITE=W(['site','location','store','branch','depot','plant','facility','warehouse','office','venue','outlet','shop','region','country','state','province','county','area','district','zone','city','town','campus','building','mine','farm','centre','center','magasin','agence','succursale','usine','entrepot','etablissement','lieu','localisation','implantation','pays','ville','secteur','batiment','chantier','point de vente','boutique','sitio','ubicacion','localizacion','tienda','sucursal','planta','almacen','oficina','centro','pais','provincia','ciudad','zona','obra','instalacion','delegacion','standort','standorte','standorten','filiale','werk','lager','niederlassung','betrieb','land','bundesland','stadt','gebiet','geschaft','baustelle','gebaude','anlage','local','localizacao','loja','fabrica','armazem','escritorio','unidade','regiao','cidade','instalacao','posto']);
+const L_SITE=W(['site','location','store','branch','depot','plant','facility','warehouse','office','venue','outlet','shop','region','country','state','province','county','area','district','zone','city','town','campus','building','mine','farm','centre','center','magasin','agence','succursale','usine','entrepot','etablissement','lieu','localisation','implantation','pays','ville','secteur','batiment','chantier','point de vente','boutique','sitio','ubicacion','localizacion','tienda','sucursal','planta','almacen*','oficina','centro','pais','provincia','ciudad','zona','obra','instalacion','delegacion','standort','standorte','standorten','filiale','werk','lager','niederlassung','betrieb','land','bundesland','stadt','gebiet','geschaft','baustelle','gebaude','anlage','local','localizacao','loja','fabrica','armazem','escritorio','unidade','regiao','cidade','instalacao','posto']);
 const L_GROUP=W(['group','team','department','dept','discipline','trade','crew','shift','squad','business unit','division','function','groupe','equipe','service','departement','direction','atelier','brigade','pole','grupo','equipo','departamento','cuadrilla','turno','seccion','gerencia','oficio','gruppe','abteilung','bereich','schicht','kolonne','sparte','fachbereich','ressort','equipa','setor','divisao']);
 const L_ROLE=W(['role','permission','access','access level','privilege','profile','user type','rol','profil','droit','acces','habilitation','autorisation','type d utilisateur','type de compte','perfil','perfis','permiso','privilegio','tipo de usuario','rolle','berechtigung','zugriff','benutzertyp','zugang','permissao','acesso','tipo de utilizador']);
 const L_JOB=W(['job title','job','title','position','occupation','designation','poste','intitule du poste','intitule','titre','emploi','fonction','metier','puesto','cargo','posicion','ocupacion','titulo','categoria profesional','categoria','stelle','berufsbezeichnung','taetigkeit','tatigkeit','jobtitel','funktion','stellenbezeichnung','beruf','funcao','funcion','posicao','ocupacao']);
@@ -935,6 +936,7 @@ function buildPlan(){
     if(fixed.length) issues.push({id:uid(),type:'email',sev:'info',note:fixed.length+' email'+(fixed.length>1?'s':'')+' had a typo in the company domain and '+(fixed.length>1?'were':'was')+' corrected to @'+ec.dominant+': '+fixed.slice(0,3).join(', ')+(fixed.length>3?' and '+(fixed.length-3)+' more':'')+'.'});
     if(prop.length) issues.push({id:uid(),type:'email',sev:'warn',note:prop.length+' email domain'+(prop.length>1?'s look':' looks')+' like a typo. Nothing was changed: '+prop.slice(0,3).join(', ')+(prop.length>3?' and '+(prop.length-3)+' more':'')+'.'});
     const bad=recs.filter(r=>r.badMail); if(bad.length){ const withId=bad.filter(r=>r.emailless).length; issues.push({id:uid(),type:'email',sev:'warn',note:bad.length+' email'+(bad.length>1?'s are':' is')+' not valid ('+bad.slice(0,3).map(r=>r.badMail).join(', ')+(bad.length>3?' and '+(bad.length-3)+' more':'')+'). '+withId+' got a username login from the employee ID'+(bad.length>withId?'; '+(bad.length-withId)+' have no employee ID and are left out':'')+'.'}); } }
+  S.jobMappedN=jobMapped.size;
   if(jobMapped.size){ const cls=new Set(jobMapped.values()); issues.push({id:uid(),type:'jobclass',sev:'info',note:jobMapped.size+' job titles were grouped into '+cls.size+' classic groups ('+[...cls].slice(0,6).join(', ')+(cls.size>6?'…':'')+'): level words such as senior or junior do not make a new group. Example: "'+[...jobMapped.keys()][0]+'" is in "'+[...jobMapped.values()][0]+'".'}); }
   const seatHinted=recs.filter(r=>r.seatHint).length; if(seatHinted) issues.push({id:uid(),type:'seathint',sev:'info',note:seatHinted+' people have a seat name (Basic, Full, Lite...) in the job title or group column. It is not a group. It is shown as a seat hint on the People page and no seat is changed.'});
   /* full path of each site name as the file gives it, so a merge proposal can show where the site sits */
@@ -1146,6 +1148,7 @@ function buildPlan(){
   if(S.groupRule){ const g=S.groupRule; S.scan.push(g.off?{id:'groups',title:'Many groups',n:g.before,line:'The file has '+g.before+' distinct groups and you kept them all. Grouping by '+g.kind+' would give '+g.after+'.',act:'regroup',actLabel:'Group them'}:{id:'groups',title:'Many groups',n:g.before,line:'The file has '+g.before+' distinct groups. Resolution: I group by '+g.kind+', which gives '+g.after+' (for example '+g.example+').',act:'ungroup',actLabel:'Keep all '+g.before}); }
   else { const ng=gmap.size; if(ng>GROUP_MAX) S.scan.push({id:'groups',title:'Many groups',n:ng,line:ng+' groups and no repeated pattern found in the names. Resolution: ask Claude to propose a grouping in the next step.'}); }
   if(wrapNote){ const mig=!!(S.account&&accRoots.length>=1&&S.topWrapName); S.scan.push({id:'top',title:'Top-level site',n:1,line:wrapNote,act:mig?'topwrap':(S.topSiteOff?'toptoggle':(wrapNote.startsWith('I added')?'toptoggle':'')),actLabel:mig?(S.topWrap?'Do not group them':'Group them (uses the move step)'):(S.topSiteOff?'Add it':'Do not add it')}); }
+  if(S.jobClassOff||S.jobMappedN) S.scan.push({id:'jobclass',title:'Job titles',n:S.jobMappedN||0,line:S.jobClassOff?'Job titles are kept as they are (one group per title).':S.jobMappedN+' job titles were matched to classic role or team names (Engineers, Supervisors...). Resolution: I group them.',act:'jobclass',actLabel:S.jobClassOff?'Group them by role':'Keep each title as it is'});
   { const gc=S.groupCap||{}; const mg=S.manyGroups||{};
     if(gc.jobs>GROUP_MAX) S.scan.push({id:'jobcap',title:'Job titles as groups',n:gc.jobs,line:gc.dropJob?gc.jobs+' distinct job titles is above the limit of '+GROUP_MAX+' groups, so none of them became a group. They stay as hints on the People page.':'You chose to make a group of each of the '+gc.jobs+' job titles (the limit is '+GROUP_MAX+').',act:'manytitles',actLabel:gc.dropJob?'Make all '+gc.jobs+' groups anyway':'Do not make groups from job titles'});
     if(gc.cols>GROUP_MAX) S.scan.push({id:'colcap',title:'Team columns as groups',n:gc.cols,line:gc.dropCol?gc.cols+' distinct team values is above the limit of '+GROUP_MAX+' groups and no repeated pattern was found, so none became a group.':'You chose to make a group of each of the '+gc.cols+' team values (the limit is '+GROUP_MAX+').',act:'manycols',actLabel:gc.dropCol?'Make all '+gc.cols+' groups anyway':'Do not make these groups'}); }
@@ -1167,7 +1170,7 @@ const GROUP_MAX=30; // above this many distinct groups the wizard looks for a re
 /* Place words that say nothing about WHICH place (EN FR ES PT DE, accents removed): "Store manager" is a role, not the name of a site. Directions and "centre" included. */
 const GENERIC_SITE_TOKENS=new Set(['depot','store','stores','site','sites','warehouse','office','plant','facility','branch','centre','center','central','location','area','zone','unit','building','floor','room','team','group','north','south','east','west','shop','factory','headquarters',
   'magasin','magasins','boutique','entrepot','usine','bureau','bureaux','siege','agence','succursale','etablissement','batiment','etage','salle','equipe','groupe','emplacement','lieu','nord','ouest','centrale',
-  'tienda','tiendas','almacen','planta','oficina','sucursal','sede','edificio','piso','sala','equipo','grupo','ubicacion','norte','oeste','este','centro','zona','fabrica',
+  'tienda','tiendas','almacen*','planta','oficina','sucursal','sede','edificio','piso','sala','equipo','grupo','ubicacion','norte','oeste','este','centro','zona','fabrica',
   'loja','lojas','armazem','escritorio','filial','predio','andar','equipa','localizacao','unidade','deposito','sul','leste',
   'geschaft','laden','lager','werk','buro','buros','filiale','niederlassung','standort','gebaude','stockwerk','raum','bereich','mannschaft','gruppe','zentrale','zentrum','norden','sued','osten','westen','suden','hauptsitz']);
 function siteTokens(tree){ const s=new Set(); for(const f of flatSites(tree||S.plan.sites)) for(const w of normKey(f.n.name).split(' ')) if(w.length>=4&&!GENERIC_SITE_TOKENS.has(w)) s.add(w); return s; }
@@ -1177,7 +1180,8 @@ function annotateMigration(){
   for(const f of flatSites()){ f.n.existingId=null; f.n.status='new'; if(A){ const m=A.sites.find(s=>normKey(s.path.join(' > '))===normKey(f.key)); if(m){ f.n.existingId=m.id; f.n.status='exists'; } else { const l=A.sites.filter(s=>normKey(s.name)===normKey(f.n.name)); if(l.length===1&&f.depth===1&&l[0].path.length===1){ f.n.existingId=l[0].id; f.n.status='exists'; } else if(l.length) f.n.status='similar'; } } }
   for(const g of S.plan.groups){ g.existingId=null; g.status='new'; if(A){ const m=A.groups.find(x=>normKey(x.name)===normKey(g.name)); if(m){ g.existingId=m.id; g.status='exists'; } } }
   const em=new Map((A?A.users:[]).map(u=>[u.email,u])); const emU=new Map(); for(const x of (A?A.users:[])){ for(const k of [x.username,x.email]){ const kk=String(k||'').trim().toLowerCase(); if(kk&&!emU.has(kk)) emU.set(kk,x); } }
-  for(const u of S.plan.users){ const e=em.get(u.email)||em.get((u.email||'').toLowerCase())||emU.get(String(u.email||'').trim().toLowerCase())||(u.empid?emU.get(String(u.empid).trim().toLowerCase()):null); u.existing=!!e; u.existingId=e?e.id:null; u.exUsername=e?(e.username||''):''; u.exGroups=e&&e.groups?e.groups:[]; u.exSites=e&&e.sites?e.sites:[]; }
+  const sameName=(u,e)=>{ const a=normKey((u.first||'')+' '+(u.last||'')), b=normKey((e.first||'')+' '+(e.last||'')); if(!a||!b) return true; if(a===b||a.split(' ').sort().join(' ')===b.split(' ').sort().join(' ')) return true; return sim(a,b)>=0.8; }; // a match by ID or username must be the same person
+  for(const u of S.plan.users){ let e=em.get(u.email)||em.get((u.email||'').toLowerCase()); if(!e){ const c=emU.get(String(u.email||'').trim().toLowerCase())||(u.empid?emU.get(String(u.empid).trim().toLowerCase()):null); if(c&&sameName(u,c)) e=c; } u.existing=!!e; u.existingId=e?e.id:null; u.exUsername=e?(e.username||''):''; u.exGroups=e&&e.groups?e.groups:[]; u.exSites=e&&e.sites?e.sites:[]; }
   for(const g of S.plan.groups) g.count=S.plan.users.filter(u=>u.groups.some(x=>normKey(x)===normKey(g.name))).length;
   for(const r of S.plan.roles){ r.mergedInto=''; const list=(A&&A.permissionSets)||[]; let best=null,bs=0; for(const x of list){ const sc=sim(r.name,x.name); if(sc>bs){ bs=sc; best=x; } } if(best&&bs>=0.72){ r.mergedInto=best.name; r.mergedId=best.id; } }
 }
@@ -1417,9 +1421,9 @@ async function gatherContext(){
      ['Glean (all sources)',G((account||sid||'customer')+' onboarding implementation',{},'Decisions and open questions on users, sites, groups and roles for '+term)]]];
   const withTimeout=(p,ms)=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error('timed out after '+Math.round(ms/1000)+' s')),ms))]);
   const have=()=>Object.entries(S.ctx.raw).filter(([k])=>!/GTM Atlas|accelerator/i.test(k)).reduce((n,[,v])=>n+String(v||'').length,0)+String(S.ctx.manual||'').length;
-  const ENOUGH=30000; // characters of customer-specific text (each source is capped at 9000): Salesforce + mails + calls + docs. Below this the next source is read
+  const ENOUGH=30000; // characters of customer-specific text (each source is capped at 9000): Salesforce + mails + calls + docs. Below this the Confluence stage is read. Mails and calls are always read: the call ledger is built from them
   for(let i=0;i<stages.length;i++){
-    if(i>0&&have()>=ENOUGH){ for(const st2 of stages.slice(i)) for(const [n] of st2) st(n,true,'not needed: enough from earlier sources'); break; }
+    if(i===2&&have()>=ENOUGH){ for(const st2 of stages.slice(i)) for(const [n] of st2) st(n,true,'not needed: enough from earlier sources'); break; }
     await Promise.all(stages[i].map(async([n,fn])=>{ try{ const o=await withTimeout(fn(),45000); S.ctx.raw[n]=trunc(o,9000); st(n,true,'ok'); }catch(e){ st(n,false,(e&&(e.message||e.code))||'failed'); } }));
   }
   if(SAMPLE){
@@ -1530,7 +1534,7 @@ function applyOps(ops,quiet){
         case 'remove_role':{ S.plan.roles=S.plan.roles.filter(x=>normKey(x.name)!==normKey(op.name)); S.plan.users.forEach(u=>u.roles=u.roles.filter(x=>normKey(x)!==normKey(op.name))); res.push('removed role'); break; }
         case 'user_add':{ const u=S.plan.users.find(x=>x.email===String(op.email).toLowerCase()); if(!u) throw new Error('user not found'); const f=op.field+'s'; if(!['sites','groups','roles'].includes(f)) throw new Error('bad field'); if(!u[f].includes(op.value)) u[f].push(op.value); res.push('updated '+u.email); break; }
         case 'user_remove':{ const u=S.plan.users.find(x=>x.email===String(op.email).toLowerCase()); if(!u) throw new Error('user not found'); const f=op.field+'s'; u[f]=u[f].filter(x=>normKey(x)!==normKey(op.value)); res.push('updated '+u.email); break; }
-        case 'set_seat':{ const sel=op.emails&&op.emails.length?S.plan.users.filter(u=>op.emails.includes(u.email)):S.plan.users; if(!SEATS[op.seat]) throw new Error('bad seat'); sel.forEach(u=>u.seat=op.seat); res.push('seat set for '+sel.length+' users'); break; }
+        case 'set_seat':{ const sel=op.emails&&op.emails.length?S.plan.users.filter(u=>op.emails.includes(u.email)):S.plan.users; if(!SEATS[op.seat]) throw new Error('bad seat'); sel.forEach(u=>u.seat=op.seat); reseatRoles(); res.push('seat set for '+sel.length+' users'); break; }
         default: throw new Error('unknown op '+op.op);
       }
     }catch(e){ res.push('FAILED '+op.op+': '+e.message); }
@@ -1630,10 +1634,14 @@ function validatePlanNames(issues){
   if(dropR.length){ const gone=new Set(dropR.map(key)); P.users.forEach(u=>{ u.roles=(u.roles||[]).filter(n=>!gone.has(key(n))); }); issues.push({id:uid(),type:'cleanup',sev:'info',note:dropR.length+' role'+(dropR.length>1?'s were':' was')+' removed because the name is a group, not a role ('+dropR.slice(0,4).join(', ')+(dropR.length>4?', …':'')+'). A role is a set of features.'}); }
 }
 /* Seat first, then role: a role (permission set) that does not allow the person's seat cannot be given. The seat decides, the role is dropped and the COM is told once. */
+function reseatRoles(){ // returns {n,ex}: roles a person cannot have with their seat. They are set aside (u.rolesDropped), not lost, and come back if the seat changes.
+  const P=S.plan,A=S.account; let n=0; const ex=[]; if(!P) return {n,ex}; const byName=new Map(((A&&A.permissionSets)||[]).map(x=>[normKey(x.name),x]));
+  for(const u of P.users){ const all=[...(u.roles||[]),...(u.rolesDropped||[])]; if(!all.length) continue; const keep=[],drop=[];
+    for(const r of all){ const ps=byName.get(normKey(r)); if(!ps||!(ps.seats||[]).length||ps.seats.includes(u.seat)) keep.push(r); else { drop.push(r); n++; if(ex.length<3) ex.push('"'+r+'" for a '+((SEATS[u.seat]||{}).label||'this')+' seat'); } }
+    u.roles=keep; u.rolesDropped=drop; }
+  return {n,ex}; }
 function validateSeatRoles(issues){
-  const P=S.plan,A=S.account; if(!P||!A||!(A.permissionSets||[]).length) return; const byName=new Map(A.permissionSets.map(x=>[normKey(x.name),x])); let n=0; const ex=[];
-  for(const u of P.users){ if(!u.roles||!u.roles.length) continue; const keep=u.roles.filter(r=>{ const ps=byName.get(normKey(r)); if(!ps||!(ps.seats||[]).length||ps.seats.includes(u.seat)) return true; n++; if(ex.length<3) ex.push('"'+r+'" for a '+((SEATS[u.seat]||{}).label||'this')+' seat'); return false; }); u.roles=keep; }
-  if(n) issues.push({id:uid(),type:'seatrole',sev:'warn',note:n+' role'+(n>1?'s were':' was')+' not given because the role does not allow the person\'s seat ('+ex.join(', ')+'). The seat is chosen first, then the role has to fit it.'});
+  const r=reseatRoles(); if(r.n) issues.push({id:uid(),type:'seatrole',sev:'warn',note:r.n+' role'+(r.n>1?'s were':' was')+' not given because the role does not allow the person\'s seat ('+r.ex.join(', ')+'). The seat is chosen first, then the role has to fit it. Change the seat and the role comes back.'});
 }
 /* The seat agreed on a call (for example "700 Lite learner seats") becomes the default seat, unless the COM chose one. */
 function ledgerSeat(){
@@ -2372,7 +2380,7 @@ function accessExample(){
   if(gTxt) cols.push(col('What people do','A group. When you share a checklist, assign a training or send a notice to '+gTxt+', it reaches those people on every site they work at, in one action. If someone changes site, the group follows them.'));
   cols.push(col('What people can do','Their role, set on top of their sites. Two people on the same site can have different access.'));
   const trn=groupView().filter(g=>g.node&&g.count).find(g=>/train|apprenti|stagiaire|azubi|aprendiz|estagi/i.test(g.name))||gv; // one example under the columns: a training for one group
-  const exTxt=trn?'<p class="small" style="margin-top:10px"><b>Example.</b> To assign a specific training to <b>'+esc(trn.name)+'</b> ('+people(trn.count)+'), use the Group × Membership assignation rule: the training reaches exactly those people, on every site, and new members of the group get it too.</p>':'';
+  const exTxt=trn?'<p class="small" style="margin-top:10px"><b>Example.</b> To assign a specific training to <b>'+esc(trn.name)+'</b> ('+people(trn.count)+'), use the Group × Membership assignation rule: the training reaches exactly those people, on every site they work at.</p>':'';
   const setup=ex&&(grp||st)?'<p class="small">In this setup: '+(grp?'the group <b>'+esc(grp.name)+'</b> has '+people(grp.count)+'. ':'')+(st?'The site <b>'+esc(st.name)+'</b> ('+esc(levelName(st.level))+') includes '+nBelow(st)+' site'+(nBelow(st)===1?'':'s')+' below it.':'')+'</p>':'';
   const body=lead+said+setup+'<p class="muted" style="margin-bottom:4px">What this means for you day to day:</p><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px">'+cols.join('')+'</div>'+exTxt+'<p class="small muted">If one of these does not match how you work, say so now: sites, groups and roles are easier to adjust before the first upload.</p>';
   return '<div class="card"><h3>Why this structure</h3>'+body+'</div>';
@@ -2851,7 +2859,7 @@ document.addEventListener('click',async(ev)=>{
     case 'useexisting': { const i=S.issues.find(x=>x.id===b.dataset.id); if(!i) return; snapshot(); if(i.dim==='site'){ const f=flatSites().find(x=>x.n.name===i.from); if(f) f.n.name=i.to; } else { const g=S.plan.groups.find(x=>x.name===i.from); if(g){ S.plan.users.forEach(u=>u.groups=u.groups.map(x=>x===i.from?i.to:x)); g.name=i.to; } } annotateMigration(); break; }
     case 'pgprev': S.userPage=Math.max(0,S.userPage-1); break;
     case 'pgnext': S.userPage++; break;
-    case 'applyseat': S.plan.users.forEach(u=>{ if(!u.seatFromFile) u.seat=S.defaultSeat; }); break;
+    case 'applyseat': S.plan.users.forEach(u=>{ if(!u.seatFromFile) u.seat=S.defaultSeat; }); reseatRoles(); break;
     case 'demo': S.demo=!S.demo; break;
     case 'preflight': runPreflight(); return;
     case 'upload': runUpload(); return;
@@ -2863,7 +2871,7 @@ document.addEventListener('click',async(ev)=>{
     case 'peedit': S.pedit=b.dataset.e; break;
     case 'peclose': S.pedit=''; break;
     case 'peremove': { const u=S.plan.users.find(x=>x.email===S.pedit); const f=b.dataset.f; if(u&&['sites','groups','roles'].includes(f)){ snapshot(); u[f]=u[f].filter(x=>x!==b.dataset.v); annotateMigration(); } break; }
-    case 'bulkseat': { const seat=($('#bulkseat')||{}).value; if(!SEATS[seat]) break; const q=normKey(S.userFilter); const list=S.plan.users.filter(u=>!q||normKey(u.email+' '+u.first+' '+u.last+' '+u.groups.join(' ')+' '+u.sites.join(' ')).includes(q)); snapshot(); list.forEach(u=>{ u.seat=seat; u.seatFromFile=true; }); toast('Seat set for '+list.length+' people'); break; }
+    case 'bulkseat': { const seat=($('#bulkseat')||{}).value; if(!SEATS[seat]) break; const q=normKey(S.userFilter); const list=S.plan.users.filter(u=>!q||normKey(u.email+' '+u.first+' '+u.last+' '+u.groups.join(' ')+' '+u.sites.join(' ')).includes(q)); snapshot(); list.forEach(u=>{ u.seat=seat; u.seatFromFile=true; }); reseatRoles(); toast('Seat set for '+list.length+' people'); break; }
     case 'mundo': undoDecision(Number(b.dataset.i)); break;
     case 'schgdel': { S.siteChanges=(S.siteChanges||[]).filter((_,i)=>i!==Number(b.dataset.i)); if(!S.siteChanges.length) S.allowRestructure=false; break; }
     case 'ungroup': S.groupRuleOff=true; buildPlan(); break;
@@ -2871,6 +2879,7 @@ document.addEventListener('click',async(ev)=>{
     case 'skipstep': S.skipped={...S.skipped,[b.dataset.i]:!S.skipped[b.dataset.i]}; break;
     case 'cancheck': if(HAND.waitSince&&!HAND.queued) return; refreshCan(); return;
     case 'ccgroup': S.ccGroup=!S.ccGroup; buildPlan(); break;
+    case 'jobclass': S.jobClassOff=!S.jobClassOff; buildPlan(); break;
     case 'manytitles': S.manyGroups={...(S.manyGroups||{}),titles:!(S.manyGroups||{}).titles}; buildPlan(); break;
     case 'manycols': S.manyGroups={...(S.manyGroups||{}),columns:!(S.manyGroups||{}).columns}; buildPlan(); break;
     case 'teamsites': S.siteFromTeams=!S.siteFromTeams; buildPlan(); break;
@@ -2968,7 +2977,7 @@ document.addEventListener('change',async(ev)=>{
   else if(t.dataset.fieldhide){ S.fieldPlan[t.dataset.fieldhide]={...(S.fieldPlan[t.dataset.fieldhide]||{}),hidden:t.value==='1'}; render(); }
   else if(t.id==='hoover'){ S.ho.override=t.checked; render(); }
   else if(t.dataset.tabok){ S.tabOk[t.dataset.tabok]=t.checked?tabSig(t.dataset.tabok):''; render(); }
-  else if(t.dataset.pe==='seat'){ const u=S.plan.users.find(x=>x.email===S.pedit); if(u&&SEATS[t.value]){ snapshot(); u.seat=t.value; u.seatFromFile=true; render(); } }
+  else if(t.dataset.pe==='seat'){ const u=S.plan.users.find(x=>x.email===S.pedit); if(u&&SEATS[t.value]){ snapshot(); u.seat=t.value; u.seatFromFile=true; reseatRoles(); render(); } }
   else if(t.dataset.peadd){ const u=S.plan.users.find(x=>x.email===S.pedit); const f=t.dataset.peadd; if(u&&t.value&&['sites','groups','roles'].includes(f)&&!u[f].some(x=>normKey(x)===normKey(t.value))){ snapshot(); u[f].push(t.value); annotateMigration(); } render(); }
   else if(t.id==='psnoemail'){ S.psEmailless=t.value; }
   else if(t.dataset.psseat){ S.psBySeat[t.dataset.psseat]=t.value; }

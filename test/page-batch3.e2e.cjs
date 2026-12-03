@@ -16,10 +16,10 @@ let fails=0; const ok=(c,m)=>{ console.log((c?'PASS ':'FAIL ')+m); if(!c) fails+
  ok((h.match(/class="unused"/g)||[]).length>=1&&(h.match(/class=""/g)||[]).length>=1,'levels with no site are greyed, used levels are not');
  // 4. demo: three columns, one example, ask-the-customer only when nothing was decided
  const d=await p.evaluate(()=>{ S.ctx.ledger=[]; S.ctx.summary={buildDecisions:{sites:{questions:['Which depots are in scope?']},groups:{questions:['Who owns trainings?']}}}; S.ctx.dec={};
-   S.plan.groups=[{id:'g1',name:'Atlas trainees',description:'',status:'new',count:4}]; S.plan.users.forEach((u,i)=>{ u.groups=['Atlas trainees']; });
+   S.plan.groups=[{id:'g1',name:'Harbor trainees',description:'',status:'new',count:4}]; S.plan.users.forEach((u,i)=>{ u.groups=['Harbor trainees']; });
    const a=accessExample()+askCustomerCard(); const withDecision=(S.ctx.dec.groups='Groups by team',askCustomerCard()); S.ctx.dec={}; return {a,withDecision}; });
  ok(/Where people work/.test(d.a)&&/What people do/.test(d.a)&&/What people can do/.test(d.a)&&/grid-template-columns/.test(d.a),'the explanation has three columns');
- ok(/Group × Membership assignation rule/.test(d.a)&&/Atlas trainees/.test(d.a),'one example under the columns: a training for a group');
+ ok(/Group × Membership assignation rule/.test(d.a)&&/Harbor trainees/.test(d.a),'one example under the columns: a training for a group, with no unverified claim')&&0||ok(!/new members of the group/.test(d.a),'the example makes no claim about new members');
  ok(/Ask the customer/.test(d.a)&&/Which depots/.test(d.a)&&/Who owns trainings/.test(d.a),'open questions move to the demo');
  ok(!/Who owns trainings/.test(d.withDecision)&&/Which depots/.test(d.withDecision),'a question is dropped when a decision was made on that area');
  // 5. sources are read in order, and later ones are skipped when there is enough
@@ -28,6 +28,8 @@ let fails=0; const ok=(c,m)=>{ console.log((c?'PASS ':'FAIL ')+m); if(!c) fails+
  const idx=(k)=>o.calls.findIndex(c=>c.startsWith(k));
  ok(idx('gmail')>=0&&idx('gmail')<idx('gong')&&o.calls.every(c=>/^(any:|gmail:|gong:|confluence:)/.test(c)||true)&&o.calls.filter(c=>c.endsWith(':recent')).length>=2,'mails are read before calls, newest first: '+o.calls.join(', '));
  ok(!o.calls.some(c=>c.startsWith('confluence'))&&o.status.some(s=>/not needed/.test(s)),'Confluence is skipped when mails and calls gave enough: '+o.status.join(' | '));
+ // calls are always read, even when Salesforce, mails and notes are already large
+ ok(o.calls.some(c=>c.startsWith('gong')),'the call stage is never skipped: '+o.calls.join(', '));
  ok(errs.length===0,'no page errors'+(errs.length?': '+errs[0]:''));
  console.log(fails?('\n'+fails+' FAILED'):'\nALL PASSED'); await b.close(); process.exit(fails?1:0);
 })();
