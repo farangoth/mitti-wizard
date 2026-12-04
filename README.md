@@ -154,6 +154,7 @@ Mitti's ladder is country, state, region, area, location (level 1 to 5); an acco
 - Deleting sites: only the legacy `DELETE /directory/v1/folders`, which cascades and cannot be undone. The runner never calls it; old branches are emptied and listed for you to archive or delete in Mitti.
 - Bulk user jobs: used for long lists, see "Long lists" (what is unverified is under "Not verified").
 - Role permissions (developer docs, Roles, read 2026-12-03): a role grants only these 8 permissions: `PERMISSION_TYPE_CREATE_USERS`, `MANAGE_USER_MEMBERSHIP`, `EDIT_USERS`, `VIEW_USERS`, `CHANGE_USER_STATUS`, `VIEW_DOCUMENTS`, `LINK_DOCUMENTS`, `MANAGE_DOCUMENTS`. A role is scoped to structure types, applies on the structure and everything below it, and has no list endpoint, so roles made in the web app cannot be read back. Features such as training or template creation are not role permissions: they are permission sets, which the API lists (`POST /permissions/v1/permission_sets`) and assigns but does not create.
+- Training permissions (Mitti help centre, "What are roles in Mitti?" and "From EdApp role-based access to Mitti seat types and permission sets", read 2026-12-04): the web app has the entries "Training: Access", "Training: Manage teams", "Training: Create courses (restricted)", "Training: Manage content (all)" and "Training: Administration". They are global role (permission set) entries that depend on the seat: a learner is a lite seat with "Training: Access" only. They are not among the 8 permissions the scoped-role API accepts, and their API names are not documented (see "Not verified").
 
 ## Role profiles
 
@@ -171,6 +172,8 @@ The wizard proposes up to six profiles, only when the calls, use cases, notes, j
 Names follow the language of the file and the customer's own job-title words. The role description carries the profile text so the web-app admin can build it; profiles that come with the seat set `bySeat` and never go on the manual list. Which profiles map to which permission sets is not verified against a live account.
 
 ## Not verified
+
+- API names of the Training permissions (the web-app labels are in the role permissions list above). The Periscope permission model could not be read (permission denied for this connector, 2026-12-04). Until they are known, the wizard cannot give a learner "Training: Access" through a scoped role; the learner role should come from the lite seat's permission set.
 
 - `CREATE_SITES` and `EDIT_SITES`: an earlier hand-off listed them as role permissions; the current developer docs do not. The wizard no longer sends them. Check against the API if a site-manager role is wanted.
 

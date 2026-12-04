@@ -46,6 +46,7 @@ Trigger: a comment "Mitti token check <reqId>: WHOAMI".
 
 Trigger: a comment "Mitti sync request <reqId>: READ the existing account".
 
+0. Never `list` or `query` the `handoff` collection, and never read `handoff/secret` inline: both return the token in the chat. Read `handoff/request` by `get`, and `handoff/secret` only by `get` with `out_dir` (step 2).
 1. `get` `handoff/request` and confirm `kind` is `read` and `reqId` matches the comment. If not, stop and say so.
 2. `get` `handoff/secret` with `out_dir: <scratch>/secret` (writes `<scratch>/secret/handoff/secret.json`). Do not print it. Check that its `hint` matches the 4 characters in the comment and that `expiresAt` has not passed.
 3. Snapshot, read-only:

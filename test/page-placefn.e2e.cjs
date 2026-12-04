@@ -50,6 +50,10 @@ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'pf-')); fs.writeFileSync(path.jo
  ok(r.desc['Other roles']&&/^32 people/.test(r.desc['Other roles']),'its description comes from the file: '+r.desc['Other roles']);
  await p.evaluate(()=>{ S.step=3; render(); document.querySelector('[data-act=toggleother]').click(); }); await p.waitForTimeout(150);
  ok(await p.evaluate(()=>!S.plan.groups.some(g=>g.name==='Other roles')&&S.otherOff&&!!document.querySelector('[data-act=toggleother]')),'the button removes the group, and stays so it can be made again');
+ // 6b. a role mailbox used by one person: a check line, nothing changed
+ r=await run(['Email','First name','Last name','Site'],[['info@acme.test','A','One','Depot 1'],['b@acme.test','B','Two','Depot 1'],['hse@acme.test','C','Three','Depot 2']]);
+ ok(r.scan.includes('rolebox')&&Object.keys(r.users).length===3,'role mailboxes are listed in one File check line and every person is kept: '+JSON.stringify(r.scan));
+ ok(!(await run(['Email','First name','Last name','Site'],[['a@acme.test','A','One','Depot 1']])).scan.includes('rolebox'),'no line when there is none');
  // 7. no classic title at all: no "Other roles" (it would just be everyone)
  r=await run(H4,rows4.slice(8));
  ok(!r.groups.includes('Other roles'),'without any classic group there is no "Other roles": '+JSON.stringify(r.groups.slice(0,3)));

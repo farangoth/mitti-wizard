@@ -352,6 +352,7 @@ const SEATS={
   SUBSCRIPTION_SEAT_TYPE_COLLABORATOR:{label:'Collaborator seat',cls:'warn',note:'Collaborator seat.'}
 };
 const MAX_DEPTH=5;
+const ROLE_BOX=/^(info|admin|hse|team|office|contact|hello|reception|support|sales|enquiries|helpdesk|noreply|no-reply)@/i;
 const INTERP_RULES=' Also give one decision for each of sites, groups, roles and users, for building the Mitti account. For each: a recommendation in one or two sentences, the evidence from the sources, the questions to confirm with the customer, and your confidence. Sites: which locations, how many levels, any subsites. Groups: which functions, teams or job families become groups (never locations). Roles: which roles to create and what they can do. Users: new setup or migration, people without email, which groups, sites and roles they get. Look closely at any field about organisation structure, hierarchy, sites list, user list received, teams or previously formed orgs. Scope: talk only about the groups, sites, roles and users of this account. Do not give advice or information about anything else (billing or pricing, integrations, SSO, templates, training, rollout, risks, change management). If something else comes up, leave it out.';
 const DEC_SHAPE='{"recommendation":string,"evidence":[string],"questions":[string],"confidence":"high|medium|low"}';
 const INTERP_OLD='"interpretation":{"headline":string,"findings":[{"finding":string,"implication":string,"area":"sites|groups|roles|users|seats|migration|process"}],"approach":{"sites":string,"groups":string,"roles":string,"users":string},"risks":[string],"questionsForCustomer":[string]}';
@@ -424,6 +425,7 @@ function cleanName(raw,opts){
   return {name:s,orig,changes,ids,hints,cc,dropped};
 }
 function normKey(s){ const C=normKey.c||(normKey.c=new Map()); /* cached: it runs millions of times on a big file */ const raw=s==null?'':(typeof s==='string'?s:String(s)); let v=C.get(raw); if(v!==undefined) return v; v=raw.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/&/g,'and').replace(/[^a-z0-9]+/g,' ').trim(); if(C.size>200000) C.clear(); C.set(raw,v); return v; }
+function pathKey(p){ return p.map(normKey).join('>'); } /* a site path as one key: "A B" and "A" > "B" are different places (joining with a space made them the same key) */
 function lev(a,b){ if(a===b) return 0; const m=a.length,n=b.length; if(!m) return n; if(!n) return m; let p=Array.from({length:n+1},(_,i)=>i);
   for(let i=1;i<=m;i++){ const c=[i]; for(let j=1;j<=n;j++) c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1)); p=c; } return p[n]; }
 /* ---- Name matcher (one for sites, groups and roles) ----
@@ -1143,6 +1145,7 @@ function buildPlan(){
   if(sharedNoId.length) issues.push({id:uid(),type:'sharedemail',sev:'bad',items:sharedNoIdItems,note:sharedNoId.length+' people share an email address and have no employee ID. Mitti needs one login per person, so they are left out until you give each an ID (type it in the box below, or add it in the file).'});
   listIssue(sameId,'dupid','warn','Same employee ID, different people: ',n=>n+' employee IDs are used by people with different names. Both are kept until you check.');
   S.inactiveN=inactiveSeen.size;
+  S.roleBoxes=[...users.values()].filter(u=>!u.emailless&&!u.sharedMail&&ROLE_BOX.test(u.email)).map(u=>u.email); /* a role mailbox (info@, hse@...) used by one person only: a check line, nothing changes */
   const nl=[...users.values()].filter(u=>u.emailless).length; if(nl) issues.push({id:uid(),type:'identity',sev:'info',note:nl+' people have no email. Their employee ID is used as username.'});
   const names=new Map(); for(const u of users.values()){ const k=keyOf(u.first+' '+u.last); if(k&&names.has(k)) issues.push({id:uid(),type:'dupuser',sev:'warn',note:'Possible duplicate person: '+u.first+' '+u.last+' ('+names.get(k)+' and '+u.email+')'}); else if(k) names.set(k,u.email); }
   { const bySite=new Map(); for(const u of users.values()){ const nm=(u.first+' '+u.last).trim(); if(nm.length<5) continue; for(const sp of u.sites){ if(!bySite.has(sp)) bySite.set(sp,[]); bySite.get(sp).push([nm,u.email]); } }
@@ -1227,6 +1230,7 @@ function buildPlan(){
     for(const u of allU) for(const t of tops) if(!u.sites.some(x=>keyOf(x)===keyOf(t))) u.sites.push(t); }
   S.scan=[];
   if(S.inactiveN) S.scan.push({id:'inactive',title:'Inactive people',n:S.inactiveN,line:S.inactiveN+' people are marked inactive (left, suspended, ...) in the Status column. '+(S.keepInactive?'Resolution: they are kept as users.':'Resolution: they are left out of the plan, so no seat is used for them.'),act:'keepinactive',actLabel:S.keepInactive?'Leave them out':'Include them'});
+  if((S.roleBoxes||[]).length) S.scan.push({id:'rolebox',title:'Role mailboxes',n:S.roleBoxes.length,line:S.roleBoxes.length+' address'+(S.roleBoxes.length>1?'es look':' looks')+' like a team mailbox, not a person ('+S.roleBoxes.slice(0,3).join(', ')+(S.roleBoxes.length>3?' and '+(S.roleBoxes.length-3)+' more':'')+'). Nothing was changed: each is kept as one person. Check with the customer that a real person logs in with it.'});
   if(S.orgParent&&(S.orgParent.n||S.orgParent.off)) S.scan.push({id:'orgparent',title:'Under the main site',n:S.orgParent.n,line:'"'+S.orgParent.name+'" already holds '+S.orgParent.below+' of the account\'s sites. '+(S.orgParent.off?'You chose to keep the new top-level sites on their own.':'Resolution: the '+S.orgParent.n+' new top-level site'+(S.orgParent.n>1?'s go':' goes')+' under it, so they sit with the others.'),act:'orgparent',actLabel:S.orgParent.off?'Put them under it':'Keep them on their own'});
   if((S.parentHints||[]).length) S.scan.push({id:'parenthint',title:'Looks like an existing parent',n:S.parentHints.length,line:S.parentHints.slice(0,3).map(h=>'"'+h.site+'" looks like "'+h.parent+'", which already has '+h.kids+' site'+(h.kids>1?'s':'')+' below it').join('; ')+(S.parentHints.length>3?' and '+(S.parentHints.length-3)+' more':'')+'. If it is the same place, use the existing site: its people may need to be on the parent too. Nothing was changed.'});
   if(S.sameDropped&&S.sameDropped.length) S.scan.push({id:'samegroups',title:'Groups that repeat a site',n:S.sameDropped.length,line:S.sameDropped.length+' group'+(S.sameDropped.length>1?'s have':' has')+' the name of a site and only people who are already on that site ('+S.sameDropped.slice(0,3).join(', ')+(S.sameDropped.length>3?' and '+(S.sameDropped.length-3)+' more':'')+'). Resolution: no group is made for '+(S.sameDropped.length>1?'them':'it')+'; the site already says where they work.',act:'keepsamegroups',actLabel:'Make them groups anyway'});
@@ -1310,7 +1314,7 @@ async function parseExports(files){
         const lv=cols.filter(c=>!/(^| )(members?|email|id|time ?zone|description|created|modified|fields?)( |$)/.test(c.n));
         for(const r of sh.rows){
           const path=lv.map(c=>String(r[c.i]||'').trim()).filter(Boolean); if(!path.length) continue;
-          for(let k=1;k<=path.length;k++){ const pp=path.slice(0,k); const key=normKey(pp.join(' > ')); if(siteKeys.has(key)) continue; siteKeys.add(key); out.sites.push({id:null,name:pp[k-1],path:pp,parentId:null}); }
+          for(let k=1;k<=path.length;k++){ const pp=path.slice(0,k); const key=pathKey(pp); if(siteKeys.has(key)) continue; siteKeys.add(key); out.sites.push({id:null,name:pp[k-1],path:pp,parentId:null}); }
         }
       }
     }
@@ -1372,7 +1376,7 @@ async function verifyExports(files){
       const mg=u.groups.filter(g=>!e.groups.some(x=>normKey(x)===normKey(g))), ms=u.sites.map(leafName).filter(s=>!e.sites.some(x=>normKey(leafName(x.replace(/ › /g,' > ')))===normKey(s)));
       if(mg.length) v.groupDiff.push(u.email+': missing groups '+mg.join(', ')); if(ms.length) v.siteDiff.push(u.email+': missing sites '+ms.join(', ')); }
   }
-  if(ex.sites.length){ const keys=new Set(ex.sites.map(s=>normKey(s.path.join(' > ')))); for(const f of flatSites()) if(!keys.has(normKey(f.key))) v.missingSites.push(f.key); }
+  if(ex.sites.length){ const keys=new Set(ex.sites.map(s=>pathKey(s.path))); for(const f of flatSites()) if(!keys.has(pathKey(f.path))) v.missingSites.push(f.key); }
   S.verify=v; render();
 }
 function csvBlock(){
@@ -1391,11 +1395,11 @@ function exportCard(){
    Upload plan (shared by UI upload and Node script)
    ======================================================================== */
 function uploadPlan(){
-  const sites=[]; const keyOfPath=(p)=>'s:'+normKey(p.join(' > '));
+  const sites=[]; const keyOfPath=(p)=>'s:'+pathKey(p);
   const lm=siteLevelMap(); for(const f of flatSites()){ const lvl=lm.get(normKey(f.key)); sites.push({metaLabel:lvl?LADDER[lvl-1]:'',key:keyOfPath(f.path),name:f.n.name,description:f.n.description||'',parentKey:f.path.length>1?keyOfPath(f.path.slice(0,-1)):'',existingId:f.n.existingId||''}); }
   const groups=S.plan.groups.map(g=>({key:'g:'+normKey(g.name),name:g.name,description:g.description,existingId:g.existingId||''}));
   const users=S.plan.users.map(u=>{
-    const siteKeys=u.sites.map(s=>'s:'+normKey(s));
+    const siteKeys=u.sites.map(s=>'s:'+pathKey(s.split(' > ')));
     const roles=u.roles.map(rn=>{ const r=S.plan.roles.find(x=>normKey(x.name)===normKey(rn)); return {role:rn,roleId:(r&&S.roleIds[r.id])||'',siteKeys}; });
     return {email:u.email,first:u.first,last:u.last,seat:u.seat,permissionSetId:(u.emailless?S.psEmailless:S.psBySeat[u.seat])||'',timezone:u.timezone||'',emailless:!!u.emailless,existing:!!u.existing,accountUsername:u.exUsername||'',siteKeys,groupKeys:u.groups.map(g=>'g:'+normKey(g)),roles};
   });
