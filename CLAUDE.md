@@ -4,7 +4,7 @@ Guide for Claude working in this repository. Read `README.md` first for what the
 
 ## Project
 
-Mitti onboarding wizard (`docs/mitti-onboarding-wizard.html`, one HTML file, published as a Claude artifact), plan runner (`runner.mjs`) and bridge (`bridge.mjs`). Users, sites, groups and roles only: no other advice in any wizard text or prompt. One narrow exception: the customer demo may show one example of why the site and group structure matters (who sees or is assigned what), taken from a call or the pilot, or built from the plan. It explains the structure; it gives no other advice.
+Mitti onboarding wizard (`docs/mitti-onboarding-wizard.html`, one HTML file, published as a Claude artifact), plan runner (`runner.mjs`) and bridge (`bridge.mjs`). Users, sites, groups and roles only: no other advice in any wizard text or prompt. One narrow exception: the customer demo may show examples of why the site and group structure matters (who sees or is assigned what): one short story per feature the customer uses (templates, actions, issues, training), each with a copy of the matching web-app screen, taken from a call or the pilot, or built from the plan. The user picks which stories to show. They explain the structure; they give no other advice.
 
 ## Principle: simplify the work
 

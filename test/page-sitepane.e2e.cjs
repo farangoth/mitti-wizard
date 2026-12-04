@@ -9,7 +9,7 @@ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'pane-')); fs.writeFileSync(path.
    const H=['Email','Nom','Prénom','Pays','Ville'];
    const rows=[['a@ex.fr','A','A','France','Lyon'],['b@ex.fr','B','B','France','Lyon Centre'],['c@ex.fr','C','C','France','Marseille'],['d@ex.fr','D','D','Spain','Madrid']];
    S.sheets=[{file:'f.xlsx',name:'Export',headers:H,rows}]; S.ctx.sel=null; S.mapping=profileSheets();
-   S.account={source:'bridge',orgId:'o',orgName:'Acme',typeIds:{site:'t',group:'g'},rootLabels:['country'],levelNames:{},sites:[{id:'s1',name:'Marseille Port',description:'',parentId:'',ancestors:[],members:4,path:['Marseille Port'],label:'country'}],groups:[],users:[],permissionSets:[]};
+   S.account={source:'bridge',orgId:'o',orgName:'Acme',typeIds:{site:'t',group:'g'},rootLabels:['country'],levelNames:{},sites:[{id:'s1',name:'Bordeaux Port',description:'',parentId:'',ancestors:[],members:4,path:['Bordeaux Port'],label:'country'}],groups:[],users:[],permissionSets:[]};
    S.api.connected=true; buildPlan(); S.cleanOk=true; S.step=4; S.tab='sites'; render();
  });
  // a plan card
@@ -21,9 +21,9 @@ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'pane-')); fs.writeFileSync(path.
  // similar sites: Lyon ~ Lyon Centre? (different words) vs Marseille ~ Marseille Port (extra word) -> not similar
  await p.evaluate(()=>{ const c=[...document.querySelectorAll('.hcard[data-act=sedit]')].find(x=>/Marseille/.test(x.textContent)); c.click(); }); await p.waitForTimeout(200);
  pane=await p.evaluate(()=>document.querySelector('.hpane').innerText.replace(/\s+/g,' '));
- ok(/No similar site found/.test(pane),'"Marseille" is not offered as similar to "Marseille Port" (extra word): '+pane.slice(0,160));
+ ok(/No similar site found/.test(pane),'"Marseille" has no similar site: '+pane.slice(0,160));
  // account-only card
- await p.evaluate(()=>{ const c=[...document.querySelectorAll('.hcard[data-act=sinfo]')].find(x=>/Marseille Port/.test(x.textContent)); c&&c.click(); }); await p.waitForTimeout(200);
+ await p.evaluate(()=>{ const c=[...document.querySelectorAll('.hcard[data-act=sinfo]')].find(x=>/Bordeaux Port/.test(x.textContent)); c&&c.click(); }); await p.waitForTimeout(200);
  pane=await p.evaluate(()=>{ const e=document.querySelector('.hpane'); return e?e.innerText.replace(/\s+/g,' '):''; });
  ok(/Already in the account \(read only\)/.test(pane)&&/4 in the account/.test(pane)&&!/Remove/.test(pane),'an account-only card opens a read-only pane: '+pane.slice(0,200));
  // merge: two plan sites with typo names

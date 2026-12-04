@@ -471,6 +471,99 @@ test('removeold: --confirm removes the unrelated old membership only (a parent o
   assert.equal(r.report.removed, 1); await m.close();
 });
 
+test('removeold: a person whose new write failed keeps the old site (nobody ends with no access)', async () => {
+  const m = await fresh({ jobExecFail: (u) => u === 'bad@example.com' });
+  const A = m.seed('site', 'Old Site', '', 'country'), B = m.seed('site', 'New Site', '', 'country');
+  const good = m.seedUser('good@example.com', { sites: [A.id] }), bad = m.seedUser('bad@example.com', { sites: [A.id] });
+  const user = (username) => ({ username, first: 'X', last: 'Y', seat: 'SUBSCRIPTION_SEAT_TYPE_COLLABORATOR', groups: [], sites: ['New Site'] });
+  const plan = basePlan({ sites: [{ path: ['New Site'] }, { path: ['Old Site'] }], groups: [], users: [user('good@example.com'), user('bad@example.com')] });
+  const r = await run(m, plan, ['--stages', 'users,removeold', '--bulk-threshold', '0', '--confirm']);
+  assert.ok(!good.sites.includes(A.id) && good.sites.includes(B.id), 'the person who was written loses the old site and gets the new one');
+  assert.ok(bad.sites.includes(A.id), 'the person whose write failed keeps the old site');
+  assert.equal(r.report.removed, 1); assert.match(r.out, /old memberships kept for 1/); await m.close();
+});
+
+test('D2: a response with fewer results than users sent is never a silent success (the missing user is not marked done)', async () => {
+  const m = await fresh({ dropLastResult: true });
+  const dir = mkdtempSync(join(tmpdir(), 'runner-'));
+  const r = await run(m, basePlan(), ['--confirm'], dir);
+  assert.equal(r.code, 1, r.out + r.err);
+  const state = JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8'));
+  assert.ok(state.usersDone['ann@example.com'], 'the user with a result is done');
+  assert.ok(!state.usersDone['bob@example.com'], 'the user with no result is not done, so a rerun retries them');
+  assert.ok(r.report.errors.some((e) => /no result returned/.test(e.message) && /bob@example.com/.test(e.where)));
+  assert.equal(r.report.created.users + r.report.updated.users, 1);
+  await m.close();
+});
+
+test('D5: an existing user is addressed by the account\'s own username, not the plan\'s email', async () => {
+  const m = await fresh();
+  const east = m.seed('site', 'Depot 10', '', 'country');
+  const person = m.seedUser('jsmith', { email: 'j.smith@acme.example', first: 'J', last: 'Smith' });
+  const plan = basePlan({ sites: [{ path: ['Depot 10'] }], groups: [], users: [{ username: 'j.smith@acme.example', first: 'J', last: 'Smith', seat: 'SUBSCRIPTION_SEAT_TYPE_COLLABORATOR', groups: [], sites: ['Depot 10'], roles: [] }] });
+  const r = await run(m, plan, ['--confirm']);
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.equal(m.db.users.length, 1, 'no duplicate user was created');
+  assert.ok(person.sites.includes(east.id), 'the existing user got the site');
+  await m.close();
+});
+
+test('a role that comes with the seat (bySeat) needs no manual assignment', async () => {
+  const m = await fresh();
+  const plan = basePlan();
+  plan.roles = [{ name: 'Standard', description: 'x', permissions: [], roleId: '', kind: 'standard', bySeat: true }, { name: 'Function leads', description: 'y', permissions: [], roleId: '', kind: 'lead', bySeat: false }];
+  plan.users[0].roles = ['Standard', 'Function leads'];
+  const dir = mkdtempSync(join(tmpdir(), 'runner-'));
+  const r = await run(m, plan, ['--confirm'], dir);
+  assert.equal(r.code, 0, r.out + r.err);
+  const csv = readFileSync(join(dir, 'manual.csv'), 'utf8');
+  assert.match(csv, /Function leads,ann@example.com/);
+  assert.doesNotMatch(csv, /Standard,ann@example.com/);
+  await m.close();
+});
+
+test('P6: a manual-list cell that starts with = + - @ cannot run as a formula', async () => {
+  const m = await fresh();
+  const plan = basePlan(); plan.roles = [{ name: '=SUM(1+1)', description: 'y', permissions: [], roleId: '' }]; plan.users[0].roles = ['=SUM(1+1)'];
+  const dir = mkdtempSync(join(tmpdir(), 'runner-'));
+  const r = await run(m, plan, ['--confirm'], dir);
+  assert.equal(r.code, 0, r.out + r.err);
+  const csvText = readFileSync(join(dir, 'manual.csv'), 'utf8');
+  assert.ok(!/^=/m.test(csvText) && /^'=SUM\(1\+1\),ann@example.com/m.test(csvText), csvText);
+  await m.close();
+});
+
+test('S4: a roleId with characters an ID never has (it goes into a URL) stops the plan', async () => {
+  const m = await fresh();
+  const plan = basePlan(); plan.roles = [{ name: 'Auditor', description: 'y', permissions: [], roleId: '../users/x?y' }]; plan.users[0].roles = ['Auditor'];
+  const r = await run(m, plan, ['--confirm']);
+  assert.equal(r.code, 2, r.out + r.err); assert.match(r.out + r.err, /roleId with characters an ID never has/); assert.equal(m.db.log.length, 0); await m.close();
+});
+
+test('D6: the same site listed twice for one person is sent once', async () => {
+  const m = await fresh();
+  const plan = basePlan({ sites: [{ path: ['Depot 10'] }], groups: [], users: [{ username: 'dup@example.com', first: 'D', last: 'U', seat: 'SUBSCRIPTION_SEAT_TYPE_COLLABORATOR', groups: [], sites: ['Depot 10', 'Depot 10'], roles: [] }] });
+  const r = await run(m, plan, ['--confirm']);
+  assert.equal(r.code, 0, r.out + r.err);
+  const call = m.db.hits.find((h) => /users\/upsert$/.test(h.path) && !h.body.validate_only);
+  assert.equal(call.body.users[0].user.sites.add.length, 1); await m.close();
+});
+
+test('D7: a person who is inactive in the account is named in the dry run', async () => {
+  const m = await fresh();
+  m.seedUser('gone@example.com', { status: 'USER_ACTIVE_STATUS_INACTIVE' });
+  const plan = basePlan({ sites: [{ path: ['Depot 10'] }], groups: [], users: [{ username: 'gone@example.com', first: 'G', last: 'O', seat: 'SUBSCRIPTION_SEAT_TYPE_COLLABORATOR', groups: [], sites: ['Depot 10'], roles: [] }] });
+  const r = await run(m, plan);
+  assert.match(r.out, /gone@example.com" is inactive in the account/); assert.equal(m.db.log.length, 0); await m.close();
+});
+
+test('D9: a run that dies (network) still writes a partial report with the reason', async () => {
+  const m = await fresh(); await m.close(); // nothing is listening any more
+  const r = await run(m, basePlan(), ['--confirm']);
+  assert.equal(r.code, 1); assert.ok(r.report, 'a report exists'); assert.ok(r.report.errors.some((e) => e.where === 'run'));
+  assert.ok(!JSON.stringify(r.report).includes(TOKEN));
+});
+
 test('--whoami reads only the organisation name, writes nothing, and never prints the token', async () => {
   const m = await fresh();
   const dir = mkdtempSync(join(tmpdir(), 'who-'));

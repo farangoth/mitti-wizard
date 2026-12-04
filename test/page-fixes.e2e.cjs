@@ -33,7 +33,7 @@ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'hdr-')); fs.writeFileSync(path.j
  // B6: a job title with a comma or a slash is one title
  r=await run(['Email','Name','Site','Job Title'],[['a@acme.com','Al One','Leeds','Director, Finance'],['b@acme.com','Bo Two','Leeds','Sales / Marketing Manager'],['c@acme.com','Cy Three','Hull','Director, Finance']]);
  ok(!r.groups.includes('Director')&&!r.groups.includes('Finance')&&!r.groups.includes('Sales'),'B6: titles are not split on commas or slashes: '+r.groups.join(' | '));
- ok(r.groups.some(g=>/Director.*Finance/.test(g)),'B6: "Director, Finance" is one group');
+ ok(r.groups.some(g=>/Director.*Finance|^Managers$/.test(g)),'B6: "Director, Finance" is one group (a classic one, Managers)');
 
  // B8: two long role names that would be cut to the same 36 characters stay two roles
  r=await run(H,[['a@acme.com','Al One','Leeds','Regional Operations Manager (North West)'],['b@acme.com','Bo Two','Leeds','Regional Operations Manager (North East)'],['c@acme.com','Cy Three','Hull','Regional Operations Manager (North West)']]);

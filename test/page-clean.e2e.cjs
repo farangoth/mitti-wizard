@@ -15,6 +15,8 @@ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'clean-')); fs.writeFileSync(path
  ok(r.users.some(u=>u.email==='y@gmial.com')&&r.notes.some(n=>/^email\|warn\|.*y@gmial\.com \(did you mean @gmail\.com/.test(n)),'a free-provider typo is proposed and not changed');
  ok(r.notes.some(n=>/^email\|info\|1 email had a typo in the company domain.*x@acme\.cmo -> x@acme\.com/.test(n)),'the correction is listed');
  ok(r.users.some(u=>u.email==='ez'&&u.emailless)&&r.notes.some(n=>/^email\|warn\|1 email is not valid \(not\)\. 1 got a username login from the employee ID\./.test(n)),'an invalid email with an employee ID becomes a username login and the page says so: '+r.notes.filter(n=>/not valid/.test(n)).join(' / '));
+ { const ap=await p.evaluate(()=>{ const iss=S.issues.find(i=>i.mailfix&&i.mailfix.length); if(!iss) return {none:true}; const d=document.createElement('div'); d.innerHTML=flagCards([iss]); const btn=d.querySelector('[data-act=applymail]'); S.emailFix=Object.assign({},S.emailFix||{}); for(const f of iss.mailfix) S.emailFix[f.from]=f.to; buildPlan(); return {btn:!!btn,users:S.plan.users.map(u=>u.email),stillFlagged:S.issues.some(i=>i.mailfix&&i.mailfix.length)}; });
+   ok(ap.btn&&ap.users.includes('y@gmail.com')&&!ap.users.includes('y@gmial.com')&&!ap.stillFlagged,'the optional button applies the suggested domain and the flag goes away: '+JSON.stringify(ap)); }
  // seat words are not groups; they become a hint
  r=await run(['Email','First name','Last name','Job title'],[['a@x.com','A','One','Basic'],['b@x.com','B','Two','Full'],['c@x.com','C','Three','Cook'],['d@x.com','D','Four','Cook']]);
  ok(JSON.stringify(r.groups)==='["Cook"]','Basic and Full are not groups: '+JSON.stringify(r.groups));
@@ -28,7 +30,7 @@ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'clean-')); fs.writeFileSync(path
  r=await run(['Email','First name','Last name','Employee ID','Site'],[['team@x.com','Ann','Lee','E1','Leeds'],['team@x.com','Bob','Ray','E2','Leeds'],['solo@x.com','Cy','Day','E3','Leeds']]);
  ok(r.users.length===3&&!r.users.some(u=>u.email==='team@x.com')&&r.users.filter(u=>u.emailless&&['e1','e2'].includes(u.email)).length===2,'nobody keeps the shared email: both log in with their employee ID: '+JSON.stringify(r.users.map(u=>u.email)));
  ok(await p.evaluate(()=>S.plan.users.filter(u=>u.sharedMail==='team@x.com').length===2&&fieldList().some(f=>f.name==='Shared mailbox'&&f.place==='user'&&f.values.e1==='team@x.com'&&f.values.e2==='team@x.com')),'the shared mailbox is kept as the user field "Shared mailbox"');
- ok(r.notes.some(n=>/^sharedemail\|warn\|One mailbox for several people: Ann Lee \(e1\) shares team@x\.com/.test(n)),'the page lists the shared mailbox: '+r.notes.filter(n=>/sharedemail/.test(n)).join(' / '));
+ ok(r.notes.some(n=>/^sharedemail\|warn\|Same email, several people: Ann Lee \(e1\) shares team@x\.com/.test(n)),'the page lists the shared mailbox: '+r.notes.filter(n=>/sharedemail/.test(n)).join(' / '));
  // same employee ID, different people; near-duplicate names on one site
  r=await run(['Email','First name','Last name','Employee ID','Site'],[['a@x.com','Marie','Dupont','E1','Leeds'],['b@x.com','Pierre','Martin','E1','Hull'],['c@x.com','Marie','Dupond','E9','Leeds'],['d@x.com','Zed','Quill','E8','Leeds']]);
  ok(r.notes.some(n=>/^dupid\|warn\|Same employee ID, different people: e1: Marie Dupont and Pierre Martin/.test(n)),'same ID, different people is flagged: '+r.notes.filter(n=>/dupid/.test(n)).join(' / '));

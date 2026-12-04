@@ -40,6 +40,8 @@ const STUB=`(()=>{ window.__mcp=[]; window.__prompts=[];
  ok(chk.some(([c,m])=>c==='warn'&&/disagree with the file/.test(m))&&!chk.some(([c,m])=>c==='bad'&&/disagree|existing structure/i.test(m)),'a disagreement is a warning in Review, never a block');
  ok(await p.evaluate(()=>JSON.parse(planJson('')).ledger.migration==='add'),'the plan says add only by default');
  await p.selectOption('#migdec','restructure'); ok(await p.evaluate(()=>JSON.parse(planJson('')).ledger.migration==='restructure'),'choosing restructure is saved in the plan');
+ { const note=await p.evaluate(async()=>{ const old=MCP; MCP={callTool:async()=>{ throw new Error('tool not declared: read_document'); }}; S.ctx.status=[]; S.ctx.raw={'Gong calls':'https://app.gong.io/call?id=111 https://app.gong.io/call?id=222'}; try{ await buildLedger(); }catch(e){} MCP=old; const st=(S.ctx.status||[]).find(x=>x.name==='Call transcripts'); return st&&st.note; });
+   ok(/0 of 2 read in full \(first error: tool not declared: read_document\)/.test(note||''),'when no transcript can be read the note says why: '+note); }
  ok(errs.length===0,'no page errors'+(errs.length?': '+errs[0]:''));
  console.log(fails?('\n'+fails+' FAILED'):'\nALL PASSED'); await b.close(); process.exit(fails?1:0);
 })();

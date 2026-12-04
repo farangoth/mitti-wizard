@@ -69,7 +69,7 @@ const STUB=`(()=>{ const store=new Map(window.__seed||[]); const subs=new Map();
  ok(cm.length===2&&/DRY RUN/.test(cm[1])&&!cm.join('\n').includes(TOKEN),'dry-run request sent, still no token in any comment');
  ok(st['handoff/secret']&&st['handoff/secret'].token===TOKEN,'token saved again for the check');
  // --- Claude writes the dry-run result
- await p.evaluate(([sha,r])=>window.__put('handoff/plan-result',{reqId:r,resultId:'R1abc',planSha:sha,at:'2026-11-30T21:05:00Z',ok:true,problems:[],warnings:['note one'],errors:[],counts:{sites:{plan:2,exists:0,create:2},groups:{plan:1,exists:0,create:1},users:{plan:1,exists:0,create:1}},fullSeatNew:0,extraSeats:2,seatFlags:2,host:'https://api.mitti.com',org:'org-1',stages:['sites','groups','users','roles'],emailSends:false}),[meta.sha256,meta.reqId]);
+ await p.evaluate(([sha,r])=>window.__put('handoff/plan-result',{reqId:r,resultId:'R1abc',planSha:sha,at:new Date().toISOString(),ok:true,problems:[],warnings:['note one'],errors:[],counts:{sites:{plan:2,exists:0,create:2},groups:{plan:1,exists:0,create:1},users:{plan:1,exists:0,create:1}},fullSeatNew:0,extraSeats:2,seatFlags:2,host:'https://api.mitti.com',org:'org-1',stages:['sites','groups','users','roles'],emailSends:false}),[meta.sha256,meta.reqId]);
  await p.waitForTimeout(500); t=await p.evaluate(()=>document.body.innerText);
  ok(/2\s*sites to create/.test(t)&&/2\s*extra paid seats/.test(t),'dry-run result shown with counts and extra paid seats');
  const btn=await p.evaluate(()=>{const e=document.querySelector('[data-act=approve]');return e?{dis:e.disabled,txt:e.textContent}:null;});
@@ -81,7 +81,8 @@ const STUB=`(()=>{ const store=new Map(window.__seed||[]); const subs=new Map();
  ok(/APPROVED/.test(cm[2])&&/check-approval/.test(cm[2])&&!cm.join('\n').includes(TOKEN),'apply request sent; no token in comments');
  // --- the real bridge gate accepts exactly this
  const tmp=fs.mkdtempSync(path.join(require('os').tmpdir(),'e2e-')); const w=(n,o)=>{fs.writeFileSync(path.join(tmp,n),JSON.stringify(o));return path.join(tmp,n);};
- const gate=(ap)=>cp.spawnSync('node',[path.resolve('bridge.mjs'),'check-approval','--approve',w('a.json',ap),'--result',w('r.json',st['handoff/plan-result']),'--plan-meta',w('m.json',st['handoff/plan-meta'])],{encoding:'utf8'});
+ const wp=(n,s)=>{ const f=path.join(tmp,n); fs.writeFileSync(f,Object.keys(s).filter(k=>/^handoff\/plan-\d+$/.test(k)).sort().map(k=>s[k].text).join('')); return f; }; // the exact plan text the page saved
+ const gate=(ap)=>cp.spawnSync('node',[path.resolve('bridge.mjs'),'check-approval','--approve',w('a.json',ap),'--result',w('r.json',st['handoff/plan-result']),'--plan-meta',w('m.json',st['handoff/plan-meta']),'--plan',wp('p.json',st)],{encoding:'utf8'});
  const g=gate(st['handoff/approve']); ok(g.status===0&&/ACK_SEATS=2/.test(g.stdout),'bridge.mjs check-approval accepts the page\'s approval: '+(g.stdout||g.stderr).trim());
  ok(gate({...st['handoff/approve'],ackSeats:0}).status===3,'... and rejects an approval with different seats');
  // --- apply result
@@ -135,14 +136,14 @@ const STUB=`(()=>{ const store=new Map(window.__seed||[]); const subs=new Map();
  await bypass(); await p.fill('#htok',TOKEN); await p.click('[data-act=checkplan]'); await p.waitForTimeout(700);
  st=await store(); cm=await p.evaluate(()=>window.__comments); const meta2=st['handoff/plan-meta'];
  ok(meta2.stages==='sites,groups'&&/sites and groups only/.test(cm[cm.length-1])&&/--stages sites,groups/.test(cm[cm.length-1]),'plan-meta and the comment carry the scope (sites,groups)');
- await p.evaluate(([sha,r])=>window.__put('handoff/plan-result',{reqId:r,resultId:'R2xyz',planSha:sha,at:'2026-12-01T09:00:00Z',ok:true,problems:[],warnings:[],errors:[],counts:{sites:{plan:2,exists:0,create:2},groups:{plan:1,exists:0,create:1},users:{plan:2,exists:0,create:2}},fullSeatNew:0,extraSeats:0,seatFlags:0,host:'https://api.mitti.com',org:'org-1',stages:['sites','groups']}),[meta2.sha256,meta2.reqId]);
+ await p.evaluate(([sha,r])=>window.__put('handoff/plan-result',{reqId:r,resultId:'R2xyz',planSha:sha,at:new Date().toISOString(),ok:true,problems:[],warnings:[],errors:[],counts:{sites:{plan:2,exists:0,create:2},groups:{plan:1,exists:0,create:1},users:{plan:2,exists:0,create:2}},fullSeatNew:0,extraSeats:0,seatFlags:0,host:'https://api.mitti.com',org:'org-1',stages:['sites','groups']}),[meta2.sha256,meta2.reqId]);
  await p.waitForTimeout(400); t=await p.evaluate(()=>document.body.innerText);
  ok(/users: not in this run/.test(t)&&/2\s*sites to create/.test(t),'the result shows that users are not in this run');
  ok(await p.evaluate(()=>{const e=document.querySelector('[data-act=approve]');return e&&!e.disabled&&/^Apply to Mitti$/.test(e.textContent.trim());}),'Apply is enabled with no seat wording (zero seats)');
  await p.click('[data-act=approve]'); await p.waitForTimeout(500); st=await store();
  ok(st['handoff/approve'].stages==='sites,groups'&&st['handoff/approve'].ackSeats===0,'approval records the scope and zero seats');
  const w2=(n,o)=>{fs.writeFileSync(path.join(tmp,n),JSON.stringify(o));return path.join(tmp,n);};
- const gate2=(ap)=>cp.spawnSync('node',[path.resolve('bridge.mjs'),'check-approval','--approve',w2('a2.json',ap),'--result',w2('r2.json',st['handoff/plan-result']),'--plan-meta',w2('m2.json',st['handoff/plan-meta'])],{encoding:'utf8'});
+ const gate2=(ap)=>cp.spawnSync('node',[path.resolve('bridge.mjs'),'check-approval','--approve',w2('a2.json',ap),'--result',w2('r2.json',st['handoff/plan-result']),'--plan-meta',w2('m2.json',st['handoff/plan-meta']),'--plan',wp('p2.json',st)],{encoding:'utf8'});
  ok(gate2(st['handoff/approve']).status===0,'bridge check-approval accepts the sites-and-groups-only approval');
  ok(gate2({...st['handoff/approve'],stages:'sites,groups,users,roles'}).status===3,'... and rejects an approval that widens the scope to users');
  await p.evaluate(()=>{ HAND.approve=null; render(); }); await p.click('#structonly'); await p.waitForTimeout(300);
