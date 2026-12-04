@@ -23,7 +23,6 @@ Ordered by area. "Needs OK" means it changes what you see or click, so it waits 
 
 | Date | Trigger | What the user had to do | Proposed fix | Needs OK |
 |---|---|---|---|---|
-| 2026-12-04 | Clément, screenshot of the site tree | Several short siblings under one parent each got a same-name child to reach level 5 | One mid parent named like the parent, siblings moved under it, people's paths follow. Built, tested (Test page) | Done |
 | 2026-12-04 | Clément | Groups that repeat a site (name of a site, members already on it) were still made | Left out by default with one optional "Make them groups anyway" button. Built, tested. Open: groups that combine a place and a function ("NSW Warehouse") need example names to split safely | Partly |
 
 ### Runner, bulk jobs and the page database
@@ -44,6 +43,7 @@ All findings from this review are fixed (see Done); the table stays for the next
 
 | Date | Trigger | Problem | Result |
 |---|---|---|---|
+| 2026-12-04 | Clément, screenshot of the site tree | Several short siblings under one parent each got a same-name child to reach level 5 | One mid parent named like the parent, siblings moved under it, people's paths follow. Built, tested (Test page) | Done |
 | 2026-12-03 | Real customer files: departments under one site only | (see Done) | DONE 2026-12-04 (approved: "all"): a file-check line offers each department as a sub-site when 80% or more of at least 3 departments sit under one site, over at least 2 sites. Off by default, the group is kept. Test: `page-batch4.e2e.cjs` | |
 | 2026-12-03 | Real customer files: personal emails | (see Done) | DONE 2026-12-04 (approved: "all"): a file-check line with the count when 25% or more (and at least 2) are on a personal mail service. Nothing in the plan changes. Test: `page-batch4.e2e.cjs` | |
 | 2026-12-02 | Code review B4: Write without a fresh dry run | (see Done) | DONE 2026-12-04 (approved: "all"): Write stays off until the validation (step 1) has run clean for the plan on screen; a plan change turns it off again. Costs one click on the in-page route. Test: `page-batch4.e2e.cjs` | |
