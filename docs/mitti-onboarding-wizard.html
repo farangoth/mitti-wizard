@@ -391,7 +391,7 @@ function titleCase(s,keepShort){
     if(i>0&&SMALL.has(w)) return w;
     if(keepShort&&w.length<=3&&!SMALL.has(w)) return w.toUpperCase();
     return w.charAt(0).toUpperCase()+w.slice(1);
-  }).join('');
+  }).join('').replace(/([\[({])([a-z\u00e0-\u00ff])/g,(m,a,b)=>a+b.toUpperCase()); /* the word after a bracket starts a word too */
 }
 function isIdLike(p){
   p=String(p).trim(); if(/^(location|loc|site|store|id|ref|code)[_\s-]*[0-9a-f]{6,}$/i.test(p)) return true;
@@ -513,13 +513,21 @@ function confusable(a,b){ const x=normKey(a).split(' '),y=normKey(b).split(' ');
 function detectGroupPattern(names){ // a repeated part of the names (REGION[TEAM] -> TEAM) that cuts the number of groups
   const n=names.length, cands=[];
   const mk=(kind,fn)=>{ const map={}; let hit=0; const parts=new Set(); for(const nm of names){ const p=fn(nm); if(p&&p!==nm){ map[nm]=p; hit++; parts.add(normKey(p)); } else parts.add(normKey(nm)); } if(hit>=n*0.7&&parts.size<n*0.8&&parts.size>=2) cands.push({kind,map,after:parts.size,example:Object.keys(map)[0]+' → '+map[Object.keys(map)[0]]}); };
-  const br=/^(.+?)\s*[\[(]\s*(.+?)\s*[\])]\s*$/;
+  const br=/^(.+?)\s*[\[({]\s*(.+?)\s*[\])}]\s*$/;
   mk('the part in brackets',nm=>{ const m=nm.match(br); return m?m[2].trim():''; });
   mk('the part before the brackets',nm=>{ const m=nm.match(br); return m?m[1].trim():''; });
   for(const sep of [' - ',' – ',' / ','/',' | ','|','_',': ',' > ']){ mk('the part after "'+sep.trim()+'"',nm=>{ const i=nm.lastIndexOf(sep); return i>0?nm.slice(i+sep.length).trim():''; }); mk('the part before "'+sep.trim()+'"',nm=>{ const i=nm.indexOf(sep); return i>0?nm.slice(0,i).trim():''; }); }
   if(!cands.length) return null;
   const br1=cands.find(c=>c.kind==='the part in brackets'&&c.after<=GROUP_MAX); if(br1) return br1;
   const ok=cands.filter(c=>c.after<=GROUP_MAX).sort((a,b)=>b.after-a.after); return ok[0]||cands.sort((a,b)=>a.after-b.after)[0];
+}
+/* PLACE[FUNCTION] group values (EUROPE[CTECH OPS], LATAM[Field ops]): the place repeats, so it is a site and the function is the group. Only [ ] and { } (a "(" is often just a detail). Never needs the 30-group limit. */
+function detectPlaceFunction(names){
+  const re=/^(.{1,30}?)\s*[\[{]\s*(.+?)\s*[\]}]\s*$/; const fn={},place={},cnt=new Map(),spell=new Map(); let hit=0;
+  for(const nm of names){ const m=nm.match(re); if(!m) continue; const p=m[1].trim(),f=m[2].trim(); if(!p||!f||p.split(/\s+/).length>3||normKey(p)===normKey(f)) continue; const k=normKey(p); if(!spell.has(k)) spell.set(k,p); fn[nm]=f; place[nm]=k; hit++; cnt.set(k,(cnt.get(k)||0)+1); }
+  if(hit<2||hit<names.length*0.7||![...cnt.values()].some(c=>c>=2)) return null;
+  for(const nm of Object.keys(place)) place[nm]=spell.get(place[nm]);
+  const ex=Object.keys(fn)[0]; return {fn,place,n:hit,places:[...spell.values()],example:ex+' → site '+place[ex]+', group '+fn[ex]};
 }
 /* Generic words at the end of a site name ("Leeds Office" = "Leeds"). Only offered as a proposal (similarity 0.8), never merged alone.
    Both names stripped to the same base ("Leeds Depot" / "Leeds Office") is NOT a match: they can be two buildings. */
@@ -1020,9 +1028,11 @@ function buildPlan(){
       }
     }
   }
-  let gred=null; S.groupRule=null;
-  { const gv=Object.keys(vals.group['*']||{}); const names=[...new Set(gv.map(v=>((canon.group['*']||{})[v])||v))];
-    if(names.length>GROUP_MAX){ const r=detectGroupPattern(names); if(r){ if(S.groupRuleOff) S.groupRule={off:true,before:names.length,after:r.after,kind:r.kind,example:r.example}; else { gred=r.map; S.groupRule={kind:r.kind,before:names.length,after:r.after,example:r.example}; } } } }
+  let gred=null,gplace=null,placeN=0; S.groupRule=null; S.placeRule=null;
+  { const gv=Object.keys(vals.group['*']||{}); const names=[...new Set(gv.map(v=>((canon.group['*']||{})[v])||v))]; let nm2=names;
+    const pf=names.length<=GROUP_MAX?detectPlaceFunction(names):null; /* above the limit the "many groups" rule below keeps its job */
+    if(pf){ S.placeRule={off:!!S.placeRuleOff,n:pf.n,places:pf.places,example:pf.example,moved:0}; if(!S.placeRuleOff){ gred={...pf.fn}; gplace=pf.place; nm2=[...new Set(names.map(n=>pf.fn[n]||n))]; } }
+    if(nm2.length>GROUP_MAX){ const r=detectGroupPattern(nm2); if(r){ if(S.groupRuleOff) S.groupRule={off:true,before:nm2.length,after:r.after,kind:r.kind,example:r.example}; else { const g2={}; for(const n of names){ const a=(gred&&gred[n])||n; const b=r.map[a]||a; if(b!==n) g2[n]=b; } gred=g2; S.groupRule={kind:r.kind,before:nm2.length,after:r.after,example:r.example}; } } } }
   const cv=(dim,key,v)=>{ const m=canon[dim][dim==='site'?key:'*']; const base=(m&&m[v])||v; const vm=(S.mapping.valueMaps||{})[dim+'s']; const b2=(vm&&vm[base])||base; const b3=(dim==='group'&&gred&&gred[b2])||b2; return (extra[dim]&&extra[dim][b3])||b3; };
   /* group limit: a source (job titles, or team columns) that gives more than GROUP_MAX distinct groups is not turned into groups unless you say so */
   const MG=S.manyGroups||{}; const kk=(v)=>normKey(cv('group','*',v)); const jobKeys=new Set([...srcJob].map(kk));
@@ -1042,9 +1052,14 @@ function buildPlan(){
   };
   const claudePaths={}; const walk=(arr,pre)=>{ for(const n of arr||[]){ const p=[...pre,n.name]; claudePaths[keyOf(n.name)]=p; walk(n.children,p); } }; walk(S.claudeTree===false?[]:(S.mapping.siteTree||[]),[]);
   const paths=new Map();
+  const twoPlaces=new Set(); if(gplace){ const lp=new Map(); for(const r of recs){ const pls=new Set(); for(const g of r.group){ const pl=gplace[((canon.group['*']||{})[g])||g]; if(pl) pls.add(keyOf(pl)); } if(pls.size!==1) continue; for(const sv of r.site){ const k=keyOf(cv('site',sv.col,sv.v)); if(!lp.has(k)) lp.set(k,new Set()); lp.get(k).add([...pls][0]); } } for(const [k,v] of lp) if(v.size>1) twoPlaces.add(k); } /* a site that sits under two different places is not split */
   const pre=recs.map(r=>{ let path=r.site.map(s=>cv('site',s.col,s.v)); path=path.filter((v,i)=>!path.slice(0,i).some(x=>keyOf(x)===keyOf(v)));
     if(path.length===1&&r.hints.length){ const h=clean(r.hints[0],'site').name; if(h&&keyOf(h)!==keyOf(path[0])){ path=[h,path[0]]; } }
+    if(gplace&&path.length<=1&&!(path.length&&twoPlaces.has(keyOf(path[0])))){ /* the file's own levels (a Region column) win: the place is only added above a one-level path, and only when all the person's places agree */
+      const ps=new Map(); for(const g of r.group){ const pl=gplace[((canon.group['*']||{})[g])||g]; if(pl) ps.set(keyOf(pl),pl); }
+      if(ps.size===1){ const pl=[...ps.values()][0]; if(!path.some(x=>keyOf(x)===keyOf(pl))){ path=[pl,...path]; placeN++; } } }
     return path; });
+  if(S.placeRule) S.placeRule.moved=placeN;
   /* the same site written with fewer upper levels in some rows takes the fullest path, only when every other path to that site fits inside it (same order). Two different parents are never guessed. */
   const byLeaf=new Map(); pre.forEach(p=>{ if(!p.length) return; const k=keyOf(p[p.length-1]); if(!byLeaf.has(k)) byLeaf.set(k,new Map()); byLeaf.get(k).set(p.map(keyOf).join('>'),p); });
   const fits=(a,b)=>{ let j=0; for(let i=0;i<b.length&&j<a.length;i++) if(keyOf(b[i])===keyOf(a[j])) j++; return j===a.length; };
@@ -1102,7 +1117,7 @@ function buildPlan(){
       if(hit||same||kind) issues.push({id:uid(),type:'sitegroup',sev:'warn',group:g.name,site:hit||g.name,why:same?'same':kind?'place':'named',note:'Group "'+g.name+'" looks like a place or a project ('+(hit||g.name)+').'});
     } }
   /* users */
-  const users=new Map();
+  const users=new Map(); const OTHER_NAME='Other roles'; const classicKeys=new Set((S.jobCand||[]).map(c=>normKey(c.name))); const otherCand=new Set(); /* job titles too rare to be a group, next to classic groups: one "Other roles" group instead of no group */
   const sharedNoIdItems=[]; const skipped=[],shared=[],sharedNoId=[],idSeen=new Map(),sameId=[]; let inactiveN=0; const inactiveSeen=new Set();
   /* a mailbox that belongs to two or more people is a team mailbox, not a person: nobody keeps it as a login */
   const mbox=new Map(); for(const r of recs){ if(!r.email||r.emailless||!EMAIL.test(r.email)) continue; const id=keyOf(r.first+' '+r.last)||r.empid; if(!mbox.has(r.email)) mbox.set(r.email,new Set()); mbox.get(r.email).add(id); }
@@ -1119,7 +1134,7 @@ function buildPlan(){
     const fn=cleanName(r.first,{max:100}).name, ln=cleanName(r.last,{max:100}).name;
     if(fn&&!u.first) u.first=fn; if(ln&&!u.last) u.last=ln; if(r.seat){ u.seat=r.seat; u.seatFromFile=true; } if(r.timezone&&!u.timezone) u.timezone=r.timezone;
     if(r.sitePath&&r.sitePath.length){ const s=r.sitePath.join(' > '); if(!u.sites.includes(s)) u.sites.push(s); }
-    for(const g of r.group){ const c=cv('group','*',g); if(capped(c)) continue; if(!u.groups.some(x=>keyOf(x)===keyOf(c))) u.groups.push(c); }
+    for(const g of r.group){ const c=cv('group','*',g); if(capped(c)){ const ck=normKey(c); if(smallJob.has(ck)&&!colKeys.has(ck)&&!classicKeys.has(ck)){ otherCand.add(u.email); if(!S.otherOff&&!u.groups.some(x=>keyOf(x)===keyOf(OTHER_NAME))) u.groups.push(OTHER_NAME); } continue; } if(!u.groups.some(x=>keyOf(x)===keyOf(c))) u.groups.push(c); }
     for(const ro of r.role){ const c=cv('role','*',ro); if(!u.roles.some(x=>keyOf(x)===keyOf(c))) u.roles.push(c); }
   }
   const listIssue=(list,type,sev,one,many)=>{ if(!list.length) return; if(list.length<=10) list.forEach(t=>issues.push({id:uid(),type,sev,note:one+t})); else issues.push({id:uid(),type,sev,note:many(list.length)+' First ones: '+list.slice(0,3).join('; ')+'.'}); };
@@ -1135,8 +1150,16 @@ function buildPlan(){
     listIssue(near,'dupuser','warn','Possible duplicate person on the same site: ',n=>n+' pairs of people on the same site have names that are almost the same. Nothing was merged.'); }
   for(const u of users.values()){ if(!u.first&&!u.last) issues.push({id:uid(),type:'user',sev:'info',note:'No name for '+u.email}); }
   /* count */
+  if(!S.otherOff&&classicKeys.size&&otherCand.size) addGroup(OTHER_NAME,'','file','Job titles with too few people to be a group on their own');
+  S.otherRole=classicKeys.size&&otherCand.size?{n:otherCand.size,off:!!S.otherOff}:null;
   for(const g of gmap.values()) g.count=[...users.values()].filter(u=>u.groups.some(x=>keyOf(x)===keyOf(g.name))).length;
-  for(const g of gmap.values()) if(!g.description) g.description='People in the '+g.name+' function.';
+  for(const g of gmap.values()) if(!g.description){ /* from the file: how many people, and where they mostly are */
+    const ms=[...users.values()].filter(u=>u.groups.some(x=>keyOf(x)===keyOf(g.name))), sc=new Map(); let withS=0;
+    for(const u of ms){ const ls=[...new Set(u.sites.map(x=>x.split(' > ').pop()).filter(x=>keyOf(x)!==keyOf('Site to confirm')))]; if(ls.length) withS++; for(const l of ls) sc.set(l,(sc.get(l)||0)+1); }
+    const top=[...sc.entries()].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])), n=ms.length;
+    if(!n) g.description='People in the '+g.name+' function.';
+    else { let w=''; if(top.length){ const t1=top[0],t2=top[1]; if(top.length===1&&t1[1]===n) w=', all at '+t1[0]; else if(t2&&(t1[1]+t2[1])>=0.6*withS&&t1[1]<0.6*withS) w=', mostly at '+t1[0]+' and '+t2[0]; else if(t1[1]>=0.6*withS) w=', mostly at '+t1[0]; else w=', across '+sc.size+' sites'; }
+      g.description=(n+' '+(n===1?'person':'people')+w+'.').slice(0,200); } }
   /* one top site named after the organisation, when a level is free above everything (new trees only: existing top sites would have to move) */
   const hgt=(n)=>1+Math.max(0,...n.children.map(hgt)); const accRoots=S.account?S.account.sites.filter(x=>x.path.length===1):[];
   const orgN=(S.account&&S.account.orgName)||(S.ctx.sel&&S.ctx.sel.team)||(S.ctx.summary&&S.ctx.summary.customer)||''; let wrapNote=''; S.topWrapName='';
@@ -1209,8 +1232,10 @@ function buildPlan(){
   if(S.sameDropped&&S.sameDropped.length) S.scan.push({id:'samegroups',title:'Groups that repeat a site',n:S.sameDropped.length,line:S.sameDropped.length+' group'+(S.sameDropped.length>1?'s have':' has')+' the name of a site and only people who are already on that site ('+S.sameDropped.slice(0,3).join(', ')+(S.sameDropped.length>3?' and '+(S.sameDropped.length-3)+' more':'')+'). Resolution: no group is made for '+(S.sameDropped.length>1?'them':'it')+'; the site already says where they work.',act:'keepsamegroups',actLabel:'Make them groups anyway'});
   if(allU.length) S.scan.push({id:'allsites',title:'All-sites access',n:allU.length,line:allU.length+' people are marked "all sites" (a column, or the value ALL / TOUS). Resolution: I give them the top-level site'+(tops.length>1?'s':'')+': '+(tops.slice(0,3).join(', ')||'none yet')+(tops.length>3?' and '+(tops.length-3)+' more':'')+'.'});
   if(S.groupRule){ const g=S.groupRule; S.scan.push(g.off?{id:'groups',title:'Many groups',n:g.before,line:'The file has '+g.before+' distinct groups and you kept them all. Grouping by '+g.kind+' would give '+g.after+'.',act:'regroup',actLabel:'Group them'}:{id:'groups',title:'Many groups',n:g.before,line:'The file has '+g.before+' distinct groups. Resolution: I group by '+g.kind+', which gives '+g.after+' (for example '+g.example+').',act:'ungroup',actLabel:'Keep all '+g.before}); }
-  else { const ng=gmap.size; if(ng>GROUP_MAX) S.scan.push({id:'groups',title:'Many groups',n:ng,line:ng+' groups and no repeated pattern found in the names. Resolution: ask Claude to propose a grouping in the next step.'}); }
+  else { const ng=gmap.size; if(ng>GROUP_MAX&&!S.placeRule) S.scan.push({id:'groups',title:'Many groups',n:ng,line:ng+' groups and no repeated pattern found in the names. Resolution: ask Claude to propose a grouping in the next step.'}); }
+  if(S.placeRule){ const g=S.placeRule; const pl=g.places.slice(0,3).join(', ')+(g.places.length>3?' and '+(g.places.length-3)+' more':''); S.scan.push(g.off?{id:'placefn',title:'Place and function',n:g.n,line:g.n+' group names are written PLACE[FUNCTION] (for example '+g.example+'). You kept them as written. I can split them: the place becomes a site ('+pl+') and the function becomes the group.',act:'splitplace',actLabel:'Split them'}:{id:'placefn',title:'Place and function',n:g.n,line:g.n+' group names are written PLACE[FUNCTION] (for example '+g.example+'). Resolution: the function is the group, and the place becomes a site above the person\'s site ('+pl+'; '+g.moved+' '+(g.moved===1?'person':'people')+' placed). Sites from a Region column in the file are kept as they are.',act:'unplace',actLabel:'Keep names as written'}); }
   if(wrapNote){ const mig=!!(S.account&&accRoots.length>=1&&S.topWrapName); S.scan.push({id:'top',title:'Top-level site',n:1,line:wrapNote,act:mig?'topwrap':(S.topSiteOff?'toptoggle':(wrapNote.startsWith('I added')?'toptoggle':'')),actLabel:mig?(S.topWrap?'Do not group them':'Group them (uses the move step)'):(S.topSiteOff?'Add it':'Do not add it')}); }
+  if(S.otherRole) S.scan.push({id:'otherroles',title:'Other roles',n:S.otherRole.n,line:S.otherRole.off?S.otherRole.n+' people have a job title shared by too few people to be a group. They have no group for it.':S.otherRole.n+' people have a job title shared by too few people to be a group. Resolution: they are together in one group, "Other roles".',act:'toggleother',actLabel:S.otherRole.off?'Make the group':'Do not make it'});
   if(S.jobClassOff||S.jobMappedN) S.scan.push({id:'jobclass',title:'Job titles',n:S.jobMappedN||0,line:S.jobClassOff?'Job titles are kept as they are (one group per title).':S.jobMappedN+' job titles were matched to classic role or team names (Engineers, Supervisors...). Resolution: I group them.',act:'jobclass',actLabel:S.jobClassOff?'Group them by role':'Keep each title as it is'});
   if(S.plan.roles.length>ROLE_MAX) S.scan.push({id:'rolecap',title:'Many roles',n:S.plan.roles.length,line:S.plan.roles.length+' roles is above the usual '+ROLE_MAX+': seat-level roles (Basic, Standard, Guest), a few admin roles, and the features the customer will use. Check that none of them is really a team or a site.'});
   { const gc=S.groupCap||{}; const mg=S.manyGroups||{};
@@ -1818,7 +1843,7 @@ function decisionCards(){
 /* "Ask the customer" lives in the demo, and only for the areas where nobody decided anything in Context, Clean or Structure. */
 function decidedIn(k){ if(S.ctx.dec&&S.ctx.dec[k]) return true;
   if(k==='sites') return !!((S.mqueue&&S.mqueue.some(d=>!d.auto))||(S.siteChanges&&S.siteChanges.length)||S.reTouched||S.moveUsers||S.topSiteOff);
-  if(k==='groups') return !!(S.groupRule||S.groupSource&&S.groupSource!=='both'||Object.keys(S.manyGroups||{}).length);
+  if(k==='groups') return !!(S.groupRule||S.placeRule||S.groupSource&&S.groupSource!=='both'||Object.keys(S.manyGroups||{}).length);
   if(k==='roles') return !!(S.roleIds&&Object.values(S.roleIds).some(Boolean));
   if(k==='users') return !!S.seatTouched; return false; }
 function askCustomerCard(){ const bd=(S.ctx.summary&&S.ctx.summary.buildDecisions)||{}; const items=[];
@@ -2671,7 +2696,7 @@ function loadSample(){
   S.defaultSeat=LITE; // set before buildPlan: users without a seat in the file take the default
   const guest=((S.account&&S.account.permissionSets)||[]).find(p=>/^guest$/i.test(p.name)&&(!p.seats.length||p.seats.includes(LITE)));
   if(guest) S.psBySeat[LITE]=guest.id;
-  S.cleanOk=false; S.reviewed={}; S.overrides={}; S.groupRuleOff=false; S.topSiteOff=false; S.orgParentOff=false; S.topWrap=true; S.mqueue=[]; S.reTouched=false; S.siteChanges=[]; S.allowRestructure=false; S.moveUsers=false; S.mapping=profileSheets(); buildPlan();
+  S.cleanOk=false; S.reviewed={}; S.overrides={}; S.groupRuleOff=false; S.placeRuleOff=false; S.otherOff=false; S.topSiteOff=false; S.orgParentOff=false; S.topWrap=true; S.mqueue=[]; S.reTouched=false; S.siteChanges=[]; S.allowRestructure=false; S.moveUsers=false; S.mapping=profileSheets(); buildPlan();
   toast('Loaded a small sample: '+S.plan.users.length+' people'); render();
 }
 async function loadFiles(list){
@@ -2680,7 +2705,7 @@ async function loadFiles(list){
   try{
     let k=0;
     for(const f of list){ if(S.clock) S.clock.note='file '+(++k)+' of '+list.length; const sh=await readFile(f); S.sheets.push(...sh); }
-    S.inferred=false; S.cleanOk=false; S.reviewed={}; S.overrides={}; S.groupRuleOff=false; S.topSiteOff=false; S.orgParentOff=false; S.topWrap=true; S.mqueue=[]; S.reTouched=false; S.siteChanges=[]; S.allowRestructure=false; S.moveUsers=false; S.mapping=profileSheets(); buildPlan(); toast('Read '+S.sheets.length+' sheets, built a first plan with rules');
+    S.inferred=false; S.cleanOk=false; S.reviewed={}; S.overrides={}; S.groupRuleOff=false; S.placeRuleOff=false; S.otherOff=false; S.topSiteOff=false; S.orgParentOff=false; S.topWrap=true; S.mqueue=[]; S.reTouched=false; S.siteChanges=[]; S.allowRestructure=false; S.moveUsers=false; S.mapping=profileSheets(); buildPlan(); toast('Read '+S.sheets.length+' sheets, built a first plan with rules');
   }catch(e){ toast('Could not read file: '+(e.message||e)); }
   { const took=clockStop(); if(bytes>50000&&took>1) estSet('file',bytes/took); }
   S.busy=''; render();
@@ -3122,6 +3147,9 @@ document.addEventListener('click',async(ev)=>{
     case 'bulkseat': { const seat=($('#bulkseat')||{}).value; if(!SEATS[seat]) break; const q=normKey(S.userFilter); const list=S.plan.users.filter(u=>!q||normKey(u.email+' '+u.first+' '+u.last+' '+u.groups.join(' ')+' '+u.sites.join(' ')).includes(q)); snapshot(); list.forEach(u=>{ u.seat=seat; u.seatFromFile=true; }); reseatRoles(); toast('Seat set for '+list.length+' people'); break; }
     case 'mundo': undoDecision(Number(b.dataset.i)); break;
     case 'schgdel': { S.siteChanges=(S.siteChanges||[]).filter((_,i)=>i!==Number(b.dataset.i)); if(!S.siteChanges.length) S.allowRestructure=false; break; }
+    case 'unplace': S.placeRuleOff=true; buildPlan(); break;
+    case 'splitplace': S.placeRuleOff=false; buildPlan(); break;
+    case 'toggleother': S.otherOff=!S.otherOff; buildPlan(); break;
     case 'ungroup': S.groupRuleOff=true; buildPlan(); break;
     case 'regroup': S.groupRuleOff=false; buildPlan(); break;
     case 'skipstep': S.skipped={...S.skipped,[b.dataset.i]:!S.skipped[b.dataset.i]}; break;

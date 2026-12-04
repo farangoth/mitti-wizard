@@ -54,6 +54,9 @@ All findings from this review are fixed (see Done); the table stays for the next
 
 | Date | Trigger | Problem | Result |
 |---|---|---|---|
+| 2026-12-04 | Clément, group values like EUROPE[CTECH OPS} / LATAM[GT sales] | Only the part in brackets became a group, the place was lost | DONE 2026-12-04: when the place repeats, it becomes a site above the person's site and the function the group; a Region column in the file wins; `}` read as a closing bracket; a File check line with an undo button. Test: `page-placefn.e2e.cjs` |
+| 2026-12-04 | Clément | Every group had the same generic description | DONE 2026-12-04: built from the file ("10 people, mostly at Depot 1 and Depot 2."). Test: `page-placefn.e2e.cjs` |
+| 2026-12-04 | Clément | Job titles shared by too few people had no group at all | DONE 2026-12-04: one "Other roles" group, only next to classic groups, with a File check line and a button to turn it off. Test: `page-placefn.e2e.cjs` |
 | 2026-12-03 | Code review (S3) | An approval never expired, so the account could change between the dry run the human saw and the write | DONE 2026-12-03: `check-approval` refuses an approval or a dry-run result older than 60 minutes (`--max-age-min` to change) or with no time. Costs nothing unless you wait more than an hour: then run the dry run again. Test: `bridge.test.mjs` |
 | 2026-12-03 | Code review (S4) | The plan's `roleId` went into a URL without a check | DONE 2026-12-03: a roleId with characters an ID never has stops the plan, and the id is URL-encoded. Test: `runner.test.mjs` (S4) |
 | 2026-12-03 | Code review (D4) | A run that dies during an upload to a bulk job could re-send the chunk into the same job | DONE 2026-12-03: the state records the upload before it starts; an interrupted, never-started job is left behind (harmless) and a fresh job is used. Timed-out jobs are still not cancelled: no cancel call is documented, and a started job is resumed. Test: `bulk.test.mjs` (D4) |
