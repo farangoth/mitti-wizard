@@ -7,6 +7,7 @@ Turns a customer's user file (Excel or CSV) into a clean structure of **sites, g
 | `docs/mitti-onboarding-wizard.html` | The wizard: a single-page app published as a Claude artifact. Reads the file, cleans it, proposes the structure, explains the plan. It never calls Mitti itself. |
 | `runner.mjs` | Applies a `mitti-plan.json` to an account. One file, Node 18+, no dependencies. Read-only unless `--confirm`. |
 | `bridge.mjs` | Glue between the wizard page and the runner (documents saved in the page database, approval check, token injection). |
+| `build-test.mjs`, `feedback-report.mjs` | The TEST page (same file, Feedback mode on, published as a separate private artifact) and the script that counts the verdicts it saves. |
 | `docs/runbook.md` | The procedure Claude follows when the page asks it to read the account, check a plan or apply it. |
 | `docs/archive/handoff-2026-11-30.md` | Original design brief for the runner (archived; this README and the runbook are current). |
 | `test/` | Offline tests (mock Mitti server) and browser tests (Playwright). |
@@ -37,6 +38,16 @@ MITTI_TOKEN=... node runner.mjs --plan mitti-plan.json --confirm [--ack-seats N]
 7. **Upload**: dry run, then the page's **Apply** button is the confirmation.
 
 Claude's side chat proposes changes in a pane with Apply and Reject buttons; nothing changes before Apply.
+
+## Test artifact and Feedback mode
+
+A second, private artifact (`https://claude.ai/artifact/VgM9GF8esuEmeaNY6aoLee`) holds the same page with `FEEDBACK_MODE` on. Changes go there first; the live artifact is republished with the mode off only after you approve.
+
+- `node build-test.mjs <out.html>` makes the test page from `docs/mitti-onboarding-wizard.html` (flag on, title "Onboarding Wizard TEST"). The live file is never edited for this.
+- The test page shows a red disclaimer bar at the top. Hand-off is locked to the organisation name typed in that bar: a token for any other organisation fails, and the "this is the right account" override does not apply.
+- Every finding of the file check gets a ✓ / ✗ and an optional note. Pressing an override button of the file check is recorded as "changed" with no extra click; leaving a step records the untouched findings as "kept". Documents go to the page database, collection `feedback`, one per label and rule (`feedback/<label>__<rule>`), plus `feedback/meta`. No customer text is stored unless "include values" is ticked.
+- Claude reads them: `ArtifactData` list/get with `out_dir` into a scratch folder, then `node feedback-report.mjs --dir <folder> --out docs/inference-feedback.md`. Rule changes are proposed from that table and built only after approval, with a test.
+- Not recorded yet: the individual "merge" tick boxes of the possible matches, and edits on the Structure tabs.
 
 ## Token bridge (default route)
 

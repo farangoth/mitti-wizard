@@ -87,3 +87,11 @@ Trigger: a comment "Mitti apply APPROVED with the page button".
 - The page deletes `handoff/secret` and `handoff/secret-emailless` (the default password for people without email, typed by the COM) when it opens and after an account read. Both expire after 30 minutes. The user can also press **Forget the token**, which removes both.
 - My temporary copy of the token (`<scratch>/secret/...`) is a file I created. **Removing it is a deletion, and the user's standing rule is that I never delete anything without asking**, so ask once per session whether I may remove my own temporary token copy. Until then, leave it in the scratchpad and say where it is.
 - Snapshots and plans hold names and emails. The user clears them with **Forget the snapshot** and **Clear the saved plan and results**.
+
+## Test artifact (Feedback mode)
+
+A second private artifact (`https://claude.ai/artifact/VgM9GF8esuEmeaNY6aoLee`) holds the same page with Feedback mode on. Same procedure as above, with these differences:
+
+1. Use the `ArtifactData` of **that** artifact: its `handoff` and `feedback` collections are separate from the live one.
+2. Before any use of a token there, `get` `feedback/config` and read `testOrg`. Run section 0 (whoami) first. If the organisation name does not equal `testOrg` exactly (ignoring case and punctuation), do not read, check or apply anything: reply that it is not the test organisation, and ask the user to forget the token. This test page writes only to the user's own test organisation.
+3. "Check feedback" from the user: `list` the `feedback` collection (skip `config`, `meta`), `get` the documents with `out_dir`, then `node feedback-report.mjs --dir <scratch>/feedback --out docs/inference-feedback.md`. Show the ranked table, propose rule changes, change nothing without approval.

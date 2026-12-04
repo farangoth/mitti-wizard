@@ -113,6 +113,14 @@ tr:last-child td{border-bottom:0}
 .hchev{position:absolute;right:8px;top:50%;transform:translateY(-50%);width:24px;height:24px;border-radius:50%;border:1px solid var(--line);background:var(--surface);display:grid;place-items:center;font-size:13px;line-height:1;padding:0}
 .lvl{font-size:10px;color:var(--muted);border:1px solid var(--line);border-radius:4px;padding:0 4px}
 .alert{border-radius:8px;padding:10px 12px;margin-bottom:10px;border:1px solid transparent}
+.testbar{position:sticky;top:0;z-index:60;background:var(--bad-soft);color:var(--bad);border:3px solid var(--bad);border-radius:8px;padding:10px 12px;margin-bottom:10px}
+.testbar b.big{font-size:16px;letter-spacing:.02em}
+.testbar .row{margin-top:6px;gap:10px;align-items:center}
+.testbar label{font-size:12px;font-weight:600}
+.testbar input[type=text]{max-width:200px;padding:3px 6px}
+.fbv{display:inline-flex;gap:4px;align-items:center;margin-left:6px;white-space:nowrap}
+.fbv .btn[aria-pressed=true]{outline:2px solid var(--accent)}
+.fbv input{max-width:150px;padding:2px 6px;font-size:12px}
 .alert.warn{background:var(--warn-soft);color:var(--warn)} .alert.bad{background:var(--bad-soft);color:var(--bad)} .alert.ok{background:var(--ok-soft);color:var(--ok)} .alert.info{background:var(--info-soft);color:var(--fg)}
 .chat{position:sticky;top:110px;align-self:start;height:calc(100vh - 140px);display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
 @media(max-width:960px){.chat{position:fixed;inset:auto 0 0 0;height:70vh;z-index:40;border-radius:14px 14px 0 0;padding-bottom:env(safe-area-inset-bottom,0px)}}
@@ -125,6 +133,13 @@ tr:last-child td{border-bottom:0}
 .demo{background:var(--baseline);color:#F9F8F8;border-radius:14px;padding:28px;margin-bottom:14px;--surface:#2A221E;--surface2:#352C27;--line:#454140;--fg:#F9F8F8;--muted:#BCB8B8;--accent:#A49EE8}
 .demo h2{font-size:30px} .demo .card{background:var(--surface);color:var(--fg)}
 .demo .tree summary{color:#F9F8F8}
+.ws{background:#fff;color:#1C1714;border-radius:12px;padding:14px 16px;margin:8px 0;font-size:13px;max-width:520px;box-shadow:0 1px 6px rgba(0,0,0,.25)}
+.ws h5{margin:0 0 8px;font-size:14px} .ws .lbl{color:#6b6666;font-size:12px;margin:8px 0 3px}
+.ws .box{border:1px solid #d9d6d6;border-radius:8px;padding:6px 9px;background:#fff}
+.ws .chip{display:inline-block;background:#E8E4F8;border-radius:6px;padding:2px 8px;margin:2px 4px 2px 0}
+.ws .tab{display:inline-block;padding:3px 10px;border-radius:8px;margin-right:4px;color:#6b6666} .ws .tab.on{background:#E8E4F8;color:#4B3FBF}
+.ws .btn1{display:inline-block;background:#4B3FBF;color:#fff;border-radius:7px;padding:4px 12px;margin-top:8px}
+.ws .row1{display:flex;align-items:center;gap:8px;padding:4px 0}.ws .cb{width:14px;height:14px;border:1px solid #bbb;border-radius:4px;display:inline-block}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin:14px 0}
 .kpi{background:var(--surface2);border-radius:var(--r);padding:10px 12px} .kpi b{font-family:var(--font-display);font-size:26px;display:block;line-height:1.1}
 .log{background:var(--baseline);color:#E9E7E7;border-radius:8px;padding:10px;max-height:260px;overflow:auto;font-family:ui-monospace,Menlo,monospace;font-size:12px;white-space:pre-wrap}
@@ -522,7 +537,17 @@ function cluster(values,thr,opts){
 function osa(a,b){ const m=a.length,n=b.length; const d=Array.from({length:m+1},(_,i)=>{ const r=new Array(n+1).fill(0); r[0]=i; return r; }); for(let j=0;j<=n;j++) d[0][j]=j;
   for(let i=1;i<=m;i++) for(let j=1;j<=n;j++){ d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1)); if(i>1&&j>1&&a[i-1]===b[j-2]&&a[i-2]===b[j-1]) d[i][j]=Math.min(d[i][j],d[i-2][j-2]+1); } return d[m][n]; } // edit distance where swapping two letters counts as one edit ("cmo" for "com")
 function nameLike(a,b){ const x=normKey(a),y=normKey(b); if(!x||!y) return 0; if(x===y) return 1; return 1-lev(x,y)/Math.max(x.length,y.length); }
-const FREE_MAIL=['gmail.com','yahoo.com','outlook.com','hotmail.com','icloud.com','live.com','yahoo.fr','hotmail.fr','orange.fr','free.fr','wanadoo.fr','gmx.de','web.de','protonmail.com'];
+/* Common personal mail domains by country (UK, FR, US, AU, DE, PT, ES). From general knowledge of the biggest providers, not measured on customer files. An address on one of these is never called a typo. */
+const FREE_MAIL=[...new Set([
+  'gmail.com','googlemail.com','outlook.com','hotmail.com','live.com','msn.com','yahoo.com','icloud.com','me.com','mac.com','aol.com','protonmail.com','proton.me','mail.com',
+  'hotmail.co.uk','yahoo.co.uk','live.co.uk','outlook.co.uk','aol.co.uk','btinternet.com','sky.com','talktalk.net','virginmedia.com','ntlworld.com','blueyonder.co.uk',
+  'orange.fr','wanadoo.fr','free.fr','sfr.fr','laposte.net','neuf.fr','bbox.fr','yahoo.fr','hotmail.fr','live.fr','outlook.fr','numericable.fr','club-internet.fr',
+  'comcast.net','verizon.net','att.net','sbcglobal.net','cox.net','charter.net','bellsouth.net',
+  'yahoo.com.au','hotmail.com.au','live.com.au','outlook.com.au','bigpond.com','bigpond.net.au','optusnet.com.au','tpg.com.au','iinet.net.au','westnet.com.au','ozemail.com.au',
+  'gmx.de','gmx.net','web.de','t-online.de','freenet.de','yahoo.de','outlook.de','hotmail.de','1und1.de','online.de','arcor.de','posteo.de','mail.de',
+  'sapo.pt','outlook.pt','hotmail.pt','live.com.pt','iol.pt','netcabo.pt','clix.pt','oninet.pt',
+  'hotmail.es','outlook.es','yahoo.es','live.com.es','telefonica.net','movistar.es','terra.es','ono.com','orange.es','wanadoo.es','jazztel.es'
+])];
 const mailDomain=(e)=>{ const i=String(e).lastIndexOf('@'); return i>0?String(e).slice(i+1).toLowerCase():''; };
 /* emails: valid addresses only. Returns the company domain (3 or more addresses, half of the non-free ones) and, per address, either
    {fix}: a rare near-copy of the company domain (auto) | {propose}: a bigger near-copy, or a typo of a free provider (shown, never applied). */
@@ -673,7 +698,7 @@ const S={
   account:null, mode:'new', modeOverride:'',
   files:[], sheets:[], mapping:null,
   plan:null, issues:[], overrides:{},
-  defaultSeat:'SUBSCRIPTION_SEAT_TYPE_COLLABORATOR', psBySeat:{}, sendEmail:false,
+  defaultSeat:'SUBSCRIPTION_SEAT_TYPE_COLLABORATOR', demoStories:null, psBySeat:{}, sendEmail:false,
   roleIds:{}, edit:null, userFilter:'', userPage:0,
   chat:{msgs:[],busy:false}, undo:[], demo:false, demoUser:'',
   rootLabel:'', structureOnly:false, preflight:null, confirm:false, cleanOk:false, structured:false, psEmailless:'', csv:{sep:';',seatName:{PREMIUM:'Full',LITE:'Lite',COLLABORATOR:'Collaborator'},ps:{PREMIUM:'',LITE:'',COLLABORATOR:'',EMAILLESS:''}}, verify:null, reviewed:{}, drag:null, uploadLog:[], uploadReport:null, claudeNotes:[], dirty:false
@@ -1106,7 +1131,7 @@ function buildPlan(){
   for(const u of users.values()){ if(!u.first&&!u.last) issues.push({id:uid(),type:'user',sev:'info',note:'No name for '+u.email}); }
   /* count */
   for(const g of gmap.values()) g.count=[...users.values()].filter(u=>u.groups.some(x=>keyOf(x)===keyOf(g.name))).length;
-  for(const g of gmap.values()) if(!g.description) g.description='People in the '+g.name+' function. Used for shared access, assignments and reporting.';
+  for(const g of gmap.values()) if(!g.description) g.description='People in the '+g.name+' function.';
   /* one top site named after the organisation, when a level is free above everything (new trees only: existing top sites would have to move) */
   const hgt=(n)=>1+Math.max(0,...n.children.map(hgt)); const accRoots=S.account?S.account.sites.filter(x=>x.path.length===1):[];
   const orgN=(S.account&&S.account.orgName)||(S.ctx.sel&&S.ctx.sel.team)||(S.ctx.summary&&S.ctx.summary.customer)||''; let wrapNote=''; S.topWrapName='';
@@ -1602,12 +1627,12 @@ function render(){ S._chk=null;
 function renderInner(app,SC){
   const keep=document.activeElement&&document.activeElement.id; const ss=keep&&document.activeElement.selectionStart;
   const demo=S.step===5&&S.demo;
-  app.innerHTML=
+  app.innerHTML=(FEEDBACK_MODE?fbBar():'')+
    '<div class="hdr"><div class="hdr-top"><div class="brand"><i></i><div><h1>Onboarding wizard</h1><div class="muted small">Users, sites and groups, cleaned and shaped for Mitti</div></div></div>'+
    '<button class="btn sec sm" data-act="undo"'+(S.undo.length?'':' disabled')+'>Undo edit</button>'+
    '<button class="btn sec sm" data-act="theme">Theme</button>'+
    '<button class="btn sm" data-act="chat">'+(S.chatOpen?'Hide Claude':'Ask Claude')+'</button></div>'+
-   '<nav class="steps" aria-label="Steps">'+STEPS.map((n,i)=>'<button data-act="step" data-i="'+i+'" '+(i===S.step?'aria-current="step"':'')+(i>=4&&!unlocked()?' disabled title="'+LOCK_TXT+'"':'')+' class="'+(stepDone(i)?'done':'')+(i>=4&&!unlocked()?' locked':'')+'"><span class="n">'+(stepDone(i)?'✓':i+1)+'</span>'+n+'</button>').join('')+'</nav></div>'+
+   '<nav class="steps" aria-label="Steps">'+STEPS.map((n,i)=>'<button data-act="step" data-i="'+i+'" '+(i===S.step?'aria-current="step"':'')+(noFileLock(i)?' disabled title="'+NOFILE_TXT+'"':(i>=4&&!unlocked()?' disabled title="'+LOCK_TXT+'"':''))+' class="'+(stepDone(i)?'done':'')+(noFileLock(i)||(i>=4&&!unlocked())?' locked':'')+'"><span class="n">'+(stepDone(i)?'✓':i+1)+'</span>'+n+'</button>').join('')+'</nav></div>'+
    '<div class="shell '+(S.chatOpen?'chat-open':'')+'"><main class="main">'+[stepContext,stepAccount,stepFile,stepClean,stepStructure,stepReview,stepUpload][S.step]()+'</main>'+(S.chatOpen?chatPanel():'')+'</div><div id="toast" class="alert info" hidden style="position:fixed;left:16px;bottom:16px;z-index:60"></div>';
   if(keep){ const e=document.getElementById(keep); if(e){ e.focus(); try{ if(ss!=null) e.setSelectionRange(ss,ss);}catch(_){} } }
   restoreScroll(SC);
@@ -1615,6 +1640,8 @@ function renderInner(app,SC){
 }
 const unlocked=()=>[0,1,2,3].every(stepDone); // steps 5 to 7 open only when steps 1 to 4 are checked
 const LOCK_TXT='Finish steps 1 to 4 first. Steps 1 and 2 can be skipped.';
+const NOFILE_TXT='Upload a file first (step 3).';
+const noFileLock=(i)=>i===3&&!S.sheets.length; // Clean has nothing to show until a file is read
 function stepDone(i){ return [!!S.ctx.summary||!!S.ctx.manual||Object.values(S.ctx.dec).some(Boolean)||!!S.skipped[0],S.api.connected||!!S.account||!!S.skipped[1],S.sheets.length>0,cleanReady(),structureOk(),false,(!!S.verify&&!S.verify.missingUsers.length)||(!!S.uploadReport&&S.uploadReport.mode==='write')][i]; }
 /* ---- scroll: a re-render must not move the page or the tree; the clicked site stays where it was ---- */
 function scrollState(){ const els=[...document.querySelectorAll('#app *')].filter(e=>(e.scrollTop>0||e.scrollLeft>0)&&e.className&&typeof e.className==='string'); return {y:window.scrollY,x:window.scrollX,els:els.map(e=>({c:e.className,i:[...document.getElementsByClassName(e.className)].indexOf(e),t:e.scrollTop,l:e.scrollLeft}))}; }
@@ -1659,6 +1686,11 @@ const ROLE_KINDS={
   learner:{seat:'SUBSCRIPTION_SEAT_TYPE_LITE',bySeat:true,features:'Training access only: take assigned courses.',names:{en:'Trainee',fr:'Apprenant',de:'Lernende',es:'Alumno',pt:'Aprendiz'}},
   guest:{seat:'SUBSCRIPTION_SEAT_TYPE_COLLABORATOR',bySeat:true,features:'Report issues and be assigned actions. Nothing else.',names:{en:'Guest',fr:'Invité',de:'Gast',es:'Invitado',pt:'Convidado'}}};
 const ROLE_ORDER=['admin','lead','standard','design','learner','guest'];
+/* What a role can include depends on its seat (web app, Create global role, read 2026-12-04). Basic = Collaborator in the API. */
+const SEAT_ACCESS={
+  SUBSCRIPTION_SEAT_TYPE_COLLABORATOR:{label:'Basic seat',can:'Issues (settings, access), Sensors access, Assets access, Contractors (access all companies).'},
+  SUBSCRIPTION_SEAT_TYPE_LITE:{label:'Lite seat',can:'Everything on a Basic seat, plus Training (manage teams, create courses, manage content, access), Analytics view, Lone Worker (manage, access), AI Assistant access, Manufacturing operator.'},
+  SUBSCRIPTION_SEAT_TYPE_PREMIUM:{label:'Full seat',can:'Every permission, including platform management (organization, billing, permissions, users, sites, groups), templates, actions, investigations, schedules, analytics and the rest.'}};
 function roleKindOf(name){ const t=normKey(name); if(!t) return '';
   if(/\b(course|courses|training|trainings|learning|formation|formations|schulung|capacitacion)\b.*\b(design\w*|author\w*|creat\w*|admin\w*|manag\w*|conception|gestion)\b|\bformateur\w*\b/.test(t)) return 'design';
   if(/\b(admin|admins|administrator|administrators|administrateur\w*|administrador\w*|owner|super user|superuser)\b/.test(t)) return 'admin';
@@ -1693,7 +1725,7 @@ function inferRoleModel(issues){
   sig.standard=(seatN.SUBSCRIPTION_SEAT_TYPE_PREMIUM||0)>0||(hasCtx&&!(sig.learner||sig.guest));
   const added=[]; const why={admin:'someone has to administer the account',lead:'the file or the calls mention managers, supervisors or leads',standard:'there are Full seats',design:'the calls or the file mention training authors',learner:'there are Lite seats or training in the calls',guest:'there are Collaborator seats or guests in the calls'};
   for(const k of ROLE_ORDER){ if(!sig[k]) continue; let r=P.roles.find(x=>roleKindOf(x.name)===k); if(!r&&P.roles.length>=ROLE_MAX) continue;
-    if(!r){ r={id:uid(),name:roleName(k),description:ROLE_KINDS[k].features.slice(0,200),permissions:k==='admin'?PERMS.slice():roleHeuristic(k==='lead'?'manager':k),rationale:'Proposed because '+why[k]+'.',src:'inferred'}; P.roles.push(r); added.push(r.name); }
+    if(!r){ r={id:uid(),name:roleName(k),description:ROLE_KINDS[k].features.slice(0,200),permissions:k==='admin'?PERMS.slice():k==='learner'?[]:roleHeuristic(k==='lead'?'manager':k),rationale:'Proposed because '+why[k]+'.',src:'inferred'}; P.roles.push(r); added.push(r.name); }
     r.kind=k; r.bySeat=ROLE_KINDS[k].bySeat; r.features=ROLE_KINDS[k].features; if(!r.description) r.description=ROLE_KINDS[k].features.slice(0,200); }
   // seat first, then profile. Admin is never given for you.
   const byKind={}; for(const r of P.roles) if(r.kind&&!byKind[r.kind]) byKind[r.kind]=r;
@@ -1794,7 +1826,7 @@ function stepAccount(){
    '<div class="row"><label class="f" for="mode" style="margin:0">Mode</label><select id="mode" style="width:auto"><option value="" '+(S.modeOverride===''?'selected':'')+'>Auto: '+S.mode+'</option><option value="new" '+(S.modeOverride==='new'?'selected':'')+'>New account</option><option value="migration" '+(S.modeOverride==='migration'?'selected':'')+'>Migration table</option></select></div>'+
    (S.mode==='migration'?'<div class="alert info" style="margin-top:10px">This account already has structure. The file is treated as a migration table: matches are shown as existing, only missing items are created, and memberships are added, never removed.</div>':'')+
    '<details class="sec" style="margin-top:10px"><summary>View existing sites</summary><div class="tree" style="margin-top:8px">'+(A.sites.slice(0,200).map(s=>'<div class="leaf">'+esc(s.path.join(' › '))+'</div>').join('')||'<span class="muted">No sites</span>')+'</div></details></div>':'')+
-  skipRow(1)+nav(0,2,'Continue');
+  ((A||a.connected||HAND.snapLoaded)?'<div class="row" style="margin-top:10px"><button class="btn sec sm" data-act="resetacct">'+(S.acctAsk?'Click again to forget this account':'Start again with another account')+'</button><span class="small muted">Forgets the account read here. Your file and plan stay. Nothing is changed in Mitti.</span></div>':'')+skipRow(1)+nav(0,2,'Continue');
 }
 function skipRow(i){ const done=stepDone(i)&&!S.skipped[i]; if(done) return ''; return '<div class="row" style="margin-top:10px"><button class="btn sec sm" data-act="skipstep" data-i="'+i+'">'+(S.skipped[i]?'Skipped. Undo':'Skip this step')+'</button><span class="small muted">'+(S.skipped[i]?'Counted as checked.':'Steps 5 to 7 stay greyed out until steps 1 to 4 are checked or skipped.')+'</span></div>'; }
 function transportHelp(){
@@ -2282,9 +2314,9 @@ function flagCards(other){ const by={}; other.forEach(i=>{ (by[i.type]=by[i.type
 function scanCard(){ if(!S.scan||!S.scan.length) return '';
   // Only the choices you can still change are shown (Red > Amber). What the tool decided with confidence is folded away (Green).
   const hasAct=(f)=>!!(f.act||(f.acts&&f.acts.length)); const R={bad:0,warn:1,info:2};
-  const li=(f)=>'<li><span class="pill '+(hasAct(f)?(f.sev==='bad'?'bad':'warn'):'ok')+'">'+(hasAct(f)?(f.sev==='bad'?'red':'amber'):'green')+'</span> <b>'+esc(f.title)+'</b>: '+esc(f.line)+(f.act?' <button class="btn sec sm" data-act="'+f.act+'">'+esc(f.actLabel)+'</button>':'')+(f.acts?f.acts.map(a=>' <button class="btn sec sm" data-act="'+a.act+'" data-v="'+esc(a.v)+'">'+esc(a.label)+'</button>').join(''):'')+'</li>';
+  const li=(f)=>'<li><span class="pill '+(hasAct(f)?(f.sev==='bad'?'bad':'warn'):'ok')+'">'+(hasAct(f)?(f.sev==='bad'?'red':'amber'):'green')+'</span> <b>'+esc(f.title)+'</b>: '+esc(f.line)+(f.act?' <button class="btn sec sm" data-act="'+f.act+'">'+esc(f.actLabel)+'</button>':'')+(f.acts?f.acts.map(a=>' <button class="btn sec sm" data-act="'+a.act+'" data-v="'+esc(a.v)+'">'+esc(a.label)+'</button>').join(''):'')+fbBtns(f)+'</li>';
   const choices=S.scan.filter(hasAct).sort((x,y)=>(R[x.sev]??1)-(R[y.sev]??1)), decided=S.scan.filter(f=>!hasAct(f));
-  return '<div class="card"><h3>File check <span class="muted small">'+(choices.length?choices.length+' choice'+(choices.length>1?'s':'')+' for you':'nothing to decide')+'</span></h3>'+(choices.length?'<ul class="clean">'+choices.map(li).join('')+'</ul>':'')+(decided.length?'<details><summary class="small muted">Decided by the tool ('+decided.length+')</summary><ul class="clean">'+decided.map(li).join('')+'</ul></details>':'')+'</div>'; }
+  return '<div class="card"><h3>File check <span class="muted small">'+(choices.length?choices.length+' choice'+(choices.length>1?'s':'')+' for you':'nothing to decide')+'</span></h3>'+(choices.length?'<ul class="clean">'+choices.map(li).join('')+'</ul>':'')+(decided.length?'<details'+(FEEDBACK_MODE?' open':'')+'><summary class="small muted">Decided by the tool ('+decided.length+')</summary><ul class="clean">'+decided.map(li).join('')+'</ul></details>':'')+'</div>'; }
 function cleanSections(){
   const I=S.issues; const cats=cleanCats();
   const autoM=I.filter(i=>(i.type==='merge'||i.type==='near-existing')&&i.sim>=0.85);
@@ -2447,6 +2479,37 @@ function demoGroupsLegend(){
 }
 function demoRolesLegend(){ const P=S.plan; return '<p class="small muted">What people are allowed to do on their sites. '+P.roles.length+' role'+(P.roles.length>1?'s':'')+', with the people and seats attached to each.</p>'; }
 /* The one place that may go beyond sites, groups, roles and users: an example that shows why the structure matters. A call or pilot example first, otherwise one built from this plan. */
+/* Assignment stories: one per feature the customer uses. Each shows, in a copy of the web-app screen, how the sites and groups in this plan are used. The COM picks which to show. */
+const STORIES=[
+  {id:'template',label:'Templates',words:/template|inspection|checklist|audit/},
+  {id:'action',label:'Actions',words:/\baction/},
+  {id:'issue',label:'Issues',words:/\bissue|incident/},
+  {id:'training',label:'Training',words:/train|course|learn|formation|schulung/}];
+function ctxWords(){ const sm=(S.ctx&&S.ctx.summary)||{}; return normKey([sm.useCases,sm.discussion,sm.decisions,sm.structureHints].flat().filter(Boolean).join(' ')+' '+((S.ctx&&S.ctx.manual)||'')); }
+function storyChosen(){ if(S.demoStories) return S.demoStories; const t=ctxWords(); const m=STORIES.filter(x=>x.words.test(t)).map(x=>x.id); return m; }
+function storyPanel(id){
+  const gv=groupView().filter(g=>g.node&&g.count).sort((a,b)=>b.count-a.count); const all=flatAll(); const st=(all.find(v=>v.level===1)||all[0]||{}).name||'your first site';
+  const g1=(gv[0]||{}).name||'your first group', g2=(gv[1]||{}).name||g1; const who=((S.plan.users[0]||{}).first||'A colleague');
+  const chip=(t)=>'<span class="chip">'+esc(t)+'</span>';
+  if(id==='template') return {
+    story:'You want the checklist used only by <b>'+esc(g1)+'</b> on <b>'+esc(st)+'</b>, not by everyone on that site. One access rule does it: members of the site who are also in the group.',
+    panel:'<div class="ws"><h5>Advanced template access</h5><div class="lbl">Members of…</div><div class="box">'+chip(st)+'</div><div class="lbl">Who are also in…</div><div class="box">'+chip(g1)+chip(g2)+'</div><div class="lbl" style="background:#E8E4F8;border-radius:8px;padding:6px 9px;color:#4B3FBF"><b>How will this work?</b> This template will be available to members of the sites selected here if they are also a member of one of these groups.</div><span class="btn1">Add rule</span></div>'};
+  if(id==='action') return {
+    story:'An action is raised for the whole team <b>'+esc(g1)+'</b>, plus one person. It reaches every member of the group, on every site they work at.',
+    panel:'<div class="ws"><h5>Please replace napkin</h5><div class="lbl">Assignees</div><div class="box">'+esc(g1)+', '+esc(who)+'</div><div class="row1" style="margin-top:6px"><span>Groups (1)</span></div><div class="row1"><span>Users (1)</span></div><span class="btn1">Done</span></div>'};
+  if(id==='issue') return {
+    story:'Issues work on the same sites: people on a Basic seat can report and view issues, and issues belong to the site where they are raised. The assignment screen is not copied here yet.',
+    panel:'<div class="ws"><h5>Issues</h5><div class="row1"><span class="cb"></span><span><b>Access</b><br><span style="color:#6b6666">Access the Issues feature to report and view issues.</span></span></div><div class="row1"><span class="cb"></span><span><b>Settings</b><br><span style="color:#6b6666">Manage issue settings, including categories, access, and QR codes.</span></span></div></div>'};
+  return {
+    story:'A course is assigned to the group <b>'+esc(g1)+'</b> and to the site <b>'+esc(st)+'</b>. The tabs are the same three levels as this plan: users, groups, sites. Choosing a group reaches all its members at once.',
+    panel:'<div class="ws"><h5>Assign this course to</h5><div class="row1"><span>◉ Selected users</span><span>○ All users</span></div><div><span class="tab">Users</span><span class="tab on">Groups</span><span class="tab">Sites</span></div><div class="box" style="margin:8px 0;color:#999">Search groups</div><div class="row1"><span class="cb"></span>'+esc(g1)+'</div><div class="row1"><span class="cb"></span>'+esc(g2)+'</div><span class="btn1">Save</span></div>'};
+}
+function storiesCard(){
+  const on=storyChosen();
+  const pick='<div class="row" style="gap:6px;flex-wrap:wrap;margin:6px 0">'+STORIES.map(x=>'<button class="btn sm '+(on.includes(x.id)?'':'sec')+'" data-act="demostory" data-id="'+x.id+'" aria-pressed="'+(on.includes(x.id)?'true':'false')+'">'+esc(x.label)+'</button>').join('')+'</div>';
+  const body=on.length?on.map(id=>{ const x=storyPanel(id); return '<div style="margin-bottom:12px"><p class="small">'+x.story+'</p>'+x.panel+'</div>'; }).join(''):'<p class="small muted">Pick the features this customer uses to show how their sites and groups are used in each.</p>';
+  return '<div class="card"><h3>How your sites and groups are used</h3><p class="small muted">Pick what to show. Each example is a copy of the matching web-app screen with your own names.</p>'+pick+body+'</div>';
+}
 function accessExample(){
   const ex=S.ctx.ledger.find(r=>r.topic==='example'&&r.status!=='rejected'&&r.status!=='open');
   const gv=groupView().filter(g=>g.node&&g.count).sort((a,b)=>b.count-a.count)[0]; const all=flatAll(); const top=all.find(v=>v.level===1)||all[0];
@@ -2462,11 +2525,9 @@ function accessExample(){
   if(sTxt) cols.push(col('Where people work','The site tree. Someone added to '+sTxt+(st?(nBelow(st)?' also sees the '+nBelow(st)+' site'+(nBelow(st)===1?'':'s')+' below it':''):' sees every site below it')+', so a regional manager is added once, not site by site.'));
   if(gTxt) cols.push(col('What people do','A group. When you share a checklist, assign a training or send a notice to '+gTxt+', it reaches those people on every site they work at, in one action. If someone changes site, the group follows them.'));
   cols.push(col('What people can do','Their role, set on top of their sites. Two people on the same site can have different access.'));
-  const trn=groupView().filter(g=>g.node&&g.count).find(g=>/train|apprenti|stagiaire|azubi|aprendiz|estagi/i.test(g.name))||gv; // one example under the columns: a training for one group
-  const exTxt=trn?'<p class="small" style="margin-top:10px"><b>Example.</b> To assign a specific training to <b>'+esc(trn.name)+'</b> ('+people(trn.count)+'), use the Group × Membership assignation rule: the training reaches exactly those people, on every site they work at.</p>':'';
   const setup=ex&&(grp||st)?'<p class="small">In this setup: '+(grp?'the group <b>'+esc(grp.name)+'</b> has '+people(grp.count)+'. ':'')+(st?'The site <b>'+esc(st.name)+'</b> ('+esc(levelName(st.level))+') includes '+nBelow(st)+' site'+(nBelow(st)===1?'':'s')+' below it.':'')+'</p>':'';
-  const body=lead+said+setup+'<p class="muted" style="margin-bottom:4px">What this means for you day to day:</p><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px">'+cols.join('')+'</div>'+exTxt+'<p class="small muted">If one of these does not match how you work, say so now: sites, groups and roles are easier to adjust before the first upload.</p>';
-  return '<div class="card"><h3>Why this structure</h3>'+body+'</div>';
+  const body=lead+said+setup+'<p class="muted" style="margin-bottom:4px">What this means for you day to day:</p><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px">'+cols.join('')+'</div>'+'<p class="small muted">If one of these does not match how you work, say so now: sites, groups and roles are easier to adjust before the first upload.</p>';
+  return '<div class="card"><h3>Why this structure</h3>'+body+'</div>'+storiesCard();
 }
 function demoView(){
   const P=S.plan; const q=S.demoUser; const u=P.users.find(x=>x.email===q);
@@ -2474,7 +2535,9 @@ function demoView(){
    '<div class="kpis"><div class="kpi"><b>'+flatSites().length+'</b>sites</div><div class="kpi"><b>'+P.groups.length+'</b>groups</div><div class="kpi"><b>'+P.users.length+'</b>people</div></div>'+
    '<div class="card"><h3>Sites</h3>'+demoSitesLegend()+treeHtml('demo')+'</div>'+
    '<div class="card"><h3>Groups</h3>'+demoGroupsLegend()+groupView().filter(g=>g.node).map(g=>'<div style="margin-bottom:8px"><b>'+esc(g.name)+'</b> <span class="pill">'+g.count+'</span> '+statusPill(g.status)+(g.acct&&g.acct.dynamic?' <span class="pill info" title="Members are set by rules in Mitti; people cannot be added by hand.">rule-based</span>':'')+'<div class="small muted">'+esc(descText('groups',g).text)+'</div></div>').join('')+'</div>'+
-   (P.roles.length?'<div class="card"><h3>Roles</h3>'+demoRolesLegend()+'<div class="grid2">'+P.roles.map(r=>{ const rs=roleStats(r); return '<div><b>'+esc(r.name)+'</b> <span class="pill">'+rs.people+' '+(rs.people===1?'person':'people')+'</span> '+rs.seats.map(x=>'<span class="pill '+x.cls+'">'+x.n+' × '+esc(x.label)+'</span>').join(' ')+'<div class="small muted">'+esc(r.description)+'</div></div>'; }).join('')+'</div></div>':'')+
+   (P.roles.length?'<div class="card"><h3>Roles</h3>'+demoRolesLegend()+'<div class="grid2">'+P.roles.map(r=>{ const rs=roleStats(r); const sk=r.kind&&ROLE_KINDS[r.kind]?ROLE_KINDS[r.kind].seat:null; const sa=sk?SEAT_ACCESS[sk]:null;
+      const age=r.kind==='admin'?'<span class="pill info" title="Every account has an Administrator role with full access.">Exists by default</span>':r.mergedInto?'<span class="pill info" title="Matches a permission set already in the account.">Exists: '+esc(r.mergedInto)+'</span>':'<span class="pill warn" title="Not in the account yet.">New</span>';
+      return '<div><b>'+esc(r.name)+'</b> '+age+' <span class="pill">'+rs.people+' '+(rs.people===1?'person':'people')+'</span> '+rs.seats.map(x=>'<span class="pill '+x.cls+'">'+x.n+' × '+esc(x.label)+'</span>').join(' ')+'<div class="small muted">'+esc(r.description)+'</div>'+(sa?'<div class="small muted">'+esc(sa.label)+': '+esc(sa.can)+'</div>':'')+'</div>'; }).join('')+'</div></div>':'')+
    accessExample()+askCustomerCard()+'</div>';
 }
 
@@ -2571,6 +2634,12 @@ async function loadFiles(list){
   { const took=clockStop(); if(bytes>50000&&took>1) estSet('file',bytes/took); }
   S.busy=''; render();
 }
+function resetAccount(){ // page state only: nothing is written to Mitti and nothing is deleted in the page database
+  S.acctAsk=false; S.account=null; S.api={base:S.api.base,token:'',transport:'',connected:false,status:''}; S.modeOverride=''; S.skipped[1]=false;
+  HAND.snapLoaded=''; HAND.readReq=''; HAND.who=null; HAND.whoReq=''; HAND.checkReq=''; HAND.msg='';
+  S.mode='new'; if(S.plan) buildPlan();
+  toast('Account forgotten. Connect another one.'); render();
+}
 function resetFile(){
   S.sheets=[]; S.plan=null; S.mapping=null; S.issues=[]; S.overrides={}; S.reviewed={}; S.cleanOk=false; S.inferred=false; S.structured=false;
   S.mqueue=[]; S.siteChanges=[]; S.reTouched=false; S.allowRestructure=false; S.moveUsers=false; S.undo=[]; S.demo=false; S.preflight=null; S.confirm=false; S.resetAsk=false; S.idFix={}; S.noBindParents=false; S.jobClassOff=false;
@@ -2583,6 +2652,48 @@ const resetNeedsConfirm=()=>!!(S.inferred||S.cleanOk||Object.keys(S.overrides||{
    and writes the results back to the same collection. The Apply button is the confirmation for any write.
    ======================================================================== */
 let DB=null,COMMENTS=null;
+/* ========================================================================
+   Feedback mode. Test page only (build-test.mjs sets the flag; the live page ships with it off and none of this runs).
+   Each inference the file check shows gets a verdict in the page database, collection "feedback": changed (you overrode it),
+   kept (you moved on without changing it), accepted / refused (the optional buttons). Claude reads it with feedback-report.mjs.
+   No customer value is stored unless "include values" is ticked.
+   ======================================================================== */
+const FEEDBACK_MODE=false;
+const FB={label:'',values:false,testOrg:'',err:'',v:{},run:'f'+Date.now().toString(36)};
+const fbSafe=(x)=>String(x||'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,40);
+const fbKey=(rule)=>(fbSafe(FB.label)||'unlabelled')+'__'+fbSafe(rule);
+async function fbLog(rule,title,verdict,o){ if(!FEEDBACK_MODE) return; o=o||{};
+  const key=fbKey(rule), prev=FB.v[key], act=String(o.act||''), v=String(o.v==null?'':o.v), note=o.note==null?(prev?prev.note:''):String(o.note).slice(0,300);
+  if(prev&&prev.verdict===verdict&&prev.act===act&&prev.v===v&&prev.note===note) return;
+  const at=new Date().toISOString();
+  const rec={rule:fbSafe(rule),title:String(title||rule).slice(0,80),verdict,act,v,note,label:FB.label||'unlabelled',run:FB.run,n:Number(o.n)||0,at,history:(prev&&prev.verdict===verdict&&prev.act===act&&prev.v===v?prev.history:[...(prev?prev.history:[]),{verdict,act,v,at}]).slice(-12)};
+  if(FB.values&&o.line) rec.line=String(o.line).slice(0,400);
+  FB.v[key]=rec;
+  if(!DB){ FB.err='No page database in this view: verdicts are not saved.'; return; }
+  try{ await DB.doc('feedback/'+key).set(rec); FB.err=''; await DB.doc('feedback/meta').set({run:FB.run,label:rec.label,count:Object.keys(FB.v).length,at}); }catch(e){ FB.err='Could not save a verdict: '+((e&&e.message)||e); }
+}
+function fbCommit(){ if(!FEEDBACK_MODE) return; (S.scan||[]).forEach(f=>{ if(!FB.v[fbKey(f.id)]) fbLog(f.id,f.title,'kept',{n:f.n,line:f.line}); }); }
+const FB_ACTS={fixsitegroups:()=>({rule:'group-looks-like-place',title:'Groups that look like places',verdict:'changed',v:'site'}),keepsitegroups:()=>({rule:'group-looks-like-place',title:'Groups that look like places',verdict:'accepted',v:'group'}),catall:(v)=>({rule:'similar-names',title:'Possible matches',verdict:v==='1'?'changed':'accepted',v:v==='1'?'merge':'separate'})};
+function fbOnAct(a,v){ if(!FEEDBACK_MODE) return; v=v==null?'':String(v);
+  if(a==='step'||a==='infer'||a==='infercode'){ fbCommit(); return; }
+  const f=(S.scan||[]).find(x=>x.act===a||(x.acts||[]).some(y=>y.act===a&&String(y.v)===v));
+  if(f){ const prev=FB.v[fbKey(f.id)]; const back=!!(prev&&prev.verdict==='changed'&&prev.act===a&&prev.v===v); fbLog(f.id,f.title,back?'kept':'changed',{act:a,v,n:f.n,line:f.line}); return; }
+  const m=FB_ACTS[a]; if(m){ const r=m(v); fbLog(r.rule,r.title,r.verdict,{act:a,v:r.v}); } }
+const fbDone=()=>Object.keys(FB.v).filter(k=>k.startsWith((fbSafe(FB.label)||'unlabelled')+'__')).length;
+function fbBar(){ return '<div class="testbar" role="alert"><b class="big">TEST VERSION. This is not the live wizard.</b> Do not use it for a customer. Hand-off may write <u>only to your own Mitti test organisation</u>: never paste a customer token here. Your verdicts on the file check are saved for Claude.'+
+  '<div class="row"><label for="fbLabel">Test file label</label><input type="text" id="fbLabel" value="'+esc(FB.label)+'" placeholder="for example test-A"><label for="fbOrg">Your test organisation name</label><input type="text" id="fbOrg" value="'+esc(FB.testOrg)+'" placeholder="exact name in Mitti"><label><input type="checkbox" id="fbVals" '+(FB.values?'checked':'')+'> include values (names, counts in text)</label><span class="small">'+fbDone()+' verdict'+(fbDone()===1?'':'s')+' saved for this label</span></div>'+
+  (FB.testOrg?'':'<div class="small" style="margin-top:4px"><b>Enter your test organisation name:</b> the token check stays locked until you do.</div>')+(FB.err?'<div class="small" style="margin-top:4px"><b>'+esc(FB.err)+'</b></div>':'')+'</div>'; }
+function fbBtns(f){ if(!FEEDBACK_MODE) return ''; const r=FB.v[fbKey(f.id)]||{}; const bt=(v,l,t)=>'<button type="button" class="btn sec sm" data-fb="'+esc(f.id)+'|'+v+'" aria-pressed="'+(r.verdict===v)+'" title="'+t+'">'+l+'</button>';
+  return '<span class="fbv">'+bt('accepted','✓','Right: keep this inference')+bt('refused','✗','Wrong: refuse this inference')+'<input type="text" data-fbnote="'+esc(f.id)+'" value="'+esc(r.note||'')+'" placeholder="why? (optional)" aria-label="Note for '+esc(f.title)+'"></span>'; }
+if(FEEDBACK_MODE){
+  document.title='TEST - '+document.title;
+  document.addEventListener('click',(ev)=>{ const b=ev.target.closest&&ev.target.closest('[data-fb]'); if(!b) return; const [rule,verdict]=b.dataset.fb.split('|'); const f=(S.scan||[]).find(x=>x.id===rule); fbLog(rule,f?f.title:rule,verdict,{n:f?f.n:0,line:f&&f.line}); render(); });
+  document.addEventListener('change',(ev)=>{ const t=ev.target; if(!t||!t.id&&!t.dataset) return;
+    if(t.id==='fbLabel'){ FB.label=t.value.trim().slice(0,40); render(); }
+    else if(t.id==='fbVals'){ FB.values=t.checked; render(); }
+    else if(t.id==='fbOrg'){ FB.testOrg=t.value.trim().slice(0,120); if(DB) DB.doc('feedback/config').set({testOrg:FB.testOrg,at:new Date().toISOString()}).catch(()=>{}); render(); }
+    else if(t.dataset.fbnote){ const f=(S.scan||[]).find(x=>x.id===t.dataset.fbnote); const r=FB.v[fbKey(t.dataset.fbnote)]; fbLog(t.dataset.fbnote,f?f.title:t.dataset.fbnote,r?r.verdict:'kept',{note:t.value,act:r&&r.act,v:r&&r.v,n:f&&f.n,line:f&&f.line}); } });
+}
 const HAND={queued:null,noSince:0,fb:false,expiresAt:0,waitSince:0,can:'',busy:'',msg:'',hint:'',pwLen:0,who:null,whoReq:'',readReq:'',checkReq:'',snap:null,snapLoaded:'',planMeta:null,result:null,approve:null,apply:null,curJson:'',curSha:'',unsubs:[]};
 const curStages=()=>(S.structureOnly?'sites,groups':'sites,groups,users,roles'+(fieldList().some(f=>f.place==='user'&&/STRING|INTEGER|SELECT/.test(f.type))?',fields':''))+((S.allowRestructure&&((S.siteChanges||[]).length||S.topWrap))?',restructure':'')+((S.moveUsers&&S.mode==='migration'&&!S.structureOnly)?',removeold':'');
 const stagesKey=(x)=>String(Array.isArray(x)?x.join(','):x||'').split(',').filter(Boolean).sort().join(',');
@@ -2595,6 +2706,7 @@ function canNote(){ const c=HAND.can; return !COMMENTS?'This view cannot message
 async function initBridge(){
   try{ DB=await claude.use('db'); COMMENTS=await claude.use('comments'); }catch(e){}
   if(!DB){ render(); return; }
+  if(FEEDBACK_MODE){ try{ const c=await DB.doc('feedback/config').get(); if(c&&c.exists&&c.data().testOrg) FB.testOrg=String(c.data().testOrg); }catch(e){} }
   try{ await DB.doc('handoff/secret').delete(); }catch(e){} // a token left from an earlier visit is forgotten when the page opens
   try{ await DB.doc('handoff/secret-emailless').delete(); }catch(e){} // and so is a default password
   try{ await DB.doc('handoff/whoami').delete(); }catch(e){}
@@ -2652,7 +2764,8 @@ async function unreachable(kind,reqId,text,btn,e){
 /* Hand-off, pane 1: which organisation does this token reach, and is it the one on the request and in step 2? */
 function orgNameRel(a,b){ const x=normKey(a),y=normKey(b); if(!x||!y) return 'unknown'; return (x===y||(x.length>=4&&y.includes(x))||(y.length>=4&&x.includes(y)))?'match':'differs'; }
 function whoStatus(w){ const ctxName=(S.ctx.sel&&S.ctx.sel.team)||(S.ctx.summary&&S.ctx.summary.customer)||''; const acctName=(S.account&&S.account.orgName)||''; return {name:w.orgName||'',ctxName,acctName,ctx:orgNameRel(w.orgName,ctxName),acct:orgNameRel(w.orgName,acctName)}; }
-function whoOk(){ const w=HAND.who&&HAND.who.reqId===HAND.whoReq?HAND.who:null; if(!w||!w.ok) return false; const st=whoStatus(w); return (st.ctx!=='differs'&&st.acct!=='differs')||S.ho.override; }
+function testOrgOk(w){ return !FEEDBACK_MODE||(!!FB.testOrg&&!!w&&normKey(w.orgName)===normKey(FB.testOrg)); } // test page: only your own test organisation, no override
+function whoOk(){ const w=HAND.who&&HAND.who.reqId===HAND.whoReq?HAND.who:null; if(!w||!w.ok) return false; if(!testOrgOk(w)) return false; const st=whoStatus(w); return (st.ctx!=='differs'&&st.acct!=='differs')||S.ho.override; }
 async function checkToken(btn){
   const el=$('#htok'); const tok=(el&&el.value||'').trim();
   if(!HAND.hint&&!TOKEN_RE.test(tok)){ HAND.msg='That does not look like an API token. Nothing was saved.'; render(); return; }
@@ -2818,9 +2931,9 @@ function bridgeHandoff(f){
   const wait=(label)=>HAND.waitSince?'<p class="small" style="margin-top:8px">'+(HAND.queued?'Waiting for a Claude session to open':label)+' · <b class="waitclock" id="waitclock">'+clock()+'</b></p>':'';
   /* 1. token */
   let st=''; if(who){ if(!who.ok) st='<div class="alert bad" style="margin-top:8px">The token could not read an organisation. Check that it is a valid Mitti token and try again.</div>'; else { const w=whoStatus(who); const chip=(l,v)=>'<span class="pill '+(v==='match'?'ok':v==='differs'?'bad':'')+'">'+l+': '+(v==='match'?'matches':v==='differs'?'differs':'not known')+'</span> ';
-    st='<div style="margin-top:8px"><p><b>Reaches the organisation “'+esc(w.name)+'”.</b></p><p class="small">'+chip('Onboarding request'+(w.ctxName?' ('+esc(w.ctxName)+')':''),w.ctx)+chip('Account read in step 2'+(w.acctName?' ('+esc(w.acctName)+')':''),w.acct)+'</p>'+((w.ctx==='differs'||w.acct==='differs')?'<div class="alert warn"><label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="hoover" '+(S.ho.override?'checked':'')+'><span>The names differ, but this is the right account.</span></label></div>':'')+'</div>'; } }
+    st=(FEEDBACK_MODE&&!testOrgOk(who)?'<div class="alert bad" style="margin-top:8px"><b>Not your test organisation.</b> This token reaches “'+esc(who.orgName)+'”, and this test page writes only to “'+esc(FB.testOrg||'(not set)')+'”. Press “Forget the token” and use a token from your test organisation.</div>':'')+'<div style="margin-top:8px"><p><b>Reaches the organisation “'+esc(w.name)+'”.</b></p><p class="small">'+chip('Onboarding request'+(w.ctxName?' ('+esc(w.ctxName)+')':''),w.ctx)+chip('Account read in step 2'+(w.acctName?' ('+esc(w.acctName)+')':''),w.acct)+'</p>'+((w.ctx==='differs'||w.acct==='differs')?'<div class="alert warn"><label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="hoover" '+(S.ho.override?'checked':'')+'><span>The names differ, but this is the right account.</span></label></div>':'')+'</div>'; } }
   const p1=(HAND.hint?'<p class="small">Token saved (ends <span class="mono">'+esc(HAND.hint)+'</span>).'+tokenLeft()+' <button class="btn sec sm" data-act="forgettok" '+(HAND.busy?'disabled':'')+'>Forget the token</button></p>':'<label class="f" for="htok">Mitti API token</label><input type="password" id="htok" autocomplete="off" placeholder="Same token as step 2, only for this upload" style="max-width:460px">')+
-   '<div class="row" style="margin-top:8px"><button class="btn" data-act="checktok" '+((HAND.busy||HAND.waitSince)?'disabled title="Waiting for Claude"':'')+'>'+(HAND.busy==='who'?'Sending…':who?'Check the token again':'Check the token')+'</button></div>'+sessionBits+(HAND.whoReq&&!who?wait('Waiting for Claude'):'')+st;
+   '<div class="row" style="margin-top:8px"><button class="btn" data-act="checktok" '+((HAND.busy||HAND.waitSince)?'disabled title="Waiting for Claude"':(FEEDBACK_MODE&&!FB.testOrg)?'disabled title="Enter your test organisation name in the red bar first"':'')+'>'+(HAND.busy==='who'?'Sending…':who?'Check the token again':'Check the token')+'</button></div>'+sessionBits+(HAND.whoReq&&!who?wait('Waiting for Claude'):'')+st;
   /* 2. before the dry run */
   const p2=(roles.length?'<h3>Roles to create</h3><p class="small muted">Mitti creates roles by hand: create each one, then paste its ID in Structure › Roles so people can be assigned. '+roles.length+' role'+(roles.length>1?'s':'')+':</p><ul class="clean small">'+roles.slice(0,12).map(x=>'<li><b>'+esc(x.name)+'</b>'+(S.roleIds[x.id]?' <span class="pill ok">ID pasted</span>':'')+' <span class="muted">'+esc(x.description)+'</span></li>').join('')+'</ul><button class="btn sec sm" data-act="dlroles">Download roles.csv</button>':'<p class="small muted">No roles to create.</p>')+
    manualLists()+pwBox()+newRootsHtml()+'<label style="display:flex;gap:8px;align-items:flex-start;margin-top:10px"><input type="checkbox" id="structonly" '+(S.structureOnly?'checked':'')+'><span><b>Sites and groups only.</b> No users are created, so no seats are used or bought.</span></label>'+
@@ -2894,15 +3007,16 @@ function fixSiteGroups(only){ // only: names of the groups to convert; none give
     if(!nm){ dropGroup(g); continue; }
     const tgt=S.plan.groups.find(x=>x!==g&&normKey(x.name)===normKey(nm)); const old=g.name; notes.push(old+' → '+nm);
     S.plan.users.forEach(u=>{ if(u.groups.some(x=>normKey(x)===normKey(old))){ u.groups=u.groups.filter(x=>normKey(x)!==normKey(old)); if(!u.groups.some(x=>normKey(x)===normKey(nm))) u.groups.push(nm); } });
-    if(tgt) S.plan.groups=S.plan.groups.filter(x=>x!==g); else { g.name=nm; if(/^People in the /.test(g.description)) g.description='People in the '+nm+' function. Used for shared access, assignments and reporting.'; }
+    if(tgt) S.plan.groups=S.plan.groups.filter(x=>x!==g); else { g.name=nm; if(/^People in the /.test(g.description)) g.description='People in the '+nm+' function.'; }
   }
   S.issues=S.issues.filter(i=>i.type!=='sitegroup'||(onlyK&&!onlyK.has(normKey(i.group)))); for(const g of S.plan.groups) g.count=S.plan.users.filter(u=>u.groups.some(x=>normKey(x)===normKey(g.name))).length; S.dirty=true;
   S.claudeNotes.push('Groups that were places or repeated a site: '+(notes.join('; ')||'none changed')+'.'); toast(onlyK?'Done: '+(notes.join('; ')||'nothing changed'):'Places became sites, teams stayed groups'); render();
 }
 document.addEventListener('click',async(ev)=>{
   const b=ev.target.closest('[data-act]'); if(!b) return; const a=b.dataset.act; const p=b.dataset.p;
+  if(FEEDBACK_MODE) fbOnAct(a,b.dataset.v);
   switch(a){
-    case 'step': if(Number(b.dataset.i)>=4&&!unlocked()){ toast(LOCK_TXT); return; } if(Number(b.dataset.i)>=5&&!structureOk()){ toast('Validate the four Structure tabs first.'); return; } if(S.step===4) S.structured=true; S.step=Number(b.dataset.i); S.demo=false; break;
+    case 'step': if(noFileLock(Number(b.dataset.i))){ toast(NOFILE_TXT); return; } if(Number(b.dataset.i)>=4&&!unlocked()){ toast(LOCK_TXT); return; } if(Number(b.dataset.i)>=5&&!structureOk()){ toast('Validate the four Structure tabs first.'); return; } if(S.step===4) S.structured=true; S.step=Number(b.dataset.i); S.demo=false; break;
     case 'theme': { const r=document.documentElement; const cur=r.getAttribute('data-theme'); const dark=cur?cur==='dark':matchMedia('(prefers-color-scheme:dark)').matches; r.setAttribute('data-theme',dark?'light':'dark'); return; }
     case 'chat': S.chatOpen=!S.chatOpen; break;
     case 'undo': undo(); return;
@@ -2975,6 +3089,8 @@ document.addEventListener('click',async(ev)=>{
     case 'keepinactive': S.keepInactive=!S.keepInactive; buildPlan(); break;
     case 'catall': { const el0=document.getElementById('cat-'+b.dataset.cat); if(el0) S._anc={id:'cat-'+b.dataset.cat,top:el0.getBoundingClientRect().top}; const c=cleanCats()[b.dataset.cat]; if(c){ c.items.forEach(i=>{ S.overrides[i.key]=b.dataset.v==='1'; }); S.reviewed[c.key]=true; buildPlan(); } break; }
     case 'sample': loadSample(); return;
+    case 'demostory':{ const cur=storyChosen().slice(); const id=b.dataset.id; S.demoStories=cur.includes(id)?cur.filter(x=>x!==id):[...cur,id]; break; }
+    case 'resetacct': if(!S.acctAsk){ S.acctAsk=true; clearTimeout(S._at); S._at=setTimeout(()=>{ S.acctAsk=false; render(); },5000); break; } clearTimeout(S._at); resetAccount(); return;
     case 'resetfile': if(resetNeedsConfirm()&&!S.resetAsk){ S.resetAsk=true; clearTimeout(S._rt); S._rt=setTimeout(()=>{ S.resetAsk=false; render(); },5000); break; } clearTimeout(S._rt); resetFile(); return;
     case 'pickreq': pickRequest(b.dataset.id); return;
     case 'clearreq': S.ctx.sel=null; S.reqs.q=''; render(); return;

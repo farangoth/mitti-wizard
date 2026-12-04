@@ -23,6 +23,10 @@ let fails=0; const ok=(c,m)=>{ console.log((c?'PASS ':'FAIL ')+m); if(!c) fails+
  ok(/Apprentices/.test(u.A[2])&&/Guest/.test(u.F[2])&&/Function leads|Supervisors|Managers/.test(u.C[2])&&/Course design/.test(u.D[2])&&/Standard/.test(u.E[2]),'seat first, then profile: '+JSON.stringify(r.users));
  ok(!r.users.some(x=>/Administrator/.test(x[2])),'Admin is proposed but never given to anyone');
  ok(r.roles.filter(x=>x[2]).length>=3,'seat-default profiles are flagged bySeat (no manual assignment)');
+ const demo=await p.evaluate(()=>{ const h=demoView(); const lrn=S.plan.roles.find(x=>x.kind==='learner'); return {h,learnerPerms:lrn.permissions.length}; });
+ ok(/Exists by default/.test(demo.h)&&/>New</.test(demo.h),'demo Roles: Admin says "Exists by default", the others say New (no account read)');
+ ok(/Lite seat: Everything on a Basic seat/.test(demo.h)&&/Basic seat: Issues/.test(demo.h)&&/Full seat: Every permission/.test(demo.h),'demo Roles: each role shows what its seat can include');
+ ok(demo.learnerPerms===0,'Trainee gets no API permission (training access comes from the seat permission set)');
  // no context and no file signal: nothing is invented
  const none=await p.evaluate(()=>{ S.account=null; S.api.connected=false; S.ctx.summary=null; S.ctx.manual=''; S.ctx.ledger=[]; S.sheets=[{file:'a.csv',name:'S',headers:['Email','First name','Last name'],rows:[['a@x.example','A','B']]}]; S.mapping=profileSheets(); buildPlan(); return S.plan.roles.length; });
  ok(none===0,'with no calls and no file signal no role is proposed');

@@ -8,7 +8,7 @@
     "node": ">=18"
   },
   "scripts": {
-    "test": "node --test test/runner.test.mjs test/wizard-engine.test.mjs test/bridge.test.mjs test/header-detect.test.mjs test/matcher.test.mjs test/clean-rules.test.mjs test/ledger.test.mjs test/restructure.test.mjs test/names.test.mjs test/bulk.test.mjs",
+    "test": "node --test test/runner.test.mjs test/wizard-engine.test.mjs test/bridge.test.mjs test/header-detect.test.mjs test/matcher.test.mjs test/clean-rules.test.mjs test/ledger.test.mjs test/restructure.test.mjs test/names.test.mjs test/bulk.test.mjs test/feedback.test.mjs",
     "test:e2e": "node test/run-e2e.mjs"
   }
 }

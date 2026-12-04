@@ -17,9 +17,9 @@ let fails=0; const ok=(c,m)=>{ console.log((c?'PASS ':'FAIL ')+m); if(!c) fails+
  // 4. demo: three columns, one example, ask-the-customer only when nothing was decided
  const d=await p.evaluate(()=>{ S.ctx.ledger=[]; S.ctx.summary={buildDecisions:{sites:{questions:['Which depots are in scope?']},groups:{questions:['Who owns trainings?']}}}; S.ctx.dec={};
    S.plan.groups=[{id:'g1',name:'Harbor trainees',description:'',status:'new',count:4}]; S.plan.users.forEach((u,i)=>{ u.groups=['Harbor trainees']; });
-   const a=accessExample()+askCustomerCard(); const withDecision=(S.ctx.dec.groups='Groups by team',askCustomerCard()); S.ctx.dec={}; return {a,withDecision}; });
+   S.demoStories=['training','template','action']; const a=accessExample()+askCustomerCard(); const withDecision=(S.ctx.dec.groups='Groups by team',askCustomerCard()); S.ctx.dec={}; return {a,withDecision}; });
  ok(/Where people work/.test(d.a)&&/What people do/.test(d.a)&&/What people can do/.test(d.a)&&/grid-template-columns/.test(d.a),'the explanation has three columns');
- ok(/Group × Membership assignation rule/.test(d.a)&&/Harbor trainees/.test(d.a),'one example under the columns: a training for a group, with no unverified claim')&&0||ok(!/new members of the group/.test(d.a),'the example makes no claim about new members');
+ ok(/Assign this course to/.test(d.a)&&/Harbor trainees/.test(d.a),'the stories follow the columns: a training for a group, with the plan\'s own names')&&0||ok(!/new members of the group/.test(d.a),'the example makes no claim about new members');
  ok(/Ask the customer/.test(d.a)&&/Which depots/.test(d.a)&&/Who owns trainings/.test(d.a),'open questions move to the demo');
  ok(!/Who owns trainings/.test(d.withDecision)&&/Which depots/.test(d.withDecision),'a question is dropped when a decision was made on that area');
  // 5. sources are read in order, and later ones are skipped when there is enough
