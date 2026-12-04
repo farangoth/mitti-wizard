@@ -24,6 +24,7 @@ Ordered by area. "Needs OK" means it changes what you see or click, so it waits 
 | Date | Trigger | What the user had to do | Proposed fix | Needs OK |
 |---|---|---|---|---|
 | 2026-12-04 | Clément | Groups that repeat a site (name of a site, members already on it) were still made | Left out by default with one optional "Make them groups anyway" button. Built, tested. Open: groups that combine a place and a function ("NSW Warehouse") need example names to split safely | Partly |
+| 2026-12-04 | Clément, comment on File check item "Other roles" (test page): "no select are actually efficient" | Unclear (asked back in the thread). Possibly: the File check choices (one button per line) are not efficient | Wait for the answer before any change | Yes |
 
 ### Runner, bulk jobs and the page database
 
