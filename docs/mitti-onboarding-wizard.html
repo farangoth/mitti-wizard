@@ -346,10 +346,39 @@ const $=(s,r=document)=>r.querySelector(s);
 const esc=(v)=>String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid=()=>Math.random().toString(36).slice(2,9);
 const PERMS=['PERMISSION_TYPE_CREATE_USERS','PERMISSION_TYPE_MANAGE_USER_MEMBERSHIP','PERMISSION_TYPE_EDIT_USERS','PERMISSION_TYPE_VIEW_USERS','PERMISSION_TYPE_CHANGE_USER_STATUS','PERMISSION_TYPE_VIEW_DOCUMENTS','PERMISSION_TYPE_LINK_DOCUMENTS','PERMISSION_TYPE_MANAGE_DOCUMENTS']; // the 8 listed in the developer docs (Roles). CREATE_SITES and EDIT_SITES are not listed there
+/* The web app's "Create global role" form (read from the Full, Lite and Basic seat captures, 2026-12-04): section, then each box with the seats that offer it (F full, L lite, B basic). Only what was seen. */
+const UI_SECS=[
+ ['Platform management',[['Organization','F'],['Billing','F'],['Permissions','F'],['Manage fields','F'],['Users','F'],['Credentials','F'],['Sites','F'],['Groups','F']]],
+ ['Templates',[['Create','F'],['Global Response Sets','F'],['Upload to Shared Library','F'],['Report layouts','F']]],
+ ['Training',[['Administration','F'],['Manage teams','FL'],['Create courses (restricted)','FL'],['Manage content (all)','FL'],['Access','FL']]],
+ ['Actions',[['Settings','F']]],
+ ['Issues',[['Settings','FLB'],['Access','FLB']]],
+ ['Investigations',[['Settings','F'],['Manage','F'],['Create','F'],['View','F']]],
+ ['OSHA',[['Access','F']]],
+ ['Schedules',[['Manage','F'],['Create','F']]],
+ ['Sensors',[['Manage','F'],['Access','FLB']]],
+ ['Assets',[['Settings','F'],['Maintenance','F'],['Manage','F'],['Access','FLB']]],
+ ['Heads Up',[['Manage','F'],['Create','F']]],
+ ['Analytics',[['Manage','F'],['Create dashboards (site-based)','F'],['Create dashboards (individual-based)','F'],['View','FL']]],
+ ['Documents',[['Administrator','F']]],
+ ['Lone Worker',[['Settings','F'],['Manage','FL'],['Access','F']]],
+ ['Contractors',[['Approve companies','F'],['Manage companies','F'],['Access all companies','FLB']]],
+ ['AI Assistant',[['Access','FL']]],
+ ['External AI tools (MCP)',[['Read','F'],['Write','F']]],
+ ['Manufacturing',[['Admin','F'],['Operator','FL']]],
+ ['Data Management',[['Manage all data','F'],['View all data','F'],['Enable for mobile app','F']]]];
+const UI_GUARD=new Set(['Platform management','Data Management']); // never ticked in a role that is not the administrator: they change settings and override every access rule
+const UI_BOX=new Map(); for(const [sec,items] of UI_SECS) for(const [n,seats] of items) UI_BOX.set(normKey(sec+' '+n),{label:sec+' > '+n,sec,seats});
+const SEAT_LETTER={SUBSCRIPTION_SEAT_TYPE_PREMIUM:'F',SUBSCRIPTION_SEAT_TYPE_LITE:'L',SUBSCRIPTION_SEAT_TYPE_COLLABORATOR:'B'};
+const UI_TEXT=UI_SECS.map(([sec,items])=>sec+': '+items.map(([n,seats])=>n+' ('+seats+')').join(', ')).join('; ');
+function boxLabel(x){ const b=UI_BOX.get(normKey(String(x||'').replace(/\s*[>\u203a\u00bb:]\s*/g,' '))); return b?b.label:''; }
+/* The boxes a role may keep: real labels only, nothing guarded unless it is the administrator, and nothing a given seat does not offer */
+function roleBoxes(list,seat,admin){ const out=[]; for(const x of (list||[])){ const l=boxLabel(x); if(!l) continue; const b=UI_BOX.get(normKey(l.replace(' > ',' '))); if(!admin&&UI_GUARD.has(b.sec)) continue; if(seat&&!b.seats.includes(SEAT_LETTER[seat])) continue; if(!out.includes(l)) out.push(l); } return out; }
+function seatForBoxes(labels){ let n=0; for(const l of (labels||[])){ const b=UI_BOX.get(normKey(String(l).replace(' > ',' '))); if(!b) continue; n=Math.max(n,b.seats.includes('B')?0:b.seats.includes('L')?1:2); } return ['SUBSCRIPTION_SEAT_TYPE_COLLABORATOR','SUBSCRIPTION_SEAT_TYPE_LITE','SUBSCRIPTION_SEAT_TYPE_PREMIUM'][n]; }
 const SEATS={
   SUBSCRIPTION_SEAT_TYPE_PREMIUM:{label:'Full seat',cls:'bad',note:'A paid seat.'},
   SUBSCRIPTION_SEAT_TYPE_LITE:{label:'Lite seat',cls:'warn',note:'Lite seat.'},
-  SUBSCRIPTION_SEAT_TYPE_COLLABORATOR:{label:'Collaborator seat',cls:'warn',note:'Collaborator seat.'}
+  SUBSCRIPTION_SEAT_TYPE_COLLABORATOR:{label:'Basic seat',cls:'warn',note:'Basic seat (Collaborator in the API).'}
 };
 const MAX_DEPTH=5;
 const ROLE_BOX=/^(info|admin|hse|team|office|contact|hello|reception|support|sales|enquiries|helpdesk|noreply|no-reply)@/i;
@@ -361,8 +390,8 @@ const INTERP='"buildDecisions":{"sites":'+DEC_SHAPE+',"groups":'+DEC_SHAPE+',"ro
 const RULES=`Mitti structure rules:
 - SITES are physical or organisational locations that people work at. Mitti's 5 levels, top to bottom: Country, State, Region, Area, Site (accounts can rename them). Level 5, Site, is where work happens; the levels above only group sites. Levels cannot be skipped, and a site's level cannot be changed once it exists. Build from the bottom up: put the real locations at level 5, then add Area, Region, State and Country above them only as the data needs them. Every branch must end at level 5 (work is recorded only at the lowest level), all branches under one top-level site have the same depth, and one level holds ONE type of site (never a country next to a city on the same level). Site names must not repeat parents ("Leeds Depot" under "North", not "North - Leeds Depot - Zone 1" flat).
 - GROUPS are cross-cutting collections of people by function, trade, team, shift, discipline or purpose (e.g. "Health & Safety Leads", "Night Shift", "Maintenance"). Groups are about who people are, not where they work: location belongs to the site tree and membership of a site carries location. A group may still follow a place naming convention (for example "Leeds - Cooks") and a site may be a team or a project, so never refuse one: flag it and let the user choose.
-- ROLES are permission bundles assigned to a user on a site (or group). They are created manually by the account admin. Allowed permissions: ${PERMS.join(', ')}.
-- Role profiles. Core features are Issue, Action, Asset, Inspection, Template, Schedule. Propose only the profiles the calls, use cases and file justify: Admin (full access); Function leads (core features management + analytics by site); Standard (Full seat: core features + individual analytics); Course design (training management + custom analytics); a training-access-only role for learners (Lite seat); Guest (Collaborator seat: issue reporting and action assignment). Name each in the customer's own words and language, never more than 15 roles in total.
+- ROLES are global roles that the account admin makes by hand in the web app: a seat type (Full, Lite or Basic) and boxes to tick, each written Section > Name (for example Training > Access). Return them in "permissions". Use only these boxes, and each only with a seat that offers it (F full, L lite, B basic): ${UI_TEXT}. Never tick Platform management or Data Management in a role that is not the administrator.
+- Role profiles. Core features are Issue, Action, Asset, Inspection, Template, Schedule. Propose only the profiles the calls, use cases and file justify: Admin (full access); Function leads (core features management + analytics by site); Standard (Full seat: core features + individual analytics); Course design (training management + custom analytics); a training-access-only role for learners (Lite seat); Guest (Basic seat: issue reporting). Name each in the customer's own words and language, never more than 15 roles in total.
 - Names must never contain double quotes, the pipe character, location suffixes after a pipe, or ID-like strings (UUIDs, codes such as ST0045, long digit strings). IDs belong in a separate attribute, not in the name.
 - Exception for location-flavoured groups: keep one only when the call decisions in the context explicitly ask for it (for example regional groups used for analytics alongside a site hierarchy). Otherwise remove it and use the site tree.
 - Sites and access: keep head-office users in their own site; add a level above sites so regional managers inherit access to the sites below; assign access by group rather than by person.
@@ -631,7 +660,7 @@ function jobClass(title){ const t=normKey(title); if(!t) return ''; const words=
   return ''; }
 function roleHint(title){ const t=normKey(title); if(!t) return null;
   if(RH_ADMIN.test(t)) return {role:'Admin',text:'Could be an admin (title says administrator). Never set for you: decide in Mitti.'};
-  if(RH_GUEST.test(t)) return {role:'Guest',text:'Looks like a guest or outside worker: a Collaborator seat is probably enough.'};
+  if(RH_GUEST.test(t)) return {role:'Guest',text:'Looks like a guest or outside worker: a Basic seat is probably enough.'};
   if(RH_LEAD.test(t)&&!/chef de partie|commis/.test(t)) return {role:'Lead',text:'Looks like a lead or manager. Full is the paid seat: only if they inspect or manage.'};
   return null; }
 
@@ -765,6 +794,16 @@ const SITE_RANK=[[/(^| )(company|brand|banner|entity|organi[sz]ation|org|societe
 function siteRank(h){ const n=normKey(h); for(const [re,r] of SITE_RANK) if(re.test(n)) return r; return 5; }
 /* Header words give a first level order. The data corrects it when every value of one column sits under one value of another (every country inside one region) and the parent has fewer values. */
 const _ordMemo=new WeakMap();
+/* Two site columns that hold the old and the new name of the same place ("Pottstown PA" / "Pottstown"): read as two levels they stack, Old > New. Only proposed, never changed alone. Needs 5+ rows with both filled, and most of them close names that are not identical. */
+function detectAltCols(sh,idx,cols){
+  const out=[]; if(cols.length<2||cols.length>8) return out;
+  for(let i=0;i<cols.length;i++) for(let j=i+1;j<cols.length;j++){
+    let both=0,close=0,same=0; const seen=new Set();
+    for(const r of sh.rows){ const x=String(r[idx[cols[i]]]||'').trim(), y=String(r[idx[cols[j]]]||'').trim(); if(!x||!y) continue; both++; const k=normKey(x)+'|'+normKey(y); if(seen.has(k)) continue; seen.add(k); if(normKey(x)===normKey(y)){ same++; continue; } if(siteRel(x,y)) close++; }
+    const d=seen.size; if(both>=5&&d>=5&&close>=0.7*(d-same)&&close>=3&&same<0.5*d&&close>=0.3*d) out.push({a:cols[i],b:cols[j],kind:'the old and the new name of the same place',use:cols[j]});
+  }
+  return out;
+}
 function orderSiteCols(sh,idx,cols){
   if(cols.length<2||cols.length>8) return {cols,notes:[]};
   const key=cols.join('\u0001'); const memo=_ordMemo.get(sh); if(memo&&memo.key===key) return memo.res;
@@ -903,6 +942,7 @@ function matchPermissionSet(r,list){ if(!list.length) return null; let best=null
 function roleHeuristic(name){
   const n=name.toLowerCase();
   if(/admin|owner|super ?user/.test(n)) return PERMS.slice();
+  if(/\b(learners?|trainees?|apprenant\w*|apprentices?|alumn\w*|aprendiz\w*|azubi\w*|lernende\w*|students?|stagiaires?)\b/.test(n)) return []; /* training access is a permission set entry that comes with the Lite seat, not a role permission */
   if(/manager|head|director|lead(er)?\b|coordinator/.test(n)) return ['PERMISSION_TYPE_MANAGE_USER_MEMBERSHIP','PERMISSION_TYPE_VIEW_USERS','PERMISSION_TYPE_VIEW_DOCUMENTS','PERMISSION_TYPE_LINK_DOCUMENTS'];
   if(/supervisor|foreman|team lead/.test(n)) return ['PERMISSION_TYPE_MANAGE_USER_MEMBERSHIP','PERMISSION_TYPE_VIEW_USERS','PERMISSION_TYPE_VIEW_DOCUMENTS'];
   return ['PERMISSION_TYPE_VIEW_USERS','PERMISSION_TYPE_VIEW_DOCUMENTS'];
@@ -923,7 +963,7 @@ function splitName(full){
   const p=full.split(/\s+/); return [p[0],p.slice(1).join(' ')];
 }
 function buildPlan(){
-  S.confirm=false; S.confirmSig=0; S.undo=[]; // a rebuilt plan is a different plan: an old tick or undo step must not apply to it
+  S.altCols=[]; S.confirm=false; S.confirmSig=0; S.undo=[]; // a rebuilt plan is a different plan: an old tick or undo step must not apply to it
   const M=S.mapping, issues=[], over=S.overrides;
   let nameCache={}; const keepRaw=new Set(), sfx=new Map();
   const clean=(raw,kind)=>{
@@ -966,6 +1006,7 @@ function buildPlan(){
     const sheetVal=m.sheetValueAs?clean(sh.name,m.sheetValueAs):null;
     if(m.sheetValueAs&&!dimOf(sh.name)) issues.push({id:uid(),type:'sheet',sev:'warn',note:'Sheet name "'+sh.name+'" is used as a '+m.sheetValueAs+' name. Confirm it, or ask Claude to re-read the file.'});
     const so=orderSiteCols(sh,idx,colsAs('site').sort((a,b)=>(m.cols[a].rank??5)-(m.cols[b].rank??5))); const siteCols=so.cols; so.notes.forEach(note=>issues.push({id:uid(),type:'level',sev:'info',note}));
+    const altFound=detectAltCols(sh,idx,siteCols); S.altCols.push(...altFound); const altUse=new Map(); if(S.altOn) for(const a of altFound) altUse.set(a.use===a.b?a.a:a.b,a.use); /* read as one level: the other column is skipped on rows where the kept one is filled */
     for(const r of sh.rows){
       const e0=String(r[idx[colsAs('email')[0]]]||'').trim().toLowerCase().split(/[;,\s]/)[0];
       const eid=colsAs('empid')[0]; const empid=eid?String(r[idx[eid]]||'').trim().toLowerCase().replace(/\s+/g,''):'';
@@ -978,7 +1019,7 @@ function buildPlan(){
       const sc=colsAs('seat')[0]; if(sc) rec.seat=seatFromText(r[idx[sc]]);
       const stc=colsAs('status')[0]; if(stc&&INACTIVE.test(normKey(String(r[idx[stc]]||'')))) rec.inactive=true;
       for(const h of colsAs('allsites')){ const v=String(r[idx[h]]||'').trim(); if(v&&!/^(0|no|non|n|false|faux|nein|nao|não|-)$/i.test(v)) rec.allSites=true; }
-      for(const h of siteCols){ const v=String(r[idx[h]]||'').trim(); if(!v) continue; if(isAllVal(v)){ rec.allSites=true; continue; } const c=bump('site',h,v); if(c){ rec.site.push({v:c.name,col:h,cc:c.cc||''}); if(c.hints.length) rec.hints.push(...c.hints); } }
+      for(const h of siteCols){ const v=String(r[idx[h]]||'').trim(); if(!v) continue; if(altUse.has(h)&&String(r[idx[altUse.get(h)]]||'').trim()) continue; if(isAllVal(v)){ rec.allSites=true; continue; } const c=bump('site',h,v); if(c){ rec.site.push({v:c.name,col:h,cc:c.cc||''}); if(c.hints.length) rec.hints.push(...c.hints); } }
       for(const dim of ['group','role']){ if(dim==='group'&&(GS==='titles'||GS==='none')) continue; for(const h of colsAs(dim)){ String(r[idx[h]]||'').split(/[;,\n\/]+/).map(x=>x.trim()).filter(Boolean).forEach(x=>{ const exId=dim==='group'&&/\|\|role_[0-9a-f]{8,}"?$/i.test(x); if(exId) x=x.replace(/\|\|[^|]*$/,'').trim(); /* an account export writes Name||role_id: the id is dropped and the group is a real one */ if(dim==='group'&&isSeatWord(x)){ rec.seatHint=rec.seatHint||seatFromText(x); return; } const c=bump(dim,'*',x); if(c){ rec[dim].push(c.name); if(dim==='group'){ srcCol.add(c.name); if(exId) srcEx.add(c.name); if(!srcColH.has(h)) srcColH.set(h,new Set()); srcColH.get(h).add(c.name); } } }); } }
       for(const h of colsAs('job')){ String(r[idx[h]]||'').split(/[;\n]+/).map(x=>x.trim()).filter(Boolean).forEach(x=>{ if(isSeatWord(x)){ rec.seatHint=rec.seatHint||seatFromText(x); return; } if(GS==='columns'||GS==='none'){ rec.job.push(cleanName(x).name); return; } const jc=(S.jobClassOff?'':jobClass(x)); const c=bump('group','*',jc||x); if(c){ rec.group.push(c.name); rec.job.push(jc?cleanName(x).name:c.name); srcJob.add(c.name); if(jc){ jobMapped.set(cleanName(x).name,jc); let cd=jobCand.get(jc); if(!cd){ cd={titles:new Set(),people:new Set()}; jobCand.set(jc,cd); } cd.titles.add(cleanName(x).name); cd.people.add(rec); cd.words=cd.words||new Map(); cd.words.set(cleanName(x).name,(cd.words.get(cleanName(x).name)||0)+1); } else jobOther.add(cleanName(x).name); } }); }
       for(const h of colsAs('flag')){ if(FLAG.test(String(r[idx[h]]||'').trim())){ const dim=m.cols[h].dim||'group'; const c=bump(dim,dim==='site'?h:'*',h); if(c){ if(dim==='site') rec.site.push({v:c.name,col:h}); else { rec[dim].push(c.name); if(dim==='group'){ srcCol.add(c.name); if(!srcColH.has(h)) srcColH.set(h,new Set()); srcColH.get(h).add(c.name); } } } } }
@@ -1103,11 +1144,12 @@ function buildPlan(){
   for(const g of ((S.groupSource||'both')==='both'&&S.claudeExtras!==false?(S.mapping.groups||[]):[])){ const c=clean(g.name,'group').name; const gg=addGroup(c,g.description,'claude',g.rationale); if(gg&&g.description) gg.description=g.description; }
   /* roles */
   const rmap=new Map();
-  const addRole=(name,desc,perms,src,why)=>{ const k=keyOf(name); if(!k) return; let r=rmap.get(k); if(!r){ r={id:uid(),name,description:desc||'',permissions:perms&&perms.length?perms.filter(p=>PERMS.includes(p)):roleHeuristic(name),rationale:why||'',src}; rmap.set(k,r);} else { if(desc&&!r.description) r.description=desc; if(perms&&perms.length&&src==='claude') r.permissions=perms.filter(p=>PERMS.includes(p)); } return r; };
+  const addRole=(name,desc,perms,src,why)=>{ const k=keyOf(name); if(!k) return; let r=rmap.get(k); const kd=roleKindOf(name), api=(perms||[]).filter(p=>PERMS.includes(p)), bx=roleBoxes(perms,null,kd==='admin'); /* Claude answers with form boxes (Section > Name); the guard drops Platform management and Data Management for any role but the administrator */
+    if(!r){ r={id:uid(),name,description:desc||'',permissions:api.length?api:roleHeuristic(name),boxes:bx.length?bx:(ROLE_BOXES[kd]||[]),rationale:why||'',src}; rmap.set(k,r);} else { if(desc&&!r.description) r.description=desc; if(perms&&perms.length&&src==='claude'){ if(api.length) r.permissions=api; if(bx.length) r.boxes=bx; } } return r; };
   for(const k of Object.keys(vals.role)) for(const v of Object.keys(vals.role[k])) addRole(cv('role','*',v),'',null,'file');
   for(const d of defs.role) addRole(cv('role','*',d.name),d.desc,null,'file');
   for(const r of (S.claudeExtras!==false?(S.mapping.roles||[]):[])){ const c=clean(r.name,'role').name; addRole(c,r.description,r.permissions,'claude',r.rationale); }
-  for(const r of rmap.values()){ if(!r.description) r.description=('Role for '+r.name.toLowerCase()+' responsibilities.').slice(0,200); r.description=r.description.slice(0,200); }
+  for(const r of rmap.values()){ if(!r.description) r.description=('Role for '+r.name.toLowerCase()+' responsibilities.').slice(0,200); r.description=r.description.slice(0,1000); }
   for(const r of recs) for(const j of r.job){ const g=gmap.get(keyOf(cv('group','*',j))); if(g&&!g.rationale) g.rationale='From the job title column'; }
   /* groups that look like places or projects: a hint only. A site can be a team or a project, and a group may follow a naming convention, so the user decides (the default keeps the group). */
   { const fs=flatSites(root); const tkc=new Map(); for(const f of fs){ for(const w of new Set(normKey(f.n.name).split(' '))) if(w.length>=4&&!GENERIC_SITE_TOKENS.has(w)) tkc.set(w,(tkc.get(w)||0)+1); }
@@ -1231,6 +1273,7 @@ function buildPlan(){
   S.scan=[];
   if(S.inactiveN) S.scan.push({id:'inactive',title:'Inactive people',n:S.inactiveN,line:S.inactiveN+' people are marked inactive (left, suspended, ...) in the Status column. '+(S.keepInactive?'Resolution: they are kept as users.':'Resolution: they are left out of the plan, so no seat is used for them.'),act:'keepinactive',actLabel:S.keepInactive?'Leave them out':'Include them'});
   if((S.roleBoxes||[]).length) S.scan.push({id:'rolebox',title:'Role mailboxes',n:S.roleBoxes.length,line:S.roleBoxes.length+' address'+(S.roleBoxes.length>1?'es look':' looks')+' like a team mailbox, not a person ('+S.roleBoxes.slice(0,3).join(', ')+(S.roleBoxes.length>3?' and '+(S.roleBoxes.length-3)+' more':'')+'). Nothing was changed: each is kept as one person. Check with the customer that a real person logs in with it.'});
+  if((S.altCols||[]).length){ const a=S.altCols[0], more=S.altCols.length>1?' (and '+(S.altCols.length-1)+' more pair'+(S.altCols.length>2?'s':'')+')':''; S.scan.push({id:'altcols',title:'Two columns, one level',n:S.altCols.length,line:'Columns "'+a.a+'" and "'+a.b+'" look like '+a.kind+more+'. '+(S.altOn?'Resolution: read as one level, using "'+a.use+'" when it is filled.':'Nothing was changed: they are read as two levels, one above the other. If it is one place written twice, I can read them as one.'),act:'altcols',actLabel:S.altOn?'Read them as two levels':'Read them as one level'}); }
   if(S.orgParent&&(S.orgParent.n||S.orgParent.off)) S.scan.push({id:'orgparent',title:'Under the main site',n:S.orgParent.n,line:'"'+S.orgParent.name+'" already holds '+S.orgParent.below+' of the account\'s sites. '+(S.orgParent.off?'You chose to keep the new top-level sites on their own.':'Resolution: the '+S.orgParent.n+' new top-level site'+(S.orgParent.n>1?'s go':' goes')+' under it, so they sit with the others.'),act:'orgparent',actLabel:S.orgParent.off?'Put them under it':'Keep them on their own'});
   if((S.parentHints||[]).length) S.scan.push({id:'parenthint',title:'Looks like an existing parent',n:S.parentHints.length,line:S.parentHints.slice(0,3).map(h=>'"'+h.site+'" looks like "'+h.parent+'", which already has '+h.kids+' site'+(h.kids>1?'s':'')+' below it').join('; ')+(S.parentHints.length>3?' and '+(S.parentHints.length-3)+' more':'')+'. If it is the same place, use the existing site: its people may need to be on the parent too. Nothing was changed.'});
   if(S.sameDropped&&S.sameDropped.length) S.scan.push({id:'samegroups',title:'Groups that repeat a site',n:S.sameDropped.length,line:S.sameDropped.length+' group'+(S.sameDropped.length>1?'s have':' has')+' the name of a site and only people who are already on that site ('+S.sameDropped.slice(0,3).join(', ')+(S.sameDropped.length>3?' and '+(S.sameDropped.length-3)+' more':'')+'). Resolution: no group is made for '+(S.sameDropped.length>1?'them':'it')+'; the site already says where they work.',act:'keepsamegroups',actLabel:'Make them groups anyway'});
@@ -1348,7 +1391,7 @@ function planJson(stamp){
     changes:(S.allowRestructure?[...(S.siteChanges||[]),...topWrapMoves()]:[]).filter(c=>c&&c.id&&c.type).map(c=>({type:c.type,id:c.id,name:c.name||'',from:c.from||'',newParentId:c.newParentId||'',newParentPath:c.newParentPath||undefined})),
     sites:flatSites().map(f=>{ const lv=LM.get(normKey(f.key)); return {path:f.path,description:f.n.description||'',status:f.n.status,level:lv||null,metaLabel:lv?LADDER[lv-1]:''}; }),
     groups:P.groups.map(g=>({name:g.name,description:g.description,status:g.status})),
-    roles:P.roles.map(r=>({name:r.name,description:r.description,permissions:r.permissions,roleId:S.roleIds[r.id]||'',kind:r.kind||'',bySeat:!!r.bySeat})),
+    roles:P.roles.map(r=>({name:r.name,description:r.description,permissions:r.permissions,boxes:r.boxes||[],seat:roleSeat(r),roleId:S.roleIds[r.id]||'',kind:r.kind||'',bySeat:!!r.bySeat})),
     seats:{names:S.csv.seatName,permissionSetByseat:{PREMIUM:S.csv.ps.PREMIUM||psName(S.psBySeat.SUBSCRIPTION_SEAT_TYPE_PREMIUM),LITE:S.csv.ps.LITE||psName(S.psBySeat.SUBSCRIPTION_SEAT_TYPE_LITE),COLLABORATOR:S.csv.ps.COLLABORATOR||psName(S.psBySeat.SUBSCRIPTION_SEAT_TYPE_COLLABORATOR),EMAILLESS:S.csv.ps.EMAILLESS||psName(S.psEmailless)}},
     users:P.users.map(u=>({username:u.email,emailless:!!u.emailless,first:u.first,last:u.last,seat:u.seat,timezone:u.timezone||'',existing:!!u.existing,groups:u.groups,sites:u.sites,roles:u.roles,existingGroups:u.exGroups||[],existingSites:u.exSites||[]})),
     options:{sendEmail:S.sendEmail}
@@ -1591,7 +1634,7 @@ async function inferWithClaude(){
   '"sheetValueAs":[{"file":string,"sheet":string,"as":"site|group|role|null"}],'+
   '"siteTree":[{"name":string,"children":[...]}],"siteDescriptions":[{"name":string,"description":string}],'+
   '"groups":[{"name":string,"description":string,"rationale":string}],'+
-  '"roles":[{"name":string,"description":string,"permissions":[string],"rationale":string}],'+
+  '"roles":[{"name":string,"description":string,"permissions":["Section > Name"],"rationale":string}],'+
     '"subsites":[string],"warnings":[string],"notes":[string]}\n'+
   'Rules: groups describe who people are, not where they work (a place-like group is flagged for the user to decide, never refused); site tree max 5 levels, every branch ends at the same bottom level with the real working locations, all branches have the same depth, and each level holds one type of site (never mix, for example, a region and a city on one level); group flat site lists into regions/areas only when the file or context supports it; role names max 36 chars, descriptions max 200; group descriptions one sentence on purpose; permission values only from the allowed list; every name free of quotes, pipes and IDs.';
   try{
@@ -1627,7 +1670,7 @@ function applyOps(ops,quiet){
         case 'set_group_description':{ const g=S.plan.groups.find(x=>normKey(x.name)===normKey(op.name)); if(!g) throw new Error('group not found'); g.description=op.description; res.push('described group'); break; }
         case 'remove_group':{ S.plan.groups=S.plan.groups.filter(x=>normKey(x.name)!==normKey(op.name)); S.plan.users.forEach(u=>u.groups=u.groups.filter(x=>normKey(x)!==normKey(op.name))); res.push('removed group'); break; }
         case 'merge_groups':{ const into=S.plan.groups.find(x=>normKey(x.name)===normKey(op.into)); if(!into) throw new Error('target group not found'); for(const f of op.from||[]){ S.plan.groups=S.plan.groups.filter(x=>normKey(x.name)!==normKey(f)); S.plan.users.forEach(u=>{ if(u.groups.some(x=>normKey(x)===normKey(f))){ u.groups=u.groups.filter(x=>normKey(x)!==normKey(f)); if(!u.groups.some(x=>normKey(x)===normKey(into.name))) u.groups.push(into.name); } }); } res.push('merged groups'); break; }
-        case 'upsert_role':{ let r=S.plan.roles.find(x=>normKey(x.name)===normKey(op.name)); if(!r){ r={id:uid(),name:cn(Object.assign({kind:'role'},op).name),description:'',permissions:[],rationale:'',src:'chat'}; r.name=cleanName(op.name,{max:36}).name; S.plan.roles.push(r); } if(op.description) r.description=op.description.slice(0,200); if(op.permissions) r.permissions=op.permissions.filter(p=>PERMS.includes(p)); if(op.newName) r.name=cleanName(op.newName,{max:36}).name; res.push('saved role '+r.name); break; }
+        case 'upsert_role':{ let r=S.plan.roles.find(x=>normKey(x.name)===normKey(op.name)); if(!r){ r={id:uid(),name:cn(Object.assign({kind:'role'},op).name),description:'',permissions:[],rationale:'',src:'chat'}; r.name=cleanName(op.name,{max:36}).name; S.plan.roles.push(r); } if(op.description) r.description=op.description.slice(0,1000); if(op.permissions){ r.permissions=op.permissions.filter(p=>PERMS.includes(p)); const bx=roleBoxes(op.permissions,null,roleKindOf(r.name)==='admin'); if(bx.length) r.boxes=bx; } if(op.newName) r.name=cleanName(op.newName,{max:36}).name; res.push('saved role '+r.name); break; }
         case 'remove_role':{ S.plan.roles=S.plan.roles.filter(x=>normKey(x.name)!==normKey(op.name)); S.plan.users.forEach(u=>u.roles=u.roles.filter(x=>normKey(x)!==normKey(op.name))); res.push('removed role'); break; }
         case 'user_add':{ const u=S.plan.users.find(x=>x.email===String(op.email).toLowerCase()); if(!u) throw new Error('user not found'); const f=op.field+'s'; if(!['sites','groups','roles'].includes(f)) throw new Error('bad field'); if(!u[f].includes(op.value)) u[f].push(op.value); res.push('updated '+u.email); break; }
         case 'user_remove':{ const u=S.plan.users.find(x=>x.email===String(op.email).toLowerCase()); if(!u) throw new Error('user not found'); const f=op.field+'s'; u[f]=u[f].filter(x=>normKey(x)!==normKey(op.value)); res.push('updated '+u.email); break; }
@@ -1727,13 +1770,27 @@ const ROLE_KINDS={
   lead:{seat:'SUBSCRIPTION_SEAT_TYPE_PREMIUM',bySeat:false,features:'Core features, management rights (Issue, Action, Asset, Inspection, Template, Schedule). Analytics for their sites.',names:{en:'Function leads',fr:'Responsables de fonction',de:'Funktionsleiter',es:'Responsables de función',pt:'Responsáveis de função'}},
   standard:{seat:'SUBSCRIPTION_SEAT_TYPE_PREMIUM',bySeat:true,features:'Core features access (Issue, Action, Asset, Inspection, Template, Schedule). Analytics on their own work.',names:{en:'Standard',fr:'Standard',de:'Standard',es:'Estándar',pt:'Padrão'}},
   design:{seat:'SUBSCRIPTION_SEAT_TYPE_PREMIUM',bySeat:false,features:'Training management: build and run courses. Custom analytics.',names:{en:'Course design',fr:'Conception de formations',de:'Kursgestaltung',es:'Diseño de cursos',pt:'Design de cursos'}},
-  learner:{seat:'SUBSCRIPTION_SEAT_TYPE_LITE',bySeat:true,features:'Training access only: take assigned courses.',names:{en:'Trainee',fr:'Apprenant',de:'Lernende',es:'Alumno',pt:'Aprendiz'}},
+  learner:{seat:'SUBSCRIPTION_SEAT_TYPE_LITE',bySeat:true,features:'Training access only: take assigned courses. Lite seat, tick Training > Access.',names:{en:'Trainee',fr:'Apprenant',de:'Lernende',es:'Alumno',pt:'Aprendiz'}},
   guest:{seat:'SUBSCRIPTION_SEAT_TYPE_COLLABORATOR',bySeat:true,features:'Report issues and be assigned actions. Nothing else.',names:{en:'Guest',fr:'Invité',de:'Gast',es:'Invitado',pt:'Convidado'}}};
 const ROLE_ORDER=['admin','lead','standard','design','learner','guest'];
+/* What to tick on the web-app form for each profile. A reading of the form, to check with the customer's needs; the administrator is the default set that every account has. */
+const ROLE_BOXES={
+  lead:['Templates > Create','Actions > Settings','Issues > Settings','Issues > Access','Assets > Manage','Assets > Maintenance','Assets > Access','Schedules > Manage','Heads Up > Create','Analytics > Create dashboards (site-based)','Analytics > View','Training > Manage teams'],
+  standard:['Issues > Access','Assets > Access','Schedules > Create','Heads Up > Create','Analytics > Create dashboards (individual-based)','Analytics > View','Training > Access'],
+  design:['Training > Create courses (restricted)','Training > Manage content (all)','Training > Manage teams','Analytics > Create dashboards (individual-based)','Analytics > View'],
+  learner:['Training > Access'],
+  guest:['Issues > Access','Assets > Access']};
+function roleSeat(r){ const k=r.kind||roleKindOf(r.name); if(k==='admin') return 'SUBSCRIPTION_SEAT_TYPE_PREMIUM'; if(r.boxes&&r.boxes.length) return seatForBoxes(r.boxes); return (ROLE_KINDS[k]&&ROLE_KINDS[k].seat)||''; }
+function roleChips(r){ const sp=roleSeat(r), k=r.kind||roleKindOf(r.name); const seat=sp?'<span class="pill warn">'+esc((SEATS[sp]||{}).label||'')+'</span> ':'';
+  if(k==='admin') return seat+'<span class="pill info">All permissions: the default Administrator set</span>';
+  if(r.boxes&&r.boxes.length) return seat+r.boxes.map(b=>'<span class="pill info">'+esc(b)+'</span>').join('');
+  return seat+(r.permissions||[]).map(p=>'<span class="pill info">'+esc(p.replace('PERMISSION_TYPE_','').toLowerCase().replace(/_/g,' '))+'</span>').join(''); }
+function roleSpec(r){ const k=r.kind||roleKindOf(r.name), sp=roleSeat(r);
+  return 'Global role title: '+r.name+'\nDescription: '+(r.description||'').slice(0,1000)+'\nSeat type: '+((SEATS[sp]||{}).label||'')+'\nPermissions to tick: '+(k==='admin'?'all (the default Administrator set already exists, nothing to create)':((r.boxes&&r.boxes.length)?r.boxes.join('; '):(r.permissions||[]).map(x=>x.replace('PERMISSION_TYPE_','')).join(', '))); }
 /* What a role can include depends on its seat (web app, Create global role, read 2026-12-04). Basic = Collaborator in the API. */
 const SEAT_ACCESS={
   SUBSCRIPTION_SEAT_TYPE_COLLABORATOR:{label:'Basic seat',can:'Issues (settings, access), Sensors access, Assets access, Contractors (access all companies).'},
-  SUBSCRIPTION_SEAT_TYPE_LITE:{label:'Lite seat',can:'Everything on a Basic seat, plus Training (manage teams, create courses, manage content, access), Analytics view, Lone Worker (manage, access), AI Assistant access, Manufacturing operator.'},
+  SUBSCRIPTION_SEAT_TYPE_LITE:{label:'Lite seat',can:'Everything on a Basic seat, plus Training (manage teams, create courses, manage content, access), Analytics view, Lone Worker manage (the other Lone Worker boxes were hidden in the capture), AI Assistant access, Manufacturing operator.'},
   SUBSCRIPTION_SEAT_TYPE_PREMIUM:{label:'Full seat',can:'Every permission, including platform management (organization, billing, permissions, users, sites, groups), templates, actions, investigations, schedules, analytics and the rest.'}};
 function roleKindOf(name){ const t=normKey(name); if(!t) return '';
   if(/\b(course|courses|training|trainings|learning|formation|formations|schulung|capacitacion)\b.*\b(design\w*|author\w*|creat\w*|admin\w*|manag\w*|conception|gestion)\b|\bformateur\w*\b/.test(t)) return 'design';
@@ -1767,10 +1824,10 @@ function inferRoleModel(issues){
     learner:(seatN.SUBSCRIPTION_SEAT_TYPE_LITE||0)>0||(cls.Trainees||0)>0||/\b(training|course|courses|learner\w*|trainee\w*|academy|lms|e learning|formation|schulung|apprenti\w*)\b/.test(text),
     guest:(seatN.SUBSCRIPTION_SEAT_TYPE_COLLABORATOR||0)>0||/\b(guest\w*|contractor\w*|visitor\w*|external\w*|report(ing)? issue\w*)\b/.test(text)};
   sig.standard=(seatN.SUBSCRIPTION_SEAT_TYPE_PREMIUM||0)>0||(hasCtx&&!(sig.learner||sig.guest));
-  const added=[]; const why={admin:'someone has to administer the account',lead:'the file or the calls mention managers, supervisors or leads',standard:'there are Full seats',design:'the calls or the file mention training authors',learner:'there are Lite seats or training in the calls',guest:'there are Collaborator seats or guests in the calls'};
+  const added=[]; const why={admin:'someone has to administer the account',lead:'the file or the calls mention managers, supervisors or leads',standard:'there are Full seats',design:'the calls or the file mention training authors',learner:'there are Lite seats or training in the calls',guest:'there are Basic seats or guests in the calls'};
   for(const k of ROLE_ORDER){ if(!sig[k]) continue; let r=P.roles.find(x=>roleKindOf(x.name)===k); if(!r&&P.roles.length>=ROLE_MAX) continue;
-    if(!r){ r={id:uid(),name:roleName(k),description:ROLE_KINDS[k].features.slice(0,200),permissions:k==='admin'?PERMS.slice():k==='learner'?[]:roleHeuristic(k==='lead'?'manager':k),rationale:'Proposed because '+why[k]+'.',src:'inferred'}; P.roles.push(r); added.push(r.name); }
-    r.kind=k; r.bySeat=ROLE_KINDS[k].bySeat; r.features=ROLE_KINDS[k].features; if(!r.description) r.description=ROLE_KINDS[k].features.slice(0,200); }
+    if(!r){ r={id:uid(),name:roleName(k),description:ROLE_KINDS[k].features.slice(0,1000),boxes:(ROLE_BOXES[k]||[]).slice(),permissions:k==='admin'?PERMS.slice():k==='learner'?[]:roleHeuristic(k==='lead'?'manager':k),rationale:'Proposed because '+why[k]+'.',src:'inferred'}; P.roles.push(r); added.push(r.name); }
+    r.kind=k; r.bySeat=ROLE_KINDS[k].bySeat; r.features=ROLE_KINDS[k].features; if(!r.description) r.description=ROLE_KINDS[k].features.slice(0,1000); if(!(r.boxes&&r.boxes.length)) r.boxes=(ROLE_BOXES[k]||[]).slice(); }
   // seat first, then profile. Admin is never given for you.
   const byKind={}; for(const r of P.roles) if(r.kind&&!byKind[r.kind]) byKind[r.kind]=r;
   for(const u of P.users){ if(u.roles&&u.roles.length) continue; let k=null;
@@ -2287,7 +2344,7 @@ function tabRoles(){
   const P=S.plan; const merged=P.roles.filter(r=>r.mergedInto); const todo=P.roles.map((r,i)=>({r,i})).filter(x=>!x.r.mergedInto);
   const mergedBox=merged.length?'<details class="card flat"><summary><b>'+merged.length+' proposed role'+(merged.length>1?'s':'')+' already exist'+(merged.length===1?'s':'')+' in the account</b> <span class="muted small">nothing is created for '+(merged.length>1?'them':'it')+'</span></summary><ul class="clean small" style="margin-top:6px">'+merged.map(r=>'<li><b>'+esc(r.name)+'</b> → permission set “'+esc(r.mergedInto)+'” '+(r.mergedWhy&&r.mergedWhy!=='same name'?'<span class="muted small">('+esc(r.mergedWhy)+')</span> ':'')+'<span class="muted">('+P.users.filter(u=>u.roles.some(x=>normKey(x)===normKey(r.name))).length+' people)</span></li>').join('')+'</ul></details>':'';
   return legendHtml()+psCards()+mergedBox+'<h3 style="margin:14px 0 6px">Roles to create ('+todo.length+')</h3>'+(todo.length?'<div class="alert info">Roles are created by hand in Mitti (Roles cannot be listed through the API). Create each role below, then paste its ID so the upload can assign people to it. Without an ID, the assignment list is exported for manual work.</div>':'<p class="muted">'+(merged.length?'Every proposed role already exists in the account, so there is nothing to create.':'No roles detected. Ask Claude to propose roles that match the context.')+'</p>')+
-  todo.map(({r,i})=>'<div class="card"><div class="row"><h3 class="grow">'+esc(r.name)+' '+statusPill(S.roleIds[r.id]?'exists':'new')+'</h3><span class="pill">'+P.users.filter(u=>u.roles.some(x=>normKey(x)===normKey(r.name))).length+' people</span><button class="btn sec sm" data-act="copyrole" data-i="'+i+'">Copy spec</button></div><p>'+esc(r.description)+'</p><div class="chips">'+r.permissions.map(p=>'<span class="pill info">'+esc(p.replace('PERMISSION_TYPE_','').toLowerCase().replace(/_/g,' '))+'</span>').join('')+'</div>'+(r.rationale?'<p class="small muted" style="margin-top:6px">'+esc(r.rationale)+'</p>':'')+'<div style="margin-top:8px"><label class="f" for="rid'+i+'">Role ID after creating it in Mitti (optional)</label><input type="text" id="rid'+i+'" data-rid="'+r.id+'" value="'+esc(S.roleIds[r.id]||'')+'" placeholder="paste the role UUID"></div></div>').join('');
+  todo.map(({r,i})=>'<div class="card"><div class="row"><h3 class="grow">'+esc(r.name)+' '+statusPill(S.roleIds[r.id]?'exists':'new')+'</h3><span class="pill">'+P.users.filter(u=>u.roles.some(x=>normKey(x)===normKey(r.name))).length+' people</span><button class="btn sec sm" data-act="copyrole" data-i="'+i+'">Copy spec</button></div><p>'+esc(r.description)+'</p><div class="chips">'+roleChips(r)+'</div>'+(r.rationale?'<p class="small muted" style="margin-top:6px">'+esc(r.rationale)+'</p>':'')+'<div style="margin-top:8px"><label class="f" for="rid'+i+'">Role ID after creating it in Mitti (optional)</label><input type="text" id="rid'+i+'" data-rid="'+r.id+'" value="'+esc(S.roleIds[r.id]||'')+'" placeholder="paste the role UUID"></div></div>').join('');
 }
 function hintHtml(u){ const parts=[]; const rh=(u.jobs||[]).map(roleHint).find(Boolean); if(rh) parts.push('<b>'+esc(rh.role)+'</b>: '+esc(rh.text));
   if(u.seatHint) parts.push('Seat named in the file: '+esc((SEATS[u.seatHint]||{}).label||'')+(u.seatHint==='SUBSCRIPTION_SEAT_TYPE_PREMIUM'?' (paid seat)':'')+'. Not applied.');
@@ -2424,7 +2481,7 @@ const hashStr=(t)=>{ let h=5381; for(let i=0;i<t.length;i++) h=((h<<5)+h+t.charC
 function tabSig(k){ const P=S.plan; if(!P) return '';
   if(k==='sites') return hashStr(JSON.stringify(flatSites().map(f=>[f.key,f.n.description||'',f.n.status])));
   if(k==='groups') return hashStr(JSON.stringify(P.groups.map(g=>[g.name,g.description])));
-  if(k==='roles') return hashStr(JSON.stringify([P.roles.map(r=>[r.name,r.permissions,S.roleIds[r.id]||'']),S.psBySeat,S.psEmailless]));
+  if(k==='roles') return hashStr(JSON.stringify([P.roles.map(r=>[r.name,r.permissions,r.boxes||[],S.roleIds[r.id]||'']),S.psBySeat,S.psEmailless]));
   return hashStr(JSON.stringify(P.users.map(u=>[u.email,u.seat,u.sites,u.groups,u.roles]))); }
 const tabAuto=(k)=>{ if(!S.plan) return false; if(!S._chk) S._chk=checks(); return !S._chk.some(c=>c.tab===k&&(c.cls==='bad'||c.cls==='warn')); };
 const tabValid=(k)=>!!S.plan&&(S.tabOk[k]===tabSig(k)||tabAuto(k));
@@ -2700,7 +2757,7 @@ function loadSample(){
   S.defaultSeat=LITE; // set before buildPlan: users without a seat in the file take the default
   const guest=((S.account&&S.account.permissionSets)||[]).find(p=>/^guest$/i.test(p.name)&&(!p.seats.length||p.seats.includes(LITE)));
   if(guest) S.psBySeat[LITE]=guest.id;
-  S.cleanOk=false; S.reviewed={}; S.overrides={}; S.groupRuleOff=false; S.placeRuleOff=false; S.otherOff=false; S.topSiteOff=false; S.orgParentOff=false; S.topWrap=true; S.mqueue=[]; S.reTouched=false; S.siteChanges=[]; S.allowRestructure=false; S.moveUsers=false; S.mapping=profileSheets(); buildPlan();
+  S.cleanOk=false; S.reviewed={}; S.overrides={}; S.groupRuleOff=false; S.placeRuleOff=false; S.otherOff=false; S.altOn=false; S.topSiteOff=false; S.orgParentOff=false; S.topWrap=true; S.mqueue=[]; S.reTouched=false; S.siteChanges=[]; S.allowRestructure=false; S.moveUsers=false; S.mapping=profileSheets(); buildPlan();
   toast('Loaded a small sample: '+S.plan.users.length+' people'); render();
 }
 async function loadFiles(list){
@@ -2709,7 +2766,7 @@ async function loadFiles(list){
   try{
     let k=0;
     for(const f of list){ if(S.clock) S.clock.note='file '+(++k)+' of '+list.length; const sh=await readFile(f); S.sheets.push(...sh); }
-    S.inferred=false; S.cleanOk=false; S.reviewed={}; S.overrides={}; S.groupRuleOff=false; S.placeRuleOff=false; S.otherOff=false; S.topSiteOff=false; S.orgParentOff=false; S.topWrap=true; S.mqueue=[]; S.reTouched=false; S.siteChanges=[]; S.allowRestructure=false; S.moveUsers=false; S.mapping=profileSheets(); buildPlan(); toast('Read '+S.sheets.length+' sheets, built a first plan with rules');
+    S.inferred=false; S.cleanOk=false; S.reviewed={}; S.overrides={}; S.groupRuleOff=false; S.placeRuleOff=false; S.otherOff=false; S.altOn=false; S.topSiteOff=false; S.orgParentOff=false; S.topWrap=true; S.mqueue=[]; S.reTouched=false; S.siteChanges=[]; S.allowRestructure=false; S.moveUsers=false; S.mapping=profileSheets(); buildPlan(); toast('Read '+S.sheets.length+' sheets, built a first plan with rules');
   }catch(e){ toast('Could not read file: '+(e.message||e)); }
   { const took=clockStop(); if(bytes>50000&&took>1) estSet('file',bytes/took); }
   S.busy=''; render();
@@ -3129,7 +3186,7 @@ document.addEventListener('click',async(ev)=>{
     case 'sdel': { snapshot(); const idx=p.split('.').map(Number); fixUserPaths(nodePath(idx).join(' > '),null); const last=idx.pop(); const arr=idx.length?nodeByIdx(idx).children:S.plan.sites; arr.splice(last,1); S.edit=null; annotateMigration(); break; }
     case 'ssave': { snapshot(); const idx=p.split('.').map(Number); const n=nodeByIdx(idx); const oldKey=nodePath(idx).join(' > '); const nm=cleanName($('#ed-name').value).name||n.name; n.name=nm; n.description=$('#ed-desc').value.trim(); const target=$('#ed-parent').value; const cur=idx.length>1?nodePath(idx.slice(0,-1)).join(' > '):''; if(normKey(target)!==normKey(cur)){ const last=idx[idx.length-1]; const parArr=idx.length>1?nodeByIdx(idx.slice(0,-1)).children:S.plan.sites; const tn=target?flatSites().find(f=>f.key===target):null; parArr.splice(last,1); (tn?tn.n.children:S.plan.sites).push(n); } fixUserPaths(oldKey,pathOf(n).join(' > ')); S.edit=null; annotateMigration(); break; }
     case 'gadd': snapshot(); S.plan.groups.push({id:uid(),name:'New group',description:'',rationale:'',src:'user',count:0}); break;
-    case 'copyrole': { const r=S.plan.roles[Number(b.dataset.i)]; const t='Name: '+r.name+'\nDescription: '+r.description+'\nPermissions: '+r.permissions.map(x=>x.replace('PERMISSION_TYPE_','')).join(', '); try{ await navigator.clipboard.writeText(t); toast('Copied'); }catch(e){ toast('Copy is blocked here: select the text from the card'); } return; }
+    case 'copyrole': { const r=S.plan.roles[Number(b.dataset.i)]; const t=roleSpec(r); try{ await navigator.clipboard.writeText(t); toast('Copied'); }catch(e){ toast('Copy is blocked here: select the text from the card'); } return; }
     case 'fixsitegroups': fixSiteGroups(); return;
     case 'keepsitegroups': S.sgKeep=true; render(); return;
     case 'sgsite': fixSiteGroups([b.dataset.g]); return;
@@ -3153,6 +3210,7 @@ document.addEventListener('click',async(ev)=>{
     case 'schgdel': { S.siteChanges=(S.siteChanges||[]).filter((_,i)=>i!==Number(b.dataset.i)); if(!S.siteChanges.length) S.allowRestructure=false; break; }
     case 'unplace': S.placeRuleOff=true; buildPlan(); break;
     case 'splitplace': S.placeRuleOff=false; buildPlan(); break;
+    case 'altcols': S.altOn=!S.altOn; buildPlan(); break;
     case 'toggleother': S.otherOff=!S.otherOff; buildPlan(); break;
     case 'ungroup': S.groupRuleOff=true; buildPlan(); break;
     case 'regroup': S.groupRuleOff=false; buildPlan(); break;
@@ -3203,7 +3261,7 @@ document.addEventListener('click',async(ev)=>{
     case 'dlread': save('mitti-read.mjs',makeReadScript()); return;
     case 'dlusers': save('users.csv',csv([['email','first_name','last_name','seat','existing','sites','groups','roles'],...S.plan.users.map(u=>[u.email,u.first,u.last,(SEATS[u.seat]||{}).label,u.existing?'yes':'no',u.sites.join(' | '),u.groups.join(' | '),u.roles.join(' | ')])])); return;
     case 'dlstruct': save('sites-and-groups.csv',csv([['type','name','path','description','status'],...flatSites().map(f=>['site',f.n.name,f.path.join(' > '),f.n.description,f.n.status]),...S.plan.groups.map(g=>['group',g.name,'',g.description,g.status])])); return;
-    case 'dlroles': save('roles.csv',csv([['role','description','permissions','email','sites'],...S.plan.users.flatMap(u=>u.roles.map(r=>{const ro=S.plan.roles.find(x=>normKey(x.name)===normKey(r));return [r,ro?ro.description:'',ro?ro.permissions.join(' '):'',u.email,u.sites.join(' | ')];}))])); return;
+    case 'dlroles': save('roles.csv',csv([['role','description','permissions','email','sites'],...S.plan.users.flatMap(u=>u.roles.map(r=>{const ro=S.plan.roles.find(x=>normKey(x.name)===normKey(r));return [r,ro?ro.description:'',ro?((ro.boxes&&ro.boxes.length)?ro.boxes.join(' | '):ro.permissions.join(' ')):'',u.email,u.sites.join(' | ')];}))])); return;
   }
   render();
 });

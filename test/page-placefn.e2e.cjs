@@ -54,6 +54,18 @@ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'pf-')); fs.writeFileSync(path.jo
  r=await run(['Email','First name','Last name','Site'],[['info@acme.test','A','One','Depot 1'],['b@acme.test','B','Two','Depot 1'],['hse@acme.test','C','Three','Depot 2']]);
  ok(r.scan.includes('rolebox')&&Object.keys(r.users).length===3,'role mailboxes are listed in one File check line and every person is kept: '+JSON.stringify(r.scan));
  ok(!(await run(['Email','First name','Last name','Site'],[['a@acme.test','A','One','Depot 1']])).scan.includes('rolebox'),'no line when there is none');
+ // 6c. two site columns holding the old and the new name of the same place: proposed, never changed alone
+ { const OLD=[['Pottstown PA','Pottstown'],['Leeds Depot','Leeds'],['York Office','York'],['Bath Store','Bath'],['Hull Branch','Hull'],['Ely Plant','Ely']]; const rowsA=OLD.map((x,i)=>['u'+i+'@acme.test','U','N'+i,x[0],x[1]]);
+   const h=['Email','First name','Last name','Old site','New site'];
+   r=await run(h,rowsA); const stacked=r.users['u0@acme.test'].s[0];
+   ok(r.scan.includes('altcols')&&stacked==='Pottstown PA > Pottstown','a File check line proposes it and the default is unchanged (two levels): '+stacked+' '+JSON.stringify(r.scan));
+   await p.evaluate(()=>{ S.step=3; render(); }); await p.waitForTimeout(100);
+   await p.evaluate(()=>document.querySelector('[data-act=altcols]').click()); await p.waitForTimeout(150);
+   const one=await p.evaluate(()=>S.plan.users.find(u=>u.email==='u0@acme.test').sites[0]);
+   ok(one==='Pottstown'&&await p.evaluate(()=>S.altOn===true&&!!document.querySelector('[data-act=altcols]')),'the button reads them as one level (the new name), and stays so it can be reversed: '+one);
+   await p.evaluate(()=>{ S.altOn=false; });
+   r=await run(['Email','First name','Last name','Region','Site'],[['a@acme.test','A','1','North','Leeds'],['b@acme.test','B','2','North','York'],['c@acme.test','C','3','South','Bath'],['d@acme.test','D','4','South','Hull'],['e@acme.test','E','5','South','Ely'],['f@acme.test','F','6','North','Hull']]);
+   ok(!r.scan.includes('altcols'),'a real parent and child column is not proposed'); }
  // 7. no classic title at all: no "Other roles" (it would just be everyone)
  r=await run(H4,rows4.slice(8));
  ok(!r.groups.includes('Other roles'),'without any classic group there is no "Other roles": '+JSON.stringify(r.groups.slice(0,3)));

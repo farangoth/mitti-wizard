@@ -47,6 +47,45 @@ let fails=0; const ok=(c,m)=>{ console.log((c?'PASS ':'FAIL ')+m); if(!c) fails+
    ok(by.learner&&by.learner[2]==='Basic'&&/default permission set for Lite/.test(by.learner[3]),'the Lite profile is merged with the account default Lite set (Basic): '+JSON.stringify(by.learner));
    ok(by.standard&&by.standard[2]==='Standard'&&by.guest&&by.guest[2]==='Guest'&&by.admin&&by.admin[2]==='Administrator','Standard, Guest and Administrator are merged with the account sets: '+JSON.stringify(mg));
    ok(by.lead&&by.lead[2]==='','Function leads is never merged by kind (a lead set is specific): '+JSON.stringify(by.lead)); }
+ // a learner role has no scoped permissions: training access comes with the Lite seat, and a role named in the file gets none by default either
+ { const r=await p.evaluate(()=>({apprenant:roleHeuristic('Apprenant'),trainee:roleHeuristic('Trainee'),azubi:roleHeuristic('Azubis'),manager:roleHeuristic('Site Manager').length>0,other:roleHeuristic('Auditor').length>0,feat:ROLE_KINDS.learner.features}));
+   ok(r.apprenant.length===0&&r.trainee.length===0&&r.azubi.length===0,'a learner role named in the file gets no scoped permissions: '+JSON.stringify([r.apprenant,r.trainee,r.azubi]));
+   ok(r.manager&&r.other,'other role names keep their permissions');
+   ok(/Lite seat/.test(r.feat)&&/Training > Access/.test(r.feat),'the learner profile text names the Lite seat and the Training > Access box of the web-app form: '+r.feat); }
+ // role creation in the web-app form's vocabulary (Create global role: seat type + boxes by section)
+ { const r=await p.evaluate(()=>({
+     guard:roleBoxes(['Data Management > View all data','Platform management > Billing','Issues > Access','Training > Access'],null,false),
+     admin:roleBoxes(['Data Management > View all data','Issues > Access'],null,true),
+     basic:roleBoxes(['Training > Access','Issues > Access','Templates > Create'],'SUBSCRIPTION_SEAT_TYPE_COLLABORATOR'),
+     lite:roleBoxes(['Training > Access','Templates > Create'],'SUBSCRIPTION_SEAT_TYPE_LITE'),
+     junk:roleBoxes(['VIEW_USERS','Nothing > Here'],null,false),
+     alt:boxLabel('training › access')+'|'+boxLabel('Training: Access')+'|'+boxLabel('TRAINING ACCESS'),
+     seats:[seatForBoxes(['Issues > Access']),seatForBoxes(['Training > Access']),seatForBoxes(['Templates > Create','Issues > Access'])],
+     basicLabel:SEATS.SUBSCRIPTION_SEAT_TYPE_COLLABORATOR.label,
+     rules:/Section > Name/.test(RULES)&&/Data Management/.test(RULES)&&/Never tick Platform management/.test(RULES)&&!/PERMISSION_TYPE_CREATE_USERS/.test(RULES) }));
+   ok(r.guard.join('|')==='Issues > Access|Training > Access','Platform management and Data Management are never ticked in a role that is not the administrator: '+r.guard);
+   ok(r.admin.length===2,'the administrator may keep them');
+   ok(r.basic.join('|')==='Issues > Access','a Basic seat role keeps only boxes the Basic seat offers (no Training, no Templates): '+r.basic);
+   ok(r.lite.join('|')==='Training > Access','a Lite seat role keeps Training but not Templates: '+r.lite);
+   ok(r.junk.length===0,'API names and invented boxes are dropped');
+   ok(r.alt==='Training > Access|Training > Access|Training > Access','a box is found whatever the separator or case: '+r.alt);
+   ok(r.seats[0]==='SUBSCRIPTION_SEAT_TYPE_COLLABORATOR'&&r.seats[1]==='SUBSCRIPTION_SEAT_TYPE_LITE'&&r.seats[2]==='SUBSCRIPTION_SEAT_TYPE_PREMIUM','the seat follows the boxes: Basic, Lite, Full');
+   ok(r.basicLabel==='Basic seat','the seat is shown as on the web-app form: Basic seat');
+   ok(r.rules,'Claude is told to answer with form boxes (Section > Name), never the API names, and to keep Platform management out');
+   const t=await p.evaluate(()=>{ const L='SUBSCRIPTION_SEAT_TYPE_LITE',F='SUBSCRIPTION_SEAT_TYPE_PREMIUM',C='SUBSCRIPTION_SEAT_TYPE_COLLABORATOR';
+     S.ctx.summary=null; S.ctx.manual='Managers run each site. Training programme for apprentices. Contractors report issues.'; S.ctx.ledger=[]; S.account=null;
+     S.sheets=[{file:'a.csv',name:'S',headers:['Email','First name','Last name','Job title','Seat'],rows:[['a@x.example','A','One','Apprentice','Lite'],['b@x.example','B','Two','Operations Manager','Full'],['c@x.example','C','Three','Operator','Full'],['d@x.example','D','Four','Contractor','Basic']]}];
+     S.mapping=profileSheets(); S.mapping.roles=[{name:'Site auditors',description:'x'.repeat(900),permissions:['Issues > Access','Data Management > Manage all data','Assets > Access','VIEW_USERS'],rationale:'r'}]; buildPlan();
+     const by={}; for(const x of S.plan.roles) by[x.kind||x.name]=x; const html=tabRoles();
+     return {learner:by.learner&&by.learner.boxes,lead:by.lead&&by.lead.boxes,guest:by.guest&&by.guest.boxes,aud:by['Site auditors']&&by['Site auditors'].boxes,audDesc:by['Site auditors']&&by['Site auditors'].description.length,
+       spec:by.learner&&roleSpec(by.learner),chips:/Training &gt; Access/.test(html)&&/Basic seat|Lite seat/.test(html),noApi:!/view users/i.test(html.replace(/Permission sets in this account[\s\S]*?<h3/,'<h3')),exp:uploadPlan&&true}; });
+   ok(t.learner&&t.learner.join()==='Training > Access','the Trainee profile ticks Training > Access: '+JSON.stringify(t.learner));
+   ok(t.lead&&t.lead.includes('Analytics > Create dashboards (site-based)')&&!t.lead.some(x=>/^(Platform management|Data Management)/.test(x)),'Function leads: core features management and site analytics, nothing from Platform management or Data Management');
+   ok(t.guest&&t.guest.join()==='Issues > Access,Assets > Access','the Guest profile ticks only Issues and Assets access: '+JSON.stringify(t.guest));
+   ok(t.aud&&t.aud.join()==='Issues > Access,Assets > Access','a role proposed by Claude keeps its real boxes and loses the guarded one and the API name: '+JSON.stringify(t.aud));
+   ok(t.audDesc===900,'a 900-character description is kept (the form allows 1000): '+t.audDesc);
+   ok(/Global role title: Trainee|Global role title: /.test(t.spec)&&/Seat type: Lite seat/.test(t.spec)&&/Permissions to tick: Training > Access/.test(t.spec),'Copy spec reads like the form: title, description, seat type, boxes: '+JSON.stringify(t.spec));
+   ok(t.chips,'the role cards show the seat and the boxes'); }
  ok(errs.length===0,'no page errors'+(errs.length?': '+errs[0]:''));
  console.log(fails?('\n'+fails+' FAILED'):'\nALL PASSED'); await b.close(); process.exit(fails?1:0);
 })();

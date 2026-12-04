@@ -6,6 +6,8 @@ let fails=0; const ok=(c,m)=>{ console.log((c?'PASS ':'FAIL ')+m); if(!c) fails+
 (async()=>{
  const b=await chromium.launch(); const ctx=await b.newContext({viewport:{width:1200,height:1000}});
  const p=await ctx.newPage(); const errs=[]; p.on('pageerror',e=>errs.push(e.message));
+ // The spreadsheet reader normally comes from a CDN; this test only reads a plain CSV, so a stand-in with the same calls keeps it independent of the network.
+ await p.addInitScript(()=>{ window.XLSX={read:(txt)=>({SheetNames:['Sheet1'],Sheets:{Sheet1:{aoa:String(txt).split(/\r?\n/).filter(Boolean).map(l=>l.split(','))}}}),utils:{sheet_to_json:(ws)=>ws.aoa}}; });
  await p.goto('file://'+DIR+'/page.html'); await p.waitForTimeout(600);
  await p.evaluate(()=>{ localStorage.clear(); S.step=2; render(); });
  ok(await p.evaluate(()=>!document.querySelector('[data-act=resetfile]')),'no reset button before a file is loaded');
@@ -41,9 +43,9 @@ let fails=0; const ok=(c,m)=>{ console.log((c?'PASS ':'FAIL ')+m); if(!c) fails+
  await p.waitForTimeout(1200); ok(await p.evaluate(()=>/^\d+:\d\d elapsed/.test(document.getElementById('inferclock').textContent)),'the structure timer ticks');
  ok(await p.evaluate(()=>{ const a=document.getElementById('inferclock'); return !!a&&a.className==='timer'; }),'the structure timer uses the shared timer chip');
  // real file load with a CSV: timer is cleared at the end
- await p.evaluate(()=>{ S.busy=''; S.clock=null; S.step=2; render(); });
+ await p.evaluate(()=>{ S.busy=''; S.clock=null; S.sheets=[]; S.plan=null; S.mapping=null; S.step=2; render(); }); // empty first: the sample loaded above must not satisfy the check
  await p.setInputFiles('#files',{name:'acme.csv',mimeType:'text/csv',buffer:Buffer.from('Email,First name,Last name,Site\na@example.com,A,One,Depot 1\nb@example.com,B,Two,Depot 2\n')}); await p.waitForTimeout(800);
- ok(await p.evaluate(()=>S.sheets.length===1&&S.clock===null&&S.busy===''),'after a real file load the timer is stopped and the page is not busy');
+ ok(await p.evaluate(()=>S.sheets.length===1&&S.sheets[0].file==='acme.csv'&&S.sheets[0].rows.length===2&&S.clock===null&&S.busy===''),'after a real file load the timer is stopped and the page is not busy');
  ok(errs.length===0,'no page errors'+(errs.length?': '+errs[0]:''));
  console.log(fails?('\n'+fails+' FAILED'):'\nALL PASSED'); await b.close(); process.exit(fails?1:0);
 })();

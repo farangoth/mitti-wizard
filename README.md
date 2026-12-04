@@ -160,18 +160,22 @@ Mitti's ladder is country, state, region, area, location (level 1 to 5); an acco
 
 The wizard proposes up to six profiles, only when the calls, use cases, notes, job titles or the file's own seats justify them. Core features are Issue, Action, Asset, Inspection, Template and Schedule.
 
-| Profile | What it gives | Seat | Applied |
-|---|---|---|---|
-| Admin | Full access | Full | Proposed, never assigned for you |
-| Function leads | Core features, management, plus analytics by site | Full | Role (manual assignment) |
-| Standard | Core features access plus individual analytics | Full | With the seat |
-| Course design | Training management plus custom analytics | Full | Role (manual assignment) |
-| Trainee (customer's word, e.g. Apprentices) | Training access only | Lite | With the seat |
-| Guest | Issue reporting and action assignment | Collaborator | With the seat |
+| Profile | What it gives | Seat | Boxes to tick on the web-app form (Create global role) | Applied |
+|---|---|---|---|---|
+| Admin | Full access | Full | All: the default Administrator set exists in every account | Proposed, never assigned for you |
+| Function leads | Core features, management, plus analytics by site | Full | Templates > Create; Actions > Settings; Issues > Settings, Access; Assets > Manage, Maintenance, Access; Schedules > Manage; Heads Up > Create; Analytics > Create dashboards (site-based), View; Training > Manage teams | Role (manual assignment) |
+| Standard | Core features access plus individual analytics | Full | Issues > Access; Assets > Access; Schedules > Create; Heads Up > Create; Analytics > Create dashboards (individual-based), View; Training > Access | With the seat |
+| Course design | Training management plus custom analytics | Full | Training > Create courses (restricted), Manage content (all), Manage teams; Analytics > Create dashboards (individual-based), View | Role (manual assignment) |
+| Trainee (customer's word, e.g. Apprentices) | Training access only | Lite | Training > Access | With the seat |
+| Guest | Issue reporting | Basic (Collaborator in the API) | Issues > Access; Assets > Access | With the seat |
+
+Roles are made by hand on the web-app form "Create global role": a title, a description of up to 1000 characters, a seat type (Full, Lite or Basic) and boxes by section. The wizard lists the boxes as `Section > Name`, shows the seat they need, and its Copy spec reads like the form. A box is kept only if the seat offers it, and Platform management and Data Management are never ticked outside the administrator role. The boxes above are a reading of the form to check against what the customer needs, not something the API confirms.
 
 Names follow the language of the file and the customer's own job-title words. The role description carries the profile text so the web-app admin can build it; profiles that come with the seat set `bySeat` and never go on the manual list. Which profiles map to which permission sets is not verified against a live account.
 
 ## Not verified
+
+- Role boxes: the catalogue comes from three captures of the form (Full, Lite and Basic seat). On the Lite capture a bar hides the rows between Lone Worker > Manage and Contractors, so the other Lone Worker boxes on a Lite seat are unknown. Actions has only a Settings box on the form, so how a Basic seat person is assigned actions is not shown. The Documents section was seen with one box (Administrator).
 
 - API names of the Training permissions (the web-app labels are in the role permissions list above). The Periscope permission model could not be read (permission denied for this connector, 2026-12-04). Until they are known, the wizard cannot give a learner "Training: Access" through a scoped role; the learner role should come from the lite seat's permission set.
 
