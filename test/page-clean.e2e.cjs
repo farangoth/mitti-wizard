@@ -15,6 +15,8 @@ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'clean-')); fs.writeFileSync(path
  ok(r.users.some(u=>u.email==='y@gmial.com')&&r.notes.some(n=>/^email\|warn\|.*y@gmial\.com \(did you mean @gmail\.com/.test(n)),'a free-provider typo is proposed and not changed');
  ok(r.notes.some(n=>/^email\|info\|1 email had a typo in the company domain.*x@acme\.cmo -> x@acme\.com/.test(n)),'the correction is listed');
  ok(r.users.some(u=>u.email==='ez'&&u.emailless)&&r.notes.some(n=>/^email\|warn\|1 email is not valid \(not\)\. 1 got a username login from the employee ID\./.test(n)),'an invalid email with an employee ID becomes a username login and the page says so: '+r.notes.filter(n=>/not valid/.test(n)).join(' / '));
+ { const ap=await p.evaluate(()=>{ const iss=S.issues.find(i=>i.mailfix&&i.mailfix.length); if(!iss) return {none:true}; const d=document.createElement('div'); d.innerHTML=flagCards([iss]); const btn=d.querySelector('[data-act=applymail]'); S.emailFix=Object.assign({},S.emailFix||{}); for(const f of iss.mailfix) S.emailFix[f.from]=f.to; buildPlan(); return {btn:!!btn,users:S.plan.users.map(u=>u.email),stillFlagged:S.issues.some(i=>i.mailfix&&i.mailfix.length)}; });
+   ok(ap.btn&&ap.users.includes('y@gmail.com')&&!ap.users.includes('y@gmial.com')&&!ap.stillFlagged,'the optional button applies the suggested domain and the flag goes away: '+JSON.stringify(ap)); }
  // seat words are not groups; they become a hint
  r=await run(['Email','First name','Last name','Job title'],[['a@x.com','A','One','Basic'],['b@x.com','B','Two','Full'],['c@x.com','C','Three','Cook'],['d@x.com','D','Four','Cook']]);
  ok(JSON.stringify(r.groups)==='["Cook"]','Basic and Full are not groups: '+JSON.stringify(r.groups));

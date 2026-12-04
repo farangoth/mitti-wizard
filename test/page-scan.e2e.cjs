@@ -23,7 +23,7 @@ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'scan-')); fs.writeFileSync(path.
  ok(JSON.stringify(r.boss)==='["Acme Corp"]'&&JSON.stringify(r.vp)==='["Acme Corp"]','both all-sites people (the ALL value and the TOUS SITES column) get the top site: '+JSON.stringify([r.boss,r.vp]));
  ok(['allsites','groups','top'].every(x=>r.scan.includes(x)),'the file check lists all three findings: '+r.scan.join(','));
  await p.evaluate(()=>{ S.step=3; render(); }); let t=await p.evaluate(()=>document.body.innerText);
- ok(/File check/.test(t)&&/Resolution: I group by the part in brackets/.test(t)&&/Keep all 200/.test(t),'the Clean step shows the file check with one-line resolutions');
+ ok(/File check/.test(t)&&/If you skip: I group by the part in brackets/.test(t)&&/Keep all 200/.test(t),'the Clean step shows the file check with one-line resolutions');
  await p.evaluate(()=>{ S.groupRuleOff=true; S.topSiteOff=true; buildPlan(); });
  const r2=await p.evaluate(()=>({groups:S.plan.groups.length,tops:S.plan.sites.map(n=>n.name),boss:S.plan.users.find(u=>u.email==='boss@ex.fr').sites}));
  ok(r2.groups===200&&r2.tops.length===3&&r2.boss.length===3,'reversing both keeps 200 groups, 3 top sites, and the all-sites person gets all 3: '+JSON.stringify([r2.groups,r2.tops,r2.boss]));
@@ -41,6 +41,13 @@ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'scan-')); fs.writeFileSync(path.
  await p.evaluate(()=>document.querySelector('[data-act=catall][data-v="1"]').click()); await p.waitForTimeout(300);
  const after=await p.evaluate(()=>{ const d=document.querySelector('details.card[data-cat]'); return d?{open:d.open,head:d.querySelector('summary').innerText.replace(/\s+/g,' ')}:null; });
  ok(after&&!after.open&&/decided: merged all/.test(after.head),'after the decision the category collapses and its header says what was decided: '+JSON.stringify(after));
+ const hp=await p.evaluate(()=>{ S.scan=[{id:'inactive',title:'Inactive people',n:3,sev:'warn',line:'3 people are marked inactive. Resolution: they are left out of the plan.',act:'keepinactive',actLabel:'Include them'},{id:'allsites',title:'All-sites access',n:2,line:'2 people are marked all sites. Resolution: I give them the top site.'}]; const h=scanCard(); return h; });
+ ok(/Input needed:<\/b> Do the people marked inactive get an account\?/.test(hp)&&/Button (&quot;|")Include them(&quot;|") switches between creating them/.test(hp),'a choice line says the input needed and what the button changes');
+ ok(/If you skip: They are left out of the plan\./.test(hp),'the line says what happens if you skip');
+ ok(/Input needed:<\/b> none, just check\./.test(hp)&&/If you skip: nothing changes/.test(hp),'a line with no button says "none, just check"');
+ await p.evaluate(()=>{ const d=document.createElement('div'); d.id='tmpj'; d.innerHTML='<div class="alert warn" id="w1">x</div>'; document.body.appendChild(d); });
+ const jr=await p.evaluate(()=>{ const r=jumpToAttention(); return {r,flash:document.getElementById('w1').classList.contains('flash')}; });
+ ok(jr.r===true&&jr.flash,'the jump button finds the first open alert and highlights it');
  ok(errs.length===0,'no page errors '+errs.join(' | '));
  await b.close(); console.log(fails?fails+' FAILED':'ALL PASSED'); process.exit(fails?1:0);
 })();

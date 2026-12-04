@@ -133,6 +133,7 @@ tr:last-child td{border-bottom:0}
 .demo{background:var(--baseline);color:#F9F8F8;border-radius:14px;padding:28px;margin-bottom:14px;--surface:#2A221E;--surface2:#352C27;--line:#454140;--fg:#F9F8F8;--muted:#BCB8B8;--accent:#A49EE8}
 .demo h2{font-size:30px} .demo .card{background:var(--surface);color:var(--fg)}
 .demo .tree summary{color:#F9F8F8}
+.flash{outline:3px solid #A49EE8;outline-offset:3px;transition:outline-color .3s}
 .ws{background:#fff;color:#1C1714;border-radius:12px;padding:14px 16px;margin:8px 0;font-size:13px;max-width:520px;box-shadow:0 1px 6px rgba(0,0,0,.25)}
 .ws h5{margin:0 0 8px;font-size:14px} .ws .lbl{color:#6b6666;font-size:12px;margin:8px 0 3px}
 .ws .box{border:1px solid #d9d6d6;border-radius:8px;padding:6px 9px;background:#fff}
@@ -977,10 +978,10 @@ function buildPlan(){
   if(keptNums.length) issues.push({id:uid(),type:'clean',sev:'info',note:'Names that differ only by a number were kept apart, not merged: '+keptNums.slice(0,3).join('; ')+(keptNums.length>3?' and '+(keptNums.length-3)+' more':'')+'.'});
   if(keptLong.length) issues.push({id:uid(),type:'clean',sev:'warn',note:'Role names over 36 characters would have become the same role. They were shortened and numbered: '+keptLong.slice(0,3).join('; ')+'.'});
   /* emails: a rare near-copy of the company domain is fixed (acme.cmo -> acme.com); anything else is shown, never changed */
-  { const ec=emailChecks(recs.filter(r=>!r.emailless&&r.email).map(r=>r.email)); const fixed=[],prop=[];
-    for(const r of recs){ const it=!r.emailless&&ec.items[r.email]; if(!it) continue; if(it.fix){ fixed.push(r.email+' -> '+it.fix); r.email=it.fix; } else prop.push(r.email+' (did you mean @'+it.to+'?)'); }
+  { const ec=emailChecks(recs.filter(r=>!r.emailless&&r.email).map(r=>r.email)); const fixed=[],prop=[],propFix=[];
+    for(const r of recs){ if(S.emailFix&&S.emailFix[r.email]&&!r.emailless){ r.email=S.emailFix[r.email]; continue; } const it=!r.emailless&&ec.items[r.email]; if(!it) continue; if(it.fix){ fixed.push(r.email+' -> '+it.fix); r.email=it.fix; } else { prop.push(r.email+' (did you mean @'+it.to+'?)'); if(it.propose) propFix.push({from:r.email,to:it.propose}); } }
     if(fixed.length) issues.push({id:uid(),type:'email',sev:'info',note:fixed.length+' email'+(fixed.length>1?'s':'')+' had a typo in the company domain and '+(fixed.length>1?'were':'was')+' corrected to @'+ec.dominant+': '+fixed.slice(0,3).join(', ')+(fixed.length>3?' and '+(fixed.length-3)+' more':'')+'.'});
-    if(prop.length) issues.push({id:uid(),type:'email',sev:'warn',note:prop.length+' email domain'+(prop.length>1?'s look':' looks')+' like a typo. Nothing was changed: '+prop.slice(0,3).join(', ')+(prop.length>3?' and '+(prop.length-3)+' more':'')+'.'});
+    if(prop.length) issues.push({id:uid(),type:'email',sev:'warn',mailfix:propFix,note:prop.length+' email domain'+(prop.length>1?'s look':' looks')+' like a typo. Nothing was changed: '+prop.slice(0,3).join(', ')+(prop.length>3?' and '+(prop.length-3)+' more':'')+'.'});
     const bad=recs.filter(r=>r.badMail); if(bad.length){ const withId=bad.filter(r=>r.emailless).length; issues.push({id:uid(),type:'email',sev:'warn',note:bad.length+' email'+(bad.length>1?'s are':' is')+' not valid ('+bad.slice(0,3).map(r=>r.badMail).join(', ')+(bad.length>3?' and '+(bad.length-3)+' more':'')+'). '+withId+' got a username login from the employee ID'+(bad.length>withId?'; '+(bad.length-withId)+' have no employee ID and are left out':'')+'.'}); } }
   S.jobMappedN=jobMapped.size; S.jobCand=[...jobCand.entries()].map(([name,c])=>({name,titles:c.titles.size,people:c.people.size,top:[...(c.words||new Map()).entries()].sort((a,b)=>b[1]-a[1])[0]?.[0]||''})).sort((a,b)=>b.people-a.people); S.jobOtherN=jobOther.size;
   if(jobMapped.size){ const cls=new Set(jobMapped.values()); issues.push({id:uid(),type:'jobclass',sev:'info',note:jobMapped.size+' job titles were grouped into '+cls.size+' classic groups ('+[...cls].slice(0,6).join(', ')+(cls.size>6?'…':'')+'): level words such as senior or junior do not make a new group. Example: "'+[...jobMapped.keys()][0]+'" is in "'+[...jobMapped.values()][0]+'".'}); }
@@ -1183,6 +1184,15 @@ function buildPlan(){
         if(r==='same'||r==='typo'||r==='abbrev'||r==='translation'||share){ seenH.add(f.key); S.parentHints.push({site:f.n.name,parent:p.name,parentPath:(p.path||[p.name]).join(' > '),kids:all.filter(c=>(c.path||[]).length>(p.path||[p.name]).length&&(c.path||[]).slice(0,(p.path||[p.name]).length).map(keyOf).join('>')===(p.path||[p.name]).map(keyOf).join('>')).length}); break; } } }
   }
   S.plan={sites:root,groups:[...gmap.values()],roles:[...rmap.values()],users:[...users.values()]};
+  /* A new group with the same name as a site, whose members are all on that site (or below it), says nothing the site does not: it is left out. Site membership already carries "who works where". */
+  const sameDrop=[];
+  if(!S.keepSameGroups){ const sf=flatSites(root);
+    for(const g of S.plan.groups){ if(g.existingId) continue; const gk=keyOf(g.name); if(!sf.some(f=>keyOf(f.n.name)===gk)) continue;
+      const mem=S.plan.users.filter(u=>u.groups.some(x=>keyOf(x)===gk)); if(!mem.length) continue;
+      if(mem.every(u=>u.sites.some(sp=>sp.split(' > ').some(seg=>keyOf(seg)===gk)))) sameDrop.push(g.name); }
+    if(sameDrop.length){ const dk=new Set(sameDrop.map(keyOf)); S.plan.groups=S.plan.groups.filter(g=>!dk.has(keyOf(g.name))); for(const u of S.plan.users) u.groups=u.groups.filter(x=>!dk.has(keyOf(x)));
+      for(let i=issues.length-1;i>=0;i--) if(issues[i].type==='sitegroup'&&dk.has(keyOf(issues[i].group))) issues.splice(i,1); } }
+  S.sameDropped=sameDrop;
   validatePlanNames(issues);
   /* people marked "all sites" get every top-level site (new ones and the account's own) */
   const allU=S.plan.users.filter(u=>u.allSites); let tops=[];
@@ -1192,6 +1202,7 @@ function buildPlan(){
   if(S.inactiveN) S.scan.push({id:'inactive',title:'Inactive people',n:S.inactiveN,line:S.inactiveN+' people are marked inactive (left, suspended, ...) in the Status column. '+(S.keepInactive?'Resolution: they are kept as users.':'Resolution: they are left out of the plan, so no seat is used for them.'),act:'keepinactive',actLabel:S.keepInactive?'Leave them out':'Include them'});
   if(S.orgParent&&(S.orgParent.n||S.orgParent.off)) S.scan.push({id:'orgparent',title:'Under the main site',n:S.orgParent.n,line:'"'+S.orgParent.name+'" already holds '+S.orgParent.below+' of the account\'s sites. '+(S.orgParent.off?'You chose to keep the new top-level sites on their own.':'Resolution: the '+S.orgParent.n+' new top-level site'+(S.orgParent.n>1?'s go':' goes')+' under it, so they sit with the others.'),act:'orgparent',actLabel:S.orgParent.off?'Put them under it':'Keep them on their own'});
   if((S.parentHints||[]).length) S.scan.push({id:'parenthint',title:'Looks like an existing parent',n:S.parentHints.length,line:S.parentHints.slice(0,3).map(h=>'"'+h.site+'" looks like "'+h.parent+'", which already has '+h.kids+' site'+(h.kids>1?'s':'')+' below it').join('; ')+(S.parentHints.length>3?' and '+(S.parentHints.length-3)+' more':'')+'. If it is the same place, use the existing site: its people may need to be on the parent too. Nothing was changed.'});
+  if(S.sameDropped&&S.sameDropped.length) S.scan.push({id:'samegroups',title:'Groups that repeat a site',n:S.sameDropped.length,line:S.sameDropped.length+' group'+(S.sameDropped.length>1?'s have':' has')+' the name of a site and only people who are already on that site ('+S.sameDropped.slice(0,3).join(', ')+(S.sameDropped.length>3?' and '+(S.sameDropped.length-3)+' more':'')+'). Resolution: no group is made for '+(S.sameDropped.length>1?'them':'it')+'; the site already says where they work.',act:'keepsamegroups',actLabel:'Make them groups anyway'});
   if(allU.length) S.scan.push({id:'allsites',title:'All-sites access',n:allU.length,line:allU.length+' people are marked "all sites" (a column, or the value ALL / TOUS). Resolution: I give them the top-level site'+(tops.length>1?'s':'')+': '+(tops.slice(0,3).join(', ')||'none yet')+(tops.length>3?' and '+(tops.length-3)+' more':'')+'.'});
   if(S.groupRule){ const g=S.groupRule; S.scan.push(g.off?{id:'groups',title:'Many groups',n:g.before,line:'The file has '+g.before+' distinct groups and you kept them all. Grouping by '+g.kind+' would give '+g.after+'.',act:'regroup',actLabel:'Group them'}:{id:'groups',title:'Many groups',n:g.before,line:'The file has '+g.before+' distinct groups. Resolution: I group by '+g.kind+', which gives '+g.after+' (for example '+g.example+').',act:'ungroup',actLabel:'Keep all '+g.before}); }
   else { const ng=gmap.size; if(ng>GROUP_MAX) S.scan.push({id:'groups',title:'Many groups',n:ng,line:ng+' groups and no repeated pattern found in the names. Resolution: ask Claude to propose a grouping in the next step.'}); }
@@ -1864,7 +1875,7 @@ function stepClean(){
   '<div class="card"><div class="chips">'+found.map(([l,ok])=>'<span class="pill '+(ok?'ok':'warn')+'">'+(ok?'✓ ':'? ')+l+(ok?' found':' not found')+'</span>').join('')+'</div>'+(found.some(f=>!f[1])?'<p class="small muted" style="margin-top:8px">Anything not found can be set in the column table below, or Claude can look for it in the next step.</p>':'')+
   '<div class="kpis"><div class="kpi"><b>'+S.sheets.reduce((n,s)=>n+s.rows.length,0)+'</b>rows read</div><div class="kpi"><b>'+P.users.length+'</b>people</div><div class="kpi"><b>'+P.users.filter(u=>u.emailless).length+'</b>without email</div><div class="kpi"><b>'+I.filter(i=>i.type==='clean').length+'</b>names cleaned</div><div class="kpi"><b>'+merges+'</b>matches to decide</div></div></div>'+
   scanCard()+'<h3>How each column was read</h3>'+cmap+fieldsCard()+'<h3 style="margin-top:14px">Cleanup</h3>'+cleanSections()+
-  '<div class="card'+(cleanReady()&&S.inferred?'':' ask')+'">'+(cleanReady()&&!S.inferred?'<p class="askhint">Needs your input: infer the structure</p>':'')+'<label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="cleanok" '+(cleanReady()?'checked':'')+(cleanAuto()?' disabled':'')+'><span>The data is clean enough to build the structure from.'+(cleanAuto()?' <b>Nothing needs your decision: accepted automatically.</b>':' <b>Check the alerts and warnings above, then tick.</b>')+'</span></label>'+(()=>{ const rClean=S.busy?busyText():!cleanReady()?'Check the alerts and warnings above, then tick the box.':''; const preOk=[0,1,2].every(stepDone); const rPre=preOk?'':'Check or skip steps 1 to 3 first (Context, Account, File).'; const rInfer=!SAMPLE?'Claude is not available in this view. Use "Use rules only" instead.':(rPre||rClean); return '<div class="row" style="margin-top:10px"><button class="btn'+(SAMPLE?'':' sec')+'" data-act="infer" '+(!cleanReady()||S.busy||!SAMPLE||!preOk?'disabled title="'+esc(rInfer)+'"':'')+'>'+(S.busy==='infer'?'Claude is shaping the structure…':'Infer structure with Claude')+'</button><button class="btn'+(SAMPLE?' sec':'')+'" data-act="infercode" '+(!cleanReady()||S.busy||!preOk?'disabled title="'+esc(rPre||rClean)+'"':'')+'>Use rules only</button></div>'+why(rInfer||rClean||rPre); })()+'</div>'+inferProgress()+nav(2,null);
+  '<div class="card'+(cleanReady()&&S.inferred?'':' ask')+'">'+(cleanReady()&&!S.inferred?'<p class="askhint">Needs your input: infer the structure</p>':'')+'<label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="cleanok" '+(cleanReady()?'checked':'')+(cleanAuto()?' disabled':'')+'><span>The data is clean enough to build the structure from.'+(cleanAuto()?' <b>Nothing needs your decision: accepted automatically.</b>':' <button type="button" class="btn sec sm" data-act="jumpalert">Show me what needs attention</button> <b>Then tick.</b>')+'</span></label>'+(()=>{ const rClean=S.busy?busyText():!cleanReady()?'Check the alerts and warnings above, then tick the box.':''; const preOk=[0,1,2].every(stepDone); const rPre=preOk?'':'Check or skip steps 1 to 3 first (Context, Account, File).'; const rInfer=!SAMPLE?'Claude is not available in this view. Use "Use rules only" instead.':(rPre||rClean); return '<div class="row" style="margin-top:10px"><button class="btn'+(SAMPLE?'':' sec')+'" data-act="infer" '+(!cleanReady()||S.busy||!SAMPLE||!preOk?'disabled title="'+esc(rInfer)+'"':'')+'>'+(S.busy==='infer'?'Claude is shaping the structure…':'Infer structure with Claude')+'</button><button class="btn'+(SAMPLE?' sec':'')+'" data-act="infercode" '+(!cleanReady()||S.busy||!preOk?'disabled title="'+esc(rPre||rClean)+'"':'')+'>Use rules only</button></div>'+why(rInfer||rClean||rPre); })()+'</div>'+inferProgress()+nav(2,null);
 }
 function kindLabel(m){ return m.kind==='users'?'<span class="pill ok">People</span>'+(m.sheetValueAs?' <span class="pill info">sheet name = '+m.sheetValueAs+'</span>':''):m.kind==='definitions'?'<span class="pill info">'+(m.defDim)+' list</span>':'<span class="pill">Unclear</span>'; }
 
@@ -2052,9 +2063,20 @@ function descBar(){
    level 5, and one level holds one type of site. Part 1 is deterministic; part 2 asks Claude whether each level holds a single type. */
 function codeLevels(){ if(!S.plan) return []; const by={}; flatAll().forEach(v=>{ (by[v.level]=by[v.level]||[]).push(v.name); }); return levelKinds(by); }
 /* A branch that ends above level 5 gets a child with the same name, until it reaches level 5 (work is recorded at level 5 only). People stay where they are. */
-function fillBottom(){ snapshot(); let added=0;
-  for(let pass=0;pass<5;pass++){ const lv=levelIssues(); if(!lv.newAbove.length) break; for(const v of lv.newAbove){ v.node.children.push({id:uid(),name:v.name,description:'',children:[],src:'auto',open:true,auto:true}); added++; } }
-  S.dirty=true; toast(added?added+' site'+(added>1?'s':'')+' added so each branch ends at level 5':'Nothing to add'); render(); }
+function fillBottom(){ snapshot(); let singles=0,mids=0;
+  const walk=(path)=>{ let arr=S.plan.sites,n=null; for(const nm of path){ n=arr.find(x=>normKey(x.name)===normKey(nm)); if(!n) return null; arr=n.children; } return n; };
+  for(let pass=0;pass<5;pass++){ const lv=levelIssues(); if(!lv.newAbove.length) break;
+    /* Several short siblings under one parent: add ONE mid parent named like that parent and move them under it, not a copy below every one of them. */
+    const groups=new Map(); for(const v of lv.newAbove){ if(v.path.length<2) continue; const key=v.path.slice(0,-1).join(' > ')+'|'+v.level; (groups.get(key)||groups.set(key,[]).get(key)).push(v); }
+    const done=new Set(), remap=new Map();
+    for(const list of groups.values()){ if(list.length<2) continue; const par=walk(list[0].path.slice(0,-1)); if(!par) continue;
+      const mv=list.map(v=>v.node).filter(n=>par.children.includes(n)); if(mv.length<2) continue;
+      const at=Math.min(...mv.map(n=>par.children.indexOf(n))); par.children=par.children.filter(n=>!mv.includes(n));
+      let inner=mv; for(let k=list[0].level;k<5;k++){ inner=[{id:uid(),name:par.name,description:'',children:inner,src:'auto',open:true,auto:true}]; mids++; } // one mid parent per missing level, named like the parent
+      par.children.splice(at,0,...inner); for(const v of list) if(mv.includes(v.node)){ done.add(v.node); remap.set(normKey(v.path.join(' > ')),[...list[0].path.slice(0,-1),...Array(5-list[0].level).fill(par.name),v.name].join(' > ')); } }
+    if(remap.size) for(const u of S.plan.users) u.sites=u.sites.map(x=>remap.get(normKey(x))||x); // people stay on the same site: their path now goes through the mid parent
+    for(const v of lv.newAbove){ if(done.has(v.node)) continue; v.node.children.push({id:uid(),name:v.name,description:'',children:[],src:'auto',open:true,auto:true}); singles++; } }
+  S.dirty=true; const msg=[mids?mids+' mid parent'+(mids>1?'s':''):'',singles?singles+' site'+(singles>1?'s':'')+' below':''].filter(Boolean).join(' and '); toast(msg?msg+' added so each branch ends at level 5':'Nothing to add'); render(); }
 function levelIssues(){
   const all=flatAll(); const leaves=all.filter(v=>!v.children.length&&v.level<5&&!(v.node&&v.node.fixedLevel));
   const top=siteView(); const noBottom=top.filter(r=>!flatView([r]).some(x=>x.level===5));
@@ -2309,14 +2331,39 @@ const SEV_RANK={bad:0,warn:1,info:2}; const SEV_PILL={bad:'bad',warn:'warn',info
 function flagCards(other){ const by={}; other.forEach(i=>{ (by[i.type]=by[i.type]||[]).push(i); });
   const rank=(l)=>Math.min(...l.map(i=>SEV_RANK[i.sev]===undefined?1:SEV_RANK[i.sev])); // Red first, then Amber, then Green
   const groups=Object.entries(by).sort((a,b)=>rank(a[1])-rank(b[1]));
-  const li=(i)=>'<li><span class="pill '+(SEV_PILL[i.sev]||'warn')+'">'+({bad:'red',warn:'amber',info:'green'}[i.sev]||'amber')+'</span> '+esc(i.note)+(i.items&&i.items.length?'<div class="small" style="margin:6px 0 2px">'+i.items.slice(0,50).map(it=>'<div class="row" style="margin:3px 0;align-items:center"><span style="min-width:200px">'+esc(it.label)+' <span class="muted">'+esc(it.email)+'</span></span><input type="text" data-idfix="'+esc(it.k)+'" placeholder="Employee ID" style="max-width:160px" value="'+esc((S.idFix||{})[it.k]||'')+'"></div>').join('')+(i.items.length>50?'<div class="muted">and '+(i.items.length-50)+' more: add their IDs in the file</div>':'')+'</div>':'')+'</li>';
+  const li=(i)=>'<li><span class="pill '+(SEV_PILL[i.sev]||'warn')+'">'+({bad:'red',warn:'amber',info:'green'}[i.sev]||'amber')+'</span> '+esc(i.note)+(i.mailfix&&i.mailfix.length?'<div style="margin:6px 0 2px"><button class="btn sec sm" data-act="applymail" data-id="'+esc(i.id)+'">Use the suggested domain'+(i.mailfix.length>1?'s ('+i.mailfix.length+')':'')+'</button> <span class="small muted">Optional. If you skip, the emails go in as written.</span></div>':'')+(i.items&&i.items.length?'<div class="small" style="margin:6px 0 2px">'+i.items.slice(0,50).map(it=>'<div class="row" style="margin:3px 0;align-items:center"><span style="min-width:200px">'+esc(it.label)+' <span class="muted">'+esc(it.email)+'</span></span><input type="text" data-idfix="'+esc(it.k)+'" placeholder="Employee ID" style="max-width:160px" value="'+esc((S.idFix||{})[it.k]||'')+'"></div>').join('')+(i.items.length>50?'<div class="muted">and '+(i.items.length-50)+' more: add their IDs in the file</div>':'')+'</div>':'')+'</li>';
   return '<h3>Flags</h3>'+groups.map(([t,list])=>{ const f=FLAGFIX[t]||[t,'Check these items.']; const r=rank(list); const sorted=list.slice().sort((a,b)=>(SEV_RANK[a.sev]??1)-(SEV_RANK[b.sev]??1)); return '<details class="card" '+(r===0?'open':'')+'><summary><b>'+esc(f[0])+'</b> <span class="pill '+(['bad','warn','ok'][r]||'warn')+'">'+list.length+'</span><div class="small"><b>What I will do:</b> '+esc(f[1])+'</div></summary><ul class="clean small">'+sorted.slice(0,60).map(li).join('')+(list.length>60?'<li class="muted">and '+(list.length-60)+' more</li>':'')+'</ul></details>'; }).join(''); }
+/* File check lines: what input is needed, what a click changes, and what happens if you skip. Wording only. */
+const SCAN_HELP={
+  samegroups:{ask:'Do you also want a group with the same name as the site?',does:'makes those groups anyway'},
+  inactive:{ask:'Do the people marked inactive get an account?',does:'switches between creating them (each takes a seat) and leaving them out'},
+  orgparent:{ask:'Do the new top-level sites go under the existing main site?',does:'switches between putting them under it and keeping them on their own'},
+  groups:{ask:'Group the many distinct groups, or keep each one?',does:'switches between the grouped list and every group as written'},
+  top:{ask:'Add one top-level site above the others?',does:'adds or removes that site'},
+  jobclass:{ask:'Group job titles by role (Engineers, Supervisors...) or keep one group per title?',does:'switches between roles and one group per title'},
+  jobcap:{ask:'Make a group of every job title, or leave the rare ones out?',does:'switches between all titles and the common ones only'},
+  colcap:{ask:'Make a group of every team value, or none?',does:'switches between all values and none'},
+  cc:{ask:'Put each country code\'s sites under one country site?',does:'adds or removes the country sites'},
+  gsrc:{ask:'Which source makes the groups: team columns, job titles or both?',does:'changes the source of the groups'},
+  teamsites:{ask:'One site per team, or everyone on the one customer site?',does:'switches between the two'},
+  ctree:{ask:'Use Claude\'s proposed site tree where the file is silent?',does:'switches it on or off'},
+  cextra:{ask:'Use Claude\'s proposed groups and roles?',does:'switches them on or off'},
+  bindparent:{ask:'Add new people to the parent of their site, like the people already there?',does:'switches between the parent and their own site'}};
+function scanHelp(f,hasButtons){
+  const h=SCAN_HELP[f.id]||{}; const parts=String(f.line||'').split('Resolution: '); const skip=parts[1]?parts[1].replace(/\.\s*$/,''):'';
+  const btn=hasButtons&&f.actLabel?(' Button "'+f.actLabel+'" '+(h.does||'changes this')+'.'):'';
+  return '<div class="small"><b>Input needed:</b> '+esc(hasButtons?(h.ask||'Your choice.'):'none, just check.')+esc(btn)+'</div>'+(hasButtons&&skip?'<div class="small muted">If you skip: '+esc(skip.charAt(0).toUpperCase()+skip.slice(1))+'.</div>':'')+(!hasButtons?'<div class="small muted">If you skip: nothing changes. If it looks wrong, fix it in the file and upload again.</div>':''); }
+/* Take the user to the first thing that still needs a decision: red alerts, red choices, warnings, amber choices, then possible matches. */
+function jumpToAttention(){
+  const sel=['.alert.bad','#scancard li .pill.bad','.alert.warn','#scancard li .pill.warn','div.card[data-cat]'];
+  for(const q of sel){ const el=document.querySelector(q); if(!el) continue; const t=el.closest('li,.alert,.card')||el; t.scrollIntoView({behavior:'smooth',block:'center'}); t.classList.add('flash'); setTimeout(()=>t.classList.remove('flash'),1800); return true; }
+  toast('Nothing needs your attention.'); return false; }
 function scanCard(){ if(!S.scan||!S.scan.length) return '';
   // Only the choices you can still change are shown (Red > Amber). What the tool decided with confidence is folded away (Green).
   const hasAct=(f)=>!!(f.act||(f.acts&&f.acts.length)); const R={bad:0,warn:1,info:2};
-  const li=(f)=>'<li><span class="pill '+(hasAct(f)?(f.sev==='bad'?'bad':'warn'):'ok')+'">'+(hasAct(f)?(f.sev==='bad'?'red':'amber'):'green')+'</span> <b>'+esc(f.title)+'</b>: '+esc(f.line)+(f.act?' <button class="btn sec sm" data-act="'+f.act+'">'+esc(f.actLabel)+'</button>':'')+(f.acts?f.acts.map(a=>' <button class="btn sec sm" data-act="'+a.act+'" data-v="'+esc(a.v)+'">'+esc(a.label)+'</button>').join(''):'')+fbBtns(f)+'</li>';
+  const li=(f)=>'<li><span class="pill '+(hasAct(f)?(f.sev==='bad'?'bad':'warn'):'ok')+'">'+(hasAct(f)?(f.sev==='bad'?'red':'amber'):'green')+'</span> <b>'+esc(f.title)+'</b>: '+esc(String(f.line||'').split('Resolution: ')[0].trim()||f.line)+(f.act?' <button class="btn sec sm" data-act="'+f.act+'">'+esc(f.actLabel)+'</button>':'')+(f.acts?f.acts.map(a=>' <button class="btn sec sm" data-act="'+a.act+'" data-v="'+esc(a.v)+'">'+esc(a.label)+'</button>').join(''):'')+fbBtns(f)+scanHelp(f,hasAct(f))+'</li>';
   const choices=S.scan.filter(hasAct).sort((x,y)=>(R[x.sev]??1)-(R[y.sev]??1)), decided=S.scan.filter(f=>!hasAct(f));
-  return '<div class="card"><h3>File check <span class="muted small">'+(choices.length?choices.length+' choice'+(choices.length>1?'s':'')+' for you':'nothing to decide')+'</span></h3>'+(choices.length?'<ul class="clean">'+choices.map(li).join('')+'</ul>':'')+(decided.length?'<details'+(FEEDBACK_MODE?' open':'')+'><summary class="small muted">Decided by the tool ('+decided.length+')</summary><ul class="clean">'+decided.map(li).join('')+'</ul></details>':'')+'</div>'; }
+  return '<div class="card" id="scancard"><h3>File check <span class="muted small">'+(choices.length?choices.length+' choice'+(choices.length>1?'s':'')+' for you':'nothing to decide')+'</span></h3>'+(choices.length?'<ul class="clean">'+choices.map(li).join('')+'</ul>':'')+(decided.length?'<details'+(FEEDBACK_MODE?' open':'')+'><summary class="small muted">Decided by the tool ('+decided.length+')</summary><ul class="clean">'+decided.map(li).join('')+'</ul></details>':'')+'</div>'; }
 function cleanSections(){
   const I=S.issues; const cats=cleanCats();
   const autoM=I.filter(i=>(i.type==='merge'||i.type==='near-existing')&&i.sim>=0.85);
@@ -2641,7 +2688,7 @@ function resetAccount(){ // page state only: nothing is written to Mitti and not
   toast('Account forgotten. Connect another one.'); render();
 }
 function resetFile(){
-  S.sheets=[]; S.plan=null; S.mapping=null; S.issues=[]; S.overrides={}; S.reviewed={}; S.cleanOk=false; S.inferred=false; S.structured=false;
+  S.sheets=[]; S.emailFix=null; S.keepSameGroups=false; S.plan=null; S.mapping=null; S.issues=[]; S.overrides={}; S.reviewed={}; S.cleanOk=false; S.inferred=false; S.structured=false;
   S.mqueue=[]; S.siteChanges=[]; S.reTouched=false; S.allowRestructure=false; S.moveUsers=false; S.undo=[]; S.demo=false; S.preflight=null; S.confirm=false; S.resetAsk=false; S.idFix={}; S.noBindParents=false; S.jobClassOff=false;
   toast('File cleared. Drop a new file.'); render();
 }
@@ -3090,6 +3137,9 @@ document.addEventListener('click',async(ev)=>{
     case 'catall': { const el0=document.getElementById('cat-'+b.dataset.cat); if(el0) S._anc={id:'cat-'+b.dataset.cat,top:el0.getBoundingClientRect().top}; const c=cleanCats()[b.dataset.cat]; if(c){ c.items.forEach(i=>{ S.overrides[i.key]=b.dataset.v==='1'; }); S.reviewed[c.key]=true; buildPlan(); } break; }
     case 'sample': loadSample(); return;
     case 'demostory':{ const cur=storyChosen().slice(); const id=b.dataset.id; S.demoStories=cur.includes(id)?cur.filter(x=>x!==id):[...cur,id]; break; }
+    case 'keepsamegroups': S.keepSameGroups=true; buildPlan(); break;
+    case 'applymail':{ const iss=(S.issues||[]).find(x=>x.id===b.dataset.id); if(iss&&iss.mailfix){ S.emailFix=Object.assign({},S.emailFix||{}); for(const f of iss.mailfix) S.emailFix[f.from]=f.to; buildPlan(); toast(iss.mailfix.length+' email domain'+(iss.mailfix.length>1?'s':'')+' corrected.'); } break; }
+    case 'jumpalert': jumpToAttention(); return;
     case 'resetacct': if(!S.acctAsk){ S.acctAsk=true; clearTimeout(S._at); S._at=setTimeout(()=>{ S.acctAsk=false; render(); },5000); break; } clearTimeout(S._at); resetAccount(); return;
     case 'resetfile': if(resetNeedsConfirm()&&!S.resetAsk){ S.resetAsk=true; clearTimeout(S._rt); S._rt=setTimeout(()=>{ S.resetAsk=false; render(); },5000); break; } clearTimeout(S._rt); resetFile(); return;
     case 'pickreq': pickRequest(b.dataset.id); return;
@@ -3168,7 +3218,7 @@ document.addEventListener('change',async(ev)=>{
   else if(t.id==='allowre'){ S.allowRestructure=t.checked; S.reTouched=true; render(); }
   else if(t.id==='moveusers'){ S.moveUsers=t.checked; render(); }
   else if(t.id==='confirm'){ S.confirm=t.checked; S.confirmSig=t.checked?planSig():0; render(); }
-  else if(t.id==='cleanok'){ S.cleanOk=t.checked; render(); }
+  else if(t.id==='cleanok'){ if(t.checked&&!cleanReady()&&document.querySelector('.alert.bad,.alert.warn,#scancard li .pill.bad,#scancard li .pill.warn,div.card[data-cat]')){ t.checked=false; jumpToAttention(); return; } S.cleanOk=t.checked; render(); }
   else if(t.dataset.colmap){ const [si,ci]=t.dataset.colmap.split('|').map(Number); const m=S.mapping.sheets[si],sh=S.sheets[si],h=sh.headers[ci]; const val={as:t.value,rank:siteRank(h),dim:t.value==='flag'?(dimOf(h)||'group'):undefined}; const sig=sheetSig(sh); S.sheets.forEach((s2,i2)=>{ if(sheetSig(s2)===sig){ const h2=s2.headers[ci]; const m2=S.mapping.sheets[i2]; m2.cols[h2]={...val}; reKind(m2,s2); } }); S.cleanOk=false; buildPlan(); render(); }
   else if(t.dataset.lvl){ S.levelProp=S.levelProp||{labels:{},why:''}; S.levelProp.labels[t.dataset.lvl]=t.value.trim().slice(0,24); render(); }
   else if(t.dataset.fieldplace){ S.fieldPlan[t.dataset.fieldplace]={...(S.fieldPlan[t.dataset.fieldplace]||{}),place:t.value}; render(); }

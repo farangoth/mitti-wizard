@@ -27,6 +27,8 @@ Ordered by area. "Needs OK" means it changes what you see or click, so it waits 
 | 2026-12-03 | Real customer files | 2 in 3 emails are personal (gmail, hotmail...) and nothing tells the COM | One scan line with the count, no change to the plan. Test. *Marked "not built, by decision" in `docs/inference-rules.md`* | No |
 | 2026-12-03 | Real customer file (remap export) | Region and Country are filled on different rows, and two site columns hold the old and the new name of the same site, so both are stacked as levels | Detect columns never filled on the same row, and columns that share most of their values, and ask whether they are alternatives | Yes |
 | 2026-12-03 | Guide check | A role mailbox used by one person only (info@, admin@, hse@, team@) is treated as a person | One file-check line listing such addresses, nothing changed. Test | No |
+| 2026-12-04 | Clément, screenshot of the site tree | Several short siblings under one parent each got a same-name child to reach level 5 | One mid parent named like the parent, siblings moved under it, people's paths follow. Built, tested (Test page) | Done |
+| 2026-12-04 | Clément | Groups that repeat a site (name of a site, members already on it) were still made | Left out by default with one optional "Make them groups anyway" button. Built, tested. Open: groups that combine a place and a function ("NSW Warehouse") need example names to split safely | Partly |
 
 ### Runner, bulk jobs and the page database
 
