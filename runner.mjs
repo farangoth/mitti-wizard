@@ -665,7 +665,7 @@ async function main() {
   const roleDefs = b.roles;
   for (const u of b.users) for (const rn of u.roles) {
     const def = roleDefs.get(normKey(rn));
-    if (!def?.roleId) manual.push([rn, u.username, u.siteKeys.map((k) => b.sites.find((s) => s.key === k).path.join(' > ')).join('; ')]);
+    if (!def?.roleId && !def?.bySeat) manual.push([rn, u.username, u.siteKeys.map((k) => b.sites.find((s) => s.key === k).path.join(' > ')).join('; ')]);
   }
   if (manual.length) {
     const csvc = (v) => { v = String(v ?? ''); if (/^[=+\-@\t\r]/.test(v)) v = "'" + v; return /[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }; // a leading = + - @ would run as a formula in Excel

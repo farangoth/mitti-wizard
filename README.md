@@ -142,8 +142,26 @@ Mitti's ladder is country, state, region, area, location (level 1 to 5); an acco
 - Roles: `POST /permissions/v1/roles` (`name` 1-36, `description` 1-200, `permissions`, `structure_type_ids`); it returned 403 in the test organisation where scoped roles are off.
 - Deleting sites: only the legacy `DELETE /directory/v1/folders`, which cascades and cannot be undone. The runner never calls it; old branches are emptied and listed for you to archive or delete in Mitti.
 - Bulk user jobs: used for long lists, see "Long lists" (what is unverified is under "Not verified").
+- Role permissions (developer docs, Roles, read 2026-12-03): a role grants only these 8 permissions: `PERMISSION_TYPE_CREATE_USERS`, `MANAGE_USER_MEMBERSHIP`, `EDIT_USERS`, `VIEW_USERS`, `CHANGE_USER_STATUS`, `VIEW_DOCUMENTS`, `LINK_DOCUMENTS`, `MANAGE_DOCUMENTS`. A role is scoped to structure types, applies on the structure and everything below it, and has no list endpoint, so roles made in the web app cannot be read back. Features such as training or template creation are not role permissions: they are permission sets, which the API lists (`POST /permissions/v1/permission_sets`) and assigns but does not create.
+
+## Role profiles
+
+The wizard proposes up to six profiles, only when the calls, use cases, notes, job titles or the file's own seats justify them. Core features are Issue, Action, Asset, Inspection, Template and Schedule.
+
+| Profile | What it gives | Seat | Applied |
+|---|---|---|---|
+| Admin | Full access | Full | Proposed, never assigned for you |
+| Function leads | Core features, management, plus analytics by site | Full | Role (manual assignment) |
+| Standard | Core features access plus individual analytics | Full | With the seat |
+| Course design | Training management plus custom analytics | Full | Role (manual assignment) |
+| Trainee (customer's word, e.g. Apprentices) | Training access only | Lite | With the seat |
+| Guest | Issue reporting and action assignment | Collaborator | With the seat |
+
+Names follow the language of the file and the customer's own job-title words. The role description carries the profile text so the web-app admin can build it; profiles that come with the seat set `bySeat` and never go on the manual list. Which profiles map to which permission sets is not verified against a live account.
 
 ## Not verified
+
+- `CREATE_SITES` and `EDIT_SITES`: an earlier hand-off listed them as role permissions; the current developer docs do not. The wizard no longer sends them. Check against the API if a site-manager role is wanted.
 
 - User fields hidden on the profile: the runner sends `settings.show_on_profile: false` for a sensitive column (date of birth, ID, salary, ...). The mock accepts it; the real API has not been checked. Run one field in the test organisation and read it back before relying on it.
 - Bulk jobs (`/users/v1/users/upsert/jobs`), everything except the shapes in the docs: executing a validated job (validate then execute on the same job) is not used; whether the job results carry the user ids (assumed from the shared response type with the synchronous upsert, needed for role assignment and fields); the largest `limit` accepted when paging results (500 is used, with a fallback to the default); how the job reports per-user seat purchases; how long a 15,000-user job takes at Mitti. Mock only.

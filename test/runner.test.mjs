@@ -508,6 +508,20 @@ test('D5: an existing user is addressed by the account\'s own username, not the 
   await m.close();
 });
 
+test('a role that comes with the seat (bySeat) needs no manual assignment', async () => {
+  const m = await fresh();
+  const plan = basePlan();
+  plan.roles = [{ name: 'Standard', description: 'x', permissions: [], roleId: '', kind: 'standard', bySeat: true }, { name: 'Function leads', description: 'y', permissions: [], roleId: '', kind: 'lead', bySeat: false }];
+  plan.users[0].roles = ['Standard', 'Function leads'];
+  const dir = mkdtempSync(join(tmpdir(), 'runner-'));
+  const r = await run(m, plan, ['--confirm'], dir);
+  assert.equal(r.code, 0, r.out + r.err);
+  const csv = readFileSync(join(dir, 'manual.csv'), 'utf8');
+  assert.match(csv, /Function leads,ann@example.com/);
+  assert.doesNotMatch(csv, /Standard,ann@example.com/);
+  await m.close();
+});
+
 test('P6: a manual-list cell that starts with = + - @ cannot run as a formula', async () => {
   const m = await fresh();
   const plan = basePlan(); plan.roles = [{ name: '=SUM(1+1)', description: 'y', permissions: [], roleId: '' }]; plan.users[0].roles = ['=SUM(1+1)'];
