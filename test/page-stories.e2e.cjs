@@ -19,6 +19,8 @@ let fails=0; const ok=(c,m)=>{ console.log((c?'PASS ':'FAIL ')+m); if(!c) fails+
  await p.evaluate(()=>{ S.demoStories=['issue']; const d=document.createElement('div'); d.id='tmp'; document.body.appendChild(d); d.innerHTML=storiesCard(); });
  await p.click('#tmp [data-id="template"]'); const on=await p.evaluate(()=>S.demoStories.slice());
  ok(on.includes('template')&&on.includes('issue'),'clicking a feature adds it: '+JSON.stringify(on));
+ const pn=await p.evaluate(()=>{ const h=demoView(); const bg=(c)=>{ const d=document.createElement('div'); d.className='demo'; d.innerHTML='<div class="card '+c+'"></div>'; document.body.appendChild(d); const v=getComputedStyle(d.firstChild).backgroundColor; d.remove(); return v; }; return {h,s:bg('pane-sites'),g:bg('pane-groups'),r:bg('pane-roles')}; });
+ ok(/pane-sites/.test(pn.h)&&/pane-groups/.test(pn.h)&&/pane-roles/.test(pn.h)&&new Set([pn.s,pn.g,pn.r]).size===3,'demo: Sites, Groups and Roles each have their own pane colour: '+[pn.s,pn.g,pn.r].join(' | '));
  ok(errs.length===0,'no page errors'+(errs.length?': '+errs[0]:''));
  console.log(fails?('\n'+fails+' FAILED'):'\nALL PASSED'); await b.close(); process.exit(fails?1:0);
 })();

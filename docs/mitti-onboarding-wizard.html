@@ -26,7 +26,8 @@
 .ask,.card.ask{background:var(--ask-soft);border:1px solid var(--ask-line);border-left:6px solid var(--ask-line)}
 .card.done{background:color-mix(in srgb,var(--ok-soft) 45%,var(--surface));border:1px solid var(--ok);border-left:6px solid var(--ok)}
 .askhint{font-size:12px;color:var(--ask-ink);font-weight:700;margin:0 0 6px}
-.waitclock{font-variant-numeric:tabular-nums;display:inline-block;padding:0 8px;border-radius:99px;background:var(--timer-bg);color:var(--timer-ink);font-weight:700}
+/* One timer everywhere: same colour, same m:ss format */
+.timer{font-variant-numeric:tabular-nums;display:inline-block;padding:0 8px;border-radius:99px;background:var(--timer-bg);color:var(--timer-ink);font-weight:700;font-size:12px;white-space:normal}.timer::before{content:"⏱ "}
 .hpane{position:fixed;right:16px;bottom:16px;width:min(400px,calc(100vw - 32px));max-height:72vh;overflow:auto;z-index:40;box-shadow:0 10px 32px rgba(0,0,0,.45);border:1px solid var(--accent);margin:0}
 .hpane h3{margin:0 0 4px}
 .simrow{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:3px 0}
@@ -70,7 +71,6 @@ textarea{min-height:90px;resize:vertical}
 .btn.sm{padding:3px 8px;font-size:12px;border-radius:6px}
 .btn[disabled]{opacity:.45;cursor:not-allowed}
 .pill{display:inline-block;border-radius:99px;padding:1px 8px;font-size:11px;font-weight:600;background:var(--surface2);color:var(--muted);white-space:nowrap}
-.pill.clock{font-variant-numeric:tabular-nums;white-space:normal}.pill.clock::before{content:"⏱ "}
 .pill.ok{background:var(--ok-soft);color:var(--ok)} .pill.warn{background:var(--warn-soft);color:var(--warn)} .pill.bad{background:var(--bad-soft);color:var(--bad)} .pill.info{background:var(--info-soft);color:var(--accent)} .pill.new{background:var(--accent-soft);color:var(--accent)}
 .tabs{display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap}
 .tabs button{border:1px solid var(--line);background:var(--surface);border-radius:99px;padding:5px 12px;font-weight:600}
@@ -133,6 +133,10 @@ tr:last-child td{border-bottom:0}
 .demo{background:var(--baseline);color:#F9F8F8;border-radius:14px;padding:28px;margin-bottom:14px;--surface:#2A221E;--surface2:#352C27;--line:#454140;--fg:#F9F8F8;--muted:#BCB8B8;--accent:#A49EE8}
 .demo h2{font-size:30px} .demo .card{background:var(--surface);color:var(--fg)}
 .demo .tree summary{color:#F9F8F8}
+/* Sites, Groups and Roles each sit in their own pane colour, matching the level bands */
+.demo .card.pane-sites{background:#26323A;border-left:6px solid #5ECEFA}
+.demo .card.pane-groups{background:#3A3220;border-left:6px solid #FFC800}
+.demo .card.pane-roles{background:#233528;border-left:6px solid #6EB888}
 .flash{outline:3px solid #A49EE8;outline-offset:3px;transition:outline-color .3s}
 .ws{background:#fff;color:#1C1714;border-radius:12px;padding:14px 16px;margin:8px 0;font-size:13px;max-width:520px;box-shadow:0 1px 6px rgba(0,0,0,.25)}
 .ws h5{margin:0 0 8px;font-size:14px} .ws .lbl{color:#6b6666;font-size:12px;margin:8px 0 3px}
@@ -1504,9 +1508,9 @@ async function gatherContext(){
 /* Full call transcripts (not search snippets), then one structured extraction. Rows keep a quote and a source so the user can check them. */
 async function buildLedger(){
   const calls=[...new Set((String(S.ctx.raw['Gong calls']||'')+' '+String(S.ctx.raw['Gong calls (request name)']||'')).match(/https:\/\/[^\s"'<>)\]\\]+/g)||[])].filter(u=>/gong/i.test(u)).slice(0,4);
-  let full=''; let n=0;
-  for(const u of calls){ try{ const o=await Promise.race([mcpCall('Glean','read_document',{urls:[u],_user_goal:'Full transcript of a customer call about users, sites and groups'}),new Promise((_,rej)=>setTimeout(()=>rej(new Error('timed out')),45000))]); full+='\n## CALL '+u+'\n'+trunc(o,12000); n++; }catch(e){} }
-  S.ctx.status.push({name:'Call transcripts',ok:n>0,note:n+' of '+calls.length+' read in full'}); render();
+  let full=''; let n=0; let firstErr='';
+  for(const u of calls){ try{ const o=await Promise.race([mcpCall('Glean','read_document',{urls:[u],_user_goal:'Full transcript of a customer call about users, sites and groups'}),new Promise((_,rej)=>setTimeout(()=>rej(new Error('timed out')),45000))]); full+='\n## CALL '+u+'\n'+trunc(o,12000); n++; }catch(e){ if(!firstErr) firstErr=String((e&&(e.message||e.code))||'failed').slice(0,80); } } // the reason is shown, never swallowed
+  S.ctx.status.push({name:'Call transcripts',ok:n>0,note:n+' of '+calls.length+' read in full'+(n<calls.length&&firstErr?' (first error: '+firstErr+')':'')}); render();
   const blob=(full||'')+'\n## Notes from the user\n'+S.ctx.manual+'\n## Other sources\n'+trunc(Object.entries(S.ctx.raw).filter(([k])=>!/Gong/.test(k)).map(([k,v])=>'### '+k+'\n'+v).join('\n'),12000);
   if(blob.trim().length<80) return;
   const out=await SAMPLE.json('Extract the decisions about a Mitti onboarding from the calls and notes below. Return JSON only: {"rows":[{"topic":"sites|groups|roles|users|migration|example","group":string,"site":string,"kind":"'+LEDGER_KINDS.join('|')+'","value":string,"statement":string,"quote":string,"source":string,"status":"decided|proposed|open"}]}. "kind" says what code can check: siteCount (value = the number of sites or locations said), groupCount, userCount (number of people), emailless (value yes or no: do some people have no email), groupsFrom (value teams, jobs, both or none), migration (value add = only add what is missing, restructure = rename or move existing sites, replace = move people off their old sites), none (a decision code cannot check; value empty). Topic example: one concrete scenario said on a call or planned for the pilot that shows why sites and groups matter (for example who sees which templates, who is assigned a training, who is notified), with the group and site names as used in the call, or empty strings; pick the clearest one for this customer. "quote" is a short exact quote (under 200 characters) and "source" the call title or URL, copied from the text. Only decisions the customer or the team actually said; "open" for a question left unanswered. Never invent a number. Scope: groups, sites, roles and users only.\n\n'+trunc(blob,40000),{modelTier:'default',cache:false});
@@ -1678,12 +1682,12 @@ const STAGE_ORDER=['read','ask','build','levels'];
 const EST_DEF={ctx:60,file:1000000,infer:60};
 function estGet(k){ try{ const v=Number(localStorage.getItem('mw.est.'+k)); return v>0?v:EST_DEF[k]; }catch(e){ return EST_DEF[k]; } }
 function estSet(k,v){ try{ if(v>0&&isFinite(v)) localStorage.setItem('mw.est.'+k,String(Math.round(v))); }catch(e){} }
-const fmtSec=(n)=>n<60?n+' s':Math.floor(n/60)+' min '+String(n%60).padStart(2,'0')+' s';
+const fmtSec=(n)=>Math.floor(n/60)+':'+String(n%60).padStart(2,'0'); // m:ss, the one timer format
 function clockStart(kind,est,extra){ S.clock=Object.assign({kind,t0:Date.now(),est:est||0},extra||{}); }
 function clockStop(){ const c=S.clock; S.clock=null; return c?(Date.now()-c.t0)/1000:0; }
 function clockText(){ const c=S.clock; if(!c) return ''; const el=Math.round((Date.now()-c.t0)/1000); const left=Math.round(c.est-el);
   return (c.note?c.note+' · ':'')+fmtSec(el)+' elapsed'+(c.est?(left>2?', about '+fmtSec(left)+' left':', taking longer than the estimate'):''); }
-const clockChip=(id)=>'<span class="pill info clock" id="'+id+'">'+esc(clockText())+'</span>';
+const clockChip=(id)=>'<span class="timer" id="'+id+'">'+esc(clockText())+'</span>';
 const clockLine=(kind)=>S.busy===kind&&S.clock&&S.clock.kind===kind?'<p style="margin:6px 0 0">'+clockChip('busyclock')+'</p>':'';
 setInterval(()=>{ const e=document.getElementById('busyclock'); if(e&&S.clock) e.textContent=clockText(); },500);
 /* ---- Role profiles. Six profiles, picked from what the calls, use cases, file and seats justify, named in the customer's words and language.
@@ -2580,9 +2584,9 @@ function demoView(){
   const P=S.plan; const q=S.demoUser; const u=P.users.find(x=>x.email===q);
   return '<div class="demo"><div class="small" style="letter-spacing:.08em;text-transform:uppercase;color:var(--horizon)">Proposed Mitti setup</div><h2>'+esc((S.ctx.summary&&S.ctx.summary.customer)||'Your organisation')+'</h2><p class="muted">How sites, groups and people will be organised, for your confirmation.</p>'+
    '<div class="kpis"><div class="kpi"><b>'+flatSites().length+'</b>sites</div><div class="kpi"><b>'+P.groups.length+'</b>groups</div><div class="kpi"><b>'+P.users.length+'</b>people</div></div>'+
-   '<div class="card"><h3>Sites</h3>'+demoSitesLegend()+treeHtml('demo')+'</div>'+
-   '<div class="card"><h3>Groups</h3>'+demoGroupsLegend()+groupView().filter(g=>g.node).map(g=>'<div style="margin-bottom:8px"><b>'+esc(g.name)+'</b> <span class="pill">'+g.count+'</span> '+statusPill(g.status)+(g.acct&&g.acct.dynamic?' <span class="pill info" title="Members are set by rules in Mitti; people cannot be added by hand.">rule-based</span>':'')+'<div class="small muted">'+esc(descText('groups',g).text)+'</div></div>').join('')+'</div>'+
-   (P.roles.length?'<div class="card"><h3>Roles</h3>'+demoRolesLegend()+'<div class="grid2">'+P.roles.map(r=>{ const rs=roleStats(r); const sk=r.kind&&ROLE_KINDS[r.kind]?ROLE_KINDS[r.kind].seat:null; const sa=sk?SEAT_ACCESS[sk]:null;
+   '<div class="card pane-sites"><h3>Sites</h3>'+demoSitesLegend()+treeHtml('demo')+'</div>'+
+   '<div class="card pane-groups"><h3>Groups</h3>'+demoGroupsLegend()+groupView().filter(g=>g.node).map(g=>'<div style="margin-bottom:8px"><b>'+esc(g.name)+'</b> <span class="pill">'+g.count+'</span> '+statusPill(g.status)+(g.acct&&g.acct.dynamic?' <span class="pill info" title="Members are set by rules in Mitti; people cannot be added by hand.">rule-based</span>':'')+'<div class="small muted">'+esc(descText('groups',g).text)+'</div></div>').join('')+'</div>'+
+   (P.roles.length?'<div class="card pane-roles"><h3>Roles</h3>'+demoRolesLegend()+'<div class="grid2">'+P.roles.map(r=>{ const rs=roleStats(r); const sk=r.kind&&ROLE_KINDS[r.kind]?ROLE_KINDS[r.kind].seat:null; const sa=sk?SEAT_ACCESS[sk]:null;
       const age=r.kind==='admin'?'<span class="pill info" title="Every account has an Administrator role with full access.">Exists by default</span>':r.mergedInto?'<span class="pill info" title="Matches a permission set already in the account.">Exists: '+esc(r.mergedInto)+'</span>':'<span class="pill warn" title="Not in the account yet.">New</span>';
       return '<div><b>'+esc(r.name)+'</b> '+age+' <span class="pill">'+rs.people+' '+(rs.people===1?'person':'people')+'</span> '+rs.seats.map(x=>'<span class="pill '+x.cls+'">'+x.n+' × '+esc(x.label)+'</span>').join(' ')+'<div class="small muted">'+esc(r.description)+'</div>'+(sa?'<div class="small muted">'+esc(sa.label)+': '+esc(sa.can)+'</div>':'')+'</div>'; }).join('')+'</div></div>':'')+
    accessExample()+askCustomerCard()+'</div>';
@@ -2954,7 +2958,7 @@ function bridgeCard(){
    '<label class="f" for="htok">Mitti API token</label><input type="password" id="htok" autocomplete="off" placeholder="Service user or user token" style="max-width:460px"><p class="small muted">Create one in Mitti: service user token (help.mitti.com/005096) or user token (help.mitti.com/000007).</p><details class="small"><summary>What the token needs</summary>Platform management for Users, Groups, Permissions and Sites, and a full seat to list users.</details>')+
   '<div class="row" style="margin-top:8px"><button class="btn" data-act="savetok" '+((HAND.busy||HAND.hint||HAND.waitSince)?'disabled':'')+'>'+(HAND.busy==='save'?'Sending…':HAND.busy==='load'?'Loading…':'Save token and ask Claude to read the account')+'</button></div>'+
   (COMMENTS?sessionLine():(note?'<div class="alert info" style="margin-top:8px">'+esc(note)+'</div>':''))+
-  (HAND.waitSince&&HAND.snapLoaded!==HAND.readReq?'<p class="small" style="margin-top:8px">'+(HAND.queued?'Waiting for a Claude session to open':'Waiting for Claude')+' · <b class="waitclock" id="waitclock">'+(()=>{ const sec=Math.floor((Date.now()-HAND.waitSince)/1000); return Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0'); })()+'</b></p><p class="small muted" id="waithint" '+(Date.now()-HAND.waitSince<60000?'hidden':'')+'>Claude has not picked the request up yet. Check that the Claude Code session for this artifact is open.</p>':'')+
+  (HAND.waitSince&&HAND.snapLoaded!==HAND.readReq?'<p class="small" style="margin-top:8px">'+(HAND.queued?'Waiting for a Claude session to open':'Waiting for Claude')+' · <b class="timer" id="waitclock">'+(()=>{ const sec=Math.floor((Date.now()-HAND.waitSince)/1000); return Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0'); })()+'</b></p><p class="small muted" id="waithint" '+(Date.now()-HAND.waitSince<60000?'hidden':'')+'>Claude has not picked the request up yet. Check that the Claude Code session for this artifact is open.</p>':'')+
   (HAND.msg?'<div class="alert '+(/^(Request|Account loaded)/.test(HAND.msg)?'ok':'warn')+'" style="margin-top:8px">'+esc(HAND.msg)+'</div>':'')+
   (sn?'<p class="small" style="margin-top:8px">Saved snapshot '+esc(String(sn.at||'').replace('T',' ').slice(0,16))+': '+esc(sn.counts&&sn.counts.sites)+' sites, '+esc(sn.counts&&sn.counts.groups)+' groups, '+esc(sn.counts&&sn.counts.users)+' users. <button class="btn sec sm" data-act="loadsnap" '+(HAND.busy?'disabled':'')+'>Load it</button> <button class="btn sec sm" data-act="forgetsnap" '+(HAND.busy?'disabled':'')+'>Forget the snapshot</button></p><p class="small muted">The snapshot holds names and emails. Forget it when you are done.</p>':'')+
   '</div>';
@@ -2975,7 +2979,7 @@ function bridgeHandoff(f){
   const ok=fresh&&r&&r.ok&&!HAND.busy&&!approved;
   const who=HAND.who&&HAND.who.reqId===HAND.whoReq?HAND.who:null; const tokenOk=whoOk(); const confirmed=!!(S.ho.ack&&S.ho.ack===cur&&(!needPw()||HAND.pwLen)); const sessionBits=(COMMENTS?sessionLine():(note?'<div class="alert info" style="margin-top:8px">'+esc(note)+'</div>':''));
   const clock=()=>{ const sec=Math.floor((Date.now()-HAND.waitSince)/1000); return Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0'); };
-  const wait=(label)=>HAND.waitSince?'<p class="small" style="margin-top:8px">'+(HAND.queued?'Waiting for a Claude session to open':label)+' · <b class="waitclock" id="waitclock">'+clock()+'</b></p>':'';
+  const wait=(label)=>HAND.waitSince?'<p class="small" style="margin-top:8px">'+(HAND.queued?'Waiting for a Claude session to open':label)+' · <b class="timer" id="waitclock">'+clock()+'</b></p>':'';
   /* 1. token */
   let st=''; if(who){ if(!who.ok) st='<div class="alert bad" style="margin-top:8px">The token could not read an organisation. Check that it is a valid Mitti token and try again.</div>'; else { const w=whoStatus(who); const chip=(l,v)=>'<span class="pill '+(v==='match'?'ok':v==='differs'?'bad':'')+'">'+l+': '+(v==='match'?'matches':v==='differs'?'differs':'not known')+'</span> ';
     st=(FEEDBACK_MODE&&!testOrgOk(who)?'<div class="alert bad" style="margin-top:8px"><b>Not your test organisation.</b> This token reaches “'+esc(who.orgName)+'”, and this test page writes only to “'+esc(FB.testOrg||'(not set)')+'”. Press “Forget the token” and use a token from your test organisation.</div>':'')+'<div style="margin-top:8px"><p><b>Reaches the organisation “'+esc(w.name)+'”.</b></p><p class="small">'+chip('Onboarding request'+(w.ctxName?' ('+esc(w.ctxName)+')':''),w.ctx)+chip('Account read in step 2'+(w.acctName?' ('+esc(w.acctName)+')':''),w.acct)+'</p>'+((w.ctx==='differs'||w.acct==='differs')?'<div class="alert warn"><label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="hoover" '+(S.ho.override?'checked':'')+'><span>The names differ, but this is the right account.</span></label></div>':'')+'</div>'; } }

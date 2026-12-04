@@ -27,19 +27,19 @@ let fails=0; const ok=(c,m)=>{ console.log((c?'PASS ':'FAIL ')+m); if(!c) fails+
  await p.evaluate(()=>{ estSet('ctx',42); }); ok(await p.evaluate(()=>estGet('ctx')===42),'the last duration is remembered for the next estimate');
  await p.evaluate(()=>{ S.step=2; S.busy='file'; clockStart('file',30,{note:'file 1 of 2'}); render(); });
  let t=await p.evaluate(()=>document.getElementById('busyclock')&&document.getElementById('busyclock').textContent);
- ok(/^file 1 of 2 · \d+ s elapsed, about \d+ s left$/.test(t||''),'file step shows progress, elapsed time and an estimate: '+t);
- ok(await p.evaluate(()=>document.getElementById('busyclock').className==='pill info clock'),'the file timer uses the same chip (pill info clock)');
+ ok(/^file 1 of 2 · \d+:\d\d elapsed, about \d+:\d\d left$/.test(t||''),'file step shows progress, elapsed time and an estimate: '+t);
+ ok(await p.evaluate(()=>document.getElementById('busyclock').className==='timer'),'the file timer uses the one timer chip (timer)');
  await p.waitForTimeout(1300); let t2=await p.evaluate(()=>document.getElementById('busyclock').textContent);
  ok(t2!==t,'the file timer ticks: '+t2);
  await p.evaluate(()=>{ S.clock.t0-=60000; }); await p.waitForTimeout(700);
  ok(/taking longer than the estimate/.test(await p.evaluate(()=>document.getElementById('busyclock').textContent)),'past the estimate it says so instead of a negative time');
  await p.evaluate(()=>{ S.busy=''; clockStop(); S.step=0; S.busy='ctx'; clockStart('ctx',estGet('ctx')); render(); });
- ok(await p.evaluate(()=>/about \d+ s left/.test((document.getElementById('busyclock')||{}).textContent||'')),'context step shows elapsed time and an estimate');
+ ok(await p.evaluate(()=>/about \d+:\d\d left/.test((document.getElementById('busyclock')||{}).textContent||'')),'context step shows elapsed time and an estimate');
  await p.evaluate(()=>{ S.busy=''; clockStop(); S.step=2; render(); }); await p.click('[data-act=sample]'); await p.waitForTimeout(200);
  await p.evaluate(()=>{ S.busy='infer'; S.infer={stage:'ask',t0:Date.now()}; S.step=3; clockStart('infer',estGet('infer')); render(); });
- ok(await p.evaluate(()=>/about (\d+ min )?\d+ s left/.test((document.getElementById('inferclock')||{}).textContent||'')),'"Claude is shaping the structure" shows elapsed time and an estimate');
- await p.waitForTimeout(1200); ok(await p.evaluate(()=>/^[01] s elapsed|^[0-9] s elapsed/.test(document.getElementById('inferclock').textContent)),'the structure timer ticks');
- ok(await p.evaluate(()=>{ const a=document.getElementById('inferclock'); return !!a&&a.className==='pill info clock'; }),'the structure timer uses the shared timer chip');
+ ok(await p.evaluate(()=>/about \d+:\d\d left/.test((document.getElementById('inferclock')||{}).textContent||'')),'"Claude is shaping the structure" shows elapsed time and an estimate');
+ await p.waitForTimeout(1200); ok(await p.evaluate(()=>/^\d+:\d\d elapsed/.test(document.getElementById('inferclock').textContent)),'the structure timer ticks');
+ ok(await p.evaluate(()=>{ const a=document.getElementById('inferclock'); return !!a&&a.className==='timer'; }),'the structure timer uses the shared timer chip');
  // real file load with a CSV: timer is cleared at the end
  await p.evaluate(()=>{ S.busy=''; S.clock=null; S.step=2; render(); });
  await p.setInputFiles('#files',{name:'acme.csv',mimeType:'text/csv',buffer:Buffer.from('Email,First name,Last name,Site\na@example.com,A,One,Depot 1\nb@example.com,B,Two,Depot 2\n')}); await p.waitForTimeout(800);
