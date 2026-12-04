@@ -736,7 +736,7 @@ const S={
   step:0, tab:'sites', chatOpen:false, busy:'', theme:null,
   reqs:{list:[],loaded:false,loading:false,tried:false,error:'',q:'',idx:0},
   levelCheck:{busy:false,levels:[],summary:'',err:'',sig:'',at:''},
-  topWrap:true, ccGroup:false, groupSource:'both', claudeTree:true, claudeExtras:true, manyGroups:{}, skipped:{}, mqueue:[], reTouched:false, pedit:'', siteFromTeams:false, moveUsers:false, siteChanges:[], allowRestructure:false, info:null, catNotes:{}, treeOpen:{}, desc:{sites:{},groups:{},asked:{},busy:false,err:'',triedSig:''},
+  topWrap:true, ccGroup:false, groupSource:'both', claudeTree:true, claudeExtras:true, manyGroups:{}, skipped:{}, mqueue:[], reTouched:false, pedit:'', siteFromTeams:false, deptSub:false, moveUsers:false, siteChanges:[], allowRestructure:false, info:null, catNotes:{}, treeOpen:{}, desc:{sites:{},groups:{},asked:{},busy:false,err:'',triedSig:''},
   ctx:{url:'',sel:null,manual:'',raw:{},summary:null,status:[],dec:{sites:'',groups:'',roles:'',users:''},ledger:[],migDec:''},
   api:{base:'https://api.mitti.com',token:'',transport:'',connected:false,status:''},
   account:null, mode:'new', modeOverride:'',
@@ -1115,10 +1115,14 @@ function buildPlan(){
   const anySite=pre.some(p=>p.length)||recs.some(r=>r.allSites);
   const orgName0=(S.account&&S.account.orgName)||(S.ctx.sel&&S.ctx.sel.team)||(S.ctx.summary&&S.ctx.summary.customer)||'';
   let toConfirm=0,oneSite=false,ccN=0; const ccSets=new Map();
+  /* Departments that each sit under one site only (80% or more of them, at least 3, over at least 2 sites) look like areas of a site: offered as sub-sites, never the default */
+  S.deptInfo=null; { const at=new Map(), sk=new Set(); recs.forEach((r,i)=>{ const tm=r.group[0]; if(tm&&pre[i]&&pre[i].length){ const k=pre[i].join(' > '); sk.add(k); if(!at.has(tm)) at.set(tm,new Set()); at.get(tm).add(k); } });
+    const one=[...at.values()].filter(v=>v.size===1).length; if(at.size>=3&&sk.size>=2&&one/at.size>=0.8) S.deptInfo={n:at.size,one}; }
   recs.forEach((r,i)=>{ let path=pre[i];
     if(path.length===1&&claudePaths[keyOf(path[0])]) path=claudePaths[keyOf(path[0])];
     const cc=(r.site.length===1&&r.site[0].cc)||''; if(cc&&CC_NAME[cc]&&path.length===1){ if(!ccSets.has(cc)) ccSets.set(cc,new Set()); ccSets.get(cc).add(keyOf(path[0])); if(S.ccGroup){ path=[CC_NAME[cc],path[0]]; ccN++; } }
     if(!path.length&&validRec(r)&&!r.allSites){ if(anySite){ path=['Site to confirm']; toConfirm++; } else if(orgName0&&!(S.mapping.siteTree||[]).length&&!(S.mapping.sheets||[]).some(m=>m.sheetValueAs==='site')){ const tm=r.group[0]; path=(S.siteFromTeams&&tm)?[cleanName(orgName0).name||orgName0,cv('group','*',tm)]:[cleanName(orgName0).name||orgName0]; oneSite=true; } }
+    if(S.deptSub&&S.deptInfo&&path.length&&path.length<MAX_DEPTH&&r.group[0]) path=[...path,cv('group','*',r.group[0])];
     r.sitePath=path; if(path.length) paths.set(path.join(' > '),path); });
   if(toConfirm) issues.push({id:uid(),type:'nosite',sev:'warn',note:toConfirm+' people have no site while the others do. They are on a site called "Site to confirm" until you decide. Move them, then remove that site: it must not be uploaded.'});
   if(oneSite) issues.push({id:uid(),type:'nosite',sev:'warn',note:'The file has no site column. Everyone is on one site named after the customer ("'+(cleanName(orgName0).name||orgName0)+'"). Low confidence: rename it or add a site column.'});
@@ -1273,7 +1277,10 @@ function buildPlan(){
   S.scan=[];
   if(S.inactiveN) S.scan.push({id:'inactive',title:'Inactive people',n:S.inactiveN,line:S.inactiveN+' people are marked inactive (left, suspended, ...) in the Status column. '+(S.keepInactive?'Resolution: they are kept as users.':'Resolution: they are left out of the plan, so no seat is used for them.'),act:'keepinactive',actLabel:S.keepInactive?'Leave them out':'Include them'});
   if((S.roleBoxes||[]).length) S.scan.push({id:'rolebox',title:'Role mailboxes',n:S.roleBoxes.length,line:S.roleBoxes.length+' address'+(S.roleBoxes.length>1?'es look':' looks')+' like a team mailbox, not a person ('+S.roleBoxes.slice(0,3).join(', ')+(S.roleBoxes.length>3?' and '+(S.roleBoxes.length-3)+' more':'')+'). Nothing was changed: each is kept as one person. Check with the customer that a real person logs in with it.'});
+  { const FM=new Set(FREE_MAIL), em=[...users.values()].filter(u=>u.email&&!u.emailless), pn=em.filter(u=>FM.has(mailDomain(u.email))).length; S.personalMail=pn; /* a count, nothing changes */
+    if(pn>=2&&pn/em.length>=0.25) S.scan.push({id:'personalmail',title:'Personal email addresses',n:pn,line:pn+' of '+em.length+' email addresses ('+Math.round(100*pn/em.length)+'%) are on a personal mail service (gmail, hotmail...). Nothing was changed. Check with the customer that these people will log in with them.'}); }
   if((S.altCols||[]).length){ const a=S.altCols[0], more=S.altCols.length>1?' (and '+(S.altCols.length-1)+' more pair'+(S.altCols.length>2?'s':'')+')':''; S.scan.push({id:'altcols',title:'Two columns, one level',n:S.altCols.length,line:'Columns "'+a.a+'" and "'+a.b+'" look like '+a.kind+more+'. '+(S.altOn?'Resolution: read as one level, using "'+a.use+'" when it is filled.':'Nothing was changed: they are read as two levels, one above the other. If it is one place written twice, I can read them as one.'),act:'altcols',actLabel:S.altOn?'Read them as two levels':'Read them as one level'}); }
+  if(S.deptInfo) S.scan.push({id:'deptsites',title:'Departments as sub-sites',n:S.deptInfo.n,line:S.deptInfo.one+' of the '+S.deptInfo.n+' departments appear under one site only, so they may be areas of that site. '+(S.deptSub?'Resolution: each department is also a sub-site under its site (the group is kept).':'Nothing was changed: they are groups. I can also make each one a sub-site under its site.'),act:'deptsites',actLabel:S.deptSub?'Do not make sub-sites':'Make them sub-sites'});
   if(S.orgParent&&(S.orgParent.n||S.orgParent.off)) S.scan.push({id:'orgparent',title:'Under the main site',n:S.orgParent.n,line:'"'+S.orgParent.name+'" already holds '+S.orgParent.below+' of the account\'s sites. '+(S.orgParent.off?'You chose to keep the new top-level sites on their own.':'Resolution: the '+S.orgParent.n+' new top-level site'+(S.orgParent.n>1?'s go':' goes')+' under it, so they sit with the others.'),act:'orgparent',actLabel:S.orgParent.off?'Put them under it':'Keep them on their own'});
   if((S.parentHints||[]).length) S.scan.push({id:'parenthint',title:'Looks like an existing parent',n:S.parentHints.length,line:S.parentHints.slice(0,3).map(h=>'"'+h.site+'" looks like "'+h.parent+'", which already has '+h.kids+' site'+(h.kids>1?'s':'')+' below it').join('; ')+(S.parentHints.length>3?' and '+(S.parentHints.length-3)+' more':'')+'. If it is the same place, use the existing site: its people may need to be on the parent too. Nothing was changed.'});
   if(S.sameDropped&&S.sameDropped.length) S.scan.push({id:'samegroups',title:'Groups that repeat a site',n:S.sameDropped.length,line:S.sameDropped.length+' group'+(S.sameDropped.length>1?'s have':' has')+' the name of a site and only people who are already on that site ('+S.sameDropped.slice(0,3).join(', ')+(S.sameDropped.length>3?' and '+(S.sameDropped.length-3)+' more':'')+'). Resolution: no group is made for '+(S.sameDropped.length>1?'them':'it')+'; the site already says where they work.',act:'keepsamegroups',actLabel:'Make them groups anyway'});
@@ -2684,7 +2691,7 @@ function opCounts(){ const P=S.plan; const f=flatSites(); return {sites:f.filter
 const readIncomplete=()=>!!(S.account&&((S.account.truncated&&S.account.truncated.length)||S.account.usersError)); // a partial read makes existing items look new: Write would duplicate them or change existing people's seats
 function apiRoute(){
   if(S.account&&S.account.source==='files') return '<div class="alert info">The API route needs the IDs of existing sites and groups, which web-app exports do not contain. Read the account with a token or the read script instead.</div>';
-  const bad=readIncomplete(); const o=opCounts(); const rep=S.uploadReport; const missingPs=(o.newUsers&&!Object.values(S.psBySeat).some(Boolean))||(S.plan.users.some(u=>u.emailless&&!u.existing)&&!S.psEmailless);
+  const bad=readIncomplete(); const pf=pfOk(); const o=opCounts(); const rep=S.uploadReport; const missingPs=(o.newUsers&&!Object.values(S.psBySeat).some(Boolean))||(S.plan.users.some(u=>u.emailless&&!u.existing)&&!S.psEmailless);
   return ''+
   '<div class="card"><h3>What will be written</h3><div class="kpis"><div class="kpi"><b>'+o.sites+'</b>sites to create</div><div class="kpi"><b>'+o.groups+'</b>groups to create</div><div class="kpi"><b>'+o.newUsers+'</b>users to create</div><div class="kpi"><b>'+o.updUsers+'</b>existing users to add memberships to</div><div class="kpi"><b>'+o.assign+'</b>role assignments</div></div>'+
   '<ul class="clean small"><li>Existing sites, groups and users are matched, never duplicated or renamed.</li><li>Memberships are only added. Nothing is removed from existing users.</li><li>Welcome emails: <b>'+(S.sendEmail?'on':'off')+'</b>. Seats: '+Object.entries(seatSummary()).filter(([k])=>k!=='existing').map(([k,n])=>n+' × '+SEATS[k].label).join(', ')+'.</li><li>Roles without a pasted ID are skipped and exported as a manual list.</li></ul></div>'+
@@ -2693,7 +2700,7 @@ function apiRoute(){
   (S.preflight?'<div class="alert '+(S.preflight.errors.length||(S.preflight.seatFlags&&S.preflight.seatFlags.length)||(S.preflight.seat&&S.preflight.seat.required&&S.preflight.seat.required.length)?'warn':'ok')+'" style="margin-top:10px">'+preflightText(S.preflight)+'</div>':'')+'</div>'+
   (bad?'<div class="alert bad"><b>The account read is incomplete</b>, so Write is off: '+(S.account.usersError?'the user list could not be read (needs Platform management: Users and a full seat). ':'')+((S.account.truncated||[]).length?'the read stopped before the end of: '+esc(S.account.truncated.join(', '))+'. ':'')+'Use the terminal route (runner.mjs), which reads the whole account.</div>':'')+
   '<div class="card"><h3>2. Write to the account</h3><label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="confirm" '+(S.confirm?'checked':'')+'><span>I confirm the proposed structure was reviewed with the customer and I want to create the items above in <b>'+esc(S.api.base.replace('https://',''))+'</b>.</span></label>'+
-  '<div class="row" style="margin-top:10px"><button class="btn danger" data-act="upload" '+(S.confirm&&S.api.token&&!S.busy&&!missingPs&&!bad?'':'disabled')+'>'+(S.busy==='up'?'Writing…':'Write to Mitti')+'</button><span class="small muted">'+(S.api.token?'':'Add the token in step 2. ')+'</span></div>'+
+  '<div class="row" style="margin-top:10px"><button class="btn danger" data-act="upload" '+(S.confirm&&S.api.token&&!S.busy&&!missingPs&&!bad&&pf?'':'disabled')+'>'+(S.busy==='up'?'Writing…':'Write to Mitti')+'</button><span class="small muted">'+(S.api.token?'':'Add the token in step 2. ')+(pf?'':'Run the validation (1) for this plan first. ')+'</span></div>'+
   (S.uploadLog.length?'<div class="log" id="ulog" style="margin-top:10px">'+esc(S.uploadLog.join('\n'))+'</div>':'')+
   (rep&&rep.mode==='write'?'<div class="alert '+(rep.errors.length?'warn':'ok')+'" style="margin-top:10px"><b>Done.</b> Created '+rep.created.sites+' sites, '+rep.created.groups+' groups, '+rep.created.users+' users; updated '+rep.updated.users+' users; '+rep.roleAssignments+' role assignments.'+(rep.errors.length?'<ul class="clean">'+rep.errors.slice(0,30).map(e=>'<li>'+esc(e.where)+': '+esc(trunc(e.message,200))+'</li>').join('')+'</ul>':'')+'</div>':'')+'</div>'+
   '<div class="card"><h3>Exports</h3><p class="small muted">Use these when the browser cannot reach the API, or to hand the plan to the customer.</p><div class="row"><button class="btn sec" data-act="dlscript">Node upload script</button><button class="btn sec" data-act="dlusers">Users CSV</button><button class="btn sec" data-act="dlstruct">Sites and groups CSV</button><button class="btn sec" data-act="dlroles">Roles and assignments CSV</button></div><div style="margin-top:10px"><label class="f" for="repfile">Import the report the script wrote (mitti-validation-report.json or mitti-upload-report.json)</label><input type="file" id="repfile" accept=".json,application/json"></div>'+
@@ -3101,16 +3108,17 @@ async function connect(){
   }
   S.busy=''; render();
 }
+const pfOk=()=>!!(S.preflight&&!(S.preflight.errors||[]).length&&S.preflightSig===planSig()); // Write needs a clean validation of the plan on screen
 async function runPreflight(){
   S.busy='pre'; render();
-  try{ const r=await mittiUpload(uploadPlan(),transport,uploadLogFn,{mode:'validate'}); S.preflight=r; S.uploadReport=r; }
+  try{ const r=await mittiUpload(uploadPlan(),transport,uploadLogFn,{mode:'validate'}); S.preflight=r; S.uploadReport=r; S.preflightSig=planSig(); }
   catch(e){ S.preflight={validated:0,errors:[{where:'validation',message:e.code==='NO_TRANSPORT'?'No route to the API from this page. Use the Node script.':e.message}]}; }
   S.busy=''; render();
 }
 const planSig=()=>{ const s=JSON.stringify(uploadPlan()); let h=5381; for(let i=0;i<s.length;i++) h=((h<<5)+h+s.charCodeAt(i))|0; return h; }; // cheap fingerprint: the tick is only good for the plan that was on screen when it was given
 const accountNewSince=(a,b)=>{ const f=(k)=>{ const known=new Set(((a&&a[k])||[]).map(x=>x.id)); return ((b&&b[k])||[]).filter(x=>!known.has(x.id)).length; }; return {sites:f('sites'),groups:f('groups'),users:f('users')}; }; // what a fresh read has that the read the plan was matched to did not
 async function runUpload(){
-  if(readIncomplete()||!S.confirm||S.confirmSig!==planSig()){ S.confirm=false; S.confirmSig=0; render(); return; }
+  if(readIncomplete()||!S.confirm||S.confirmSig!==planSig()||!pfOk()){ S.confirm=false; S.confirmSig=0; render(); return; }
   S.busy='up'; S.uploadLog=[]; render();
   try{
     // The plan was matched to the account as it was read. If anything was created since, Write would duplicate it: check just before writing (no click when nothing changed).
@@ -3222,6 +3230,7 @@ document.addEventListener('click',async(ev)=>{
     case 'manytitles': S.manyGroups={...(S.manyGroups||{}),titles:!(S.manyGroups||{}).titles}; buildPlan(); break;
     case 'manycols': S.manyGroups={...(S.manyGroups||{}),columns:!(S.manyGroups||{}).columns}; buildPlan(); break;
     case 'teamsites': S.siteFromTeams=!S.siteFromTeams; buildPlan(); break;
+    case 'deptsites': S.deptSub=!S.deptSub; buildPlan(); break;
     case 'ctree': S.claudeTree=!S.claudeTree; buildPlan(); break;
     case 'cextra': S.claudeExtras=!S.claudeExtras; buildPlan(); break;
     case 'gsrc': S.groupSource=b.dataset.v||'both'; buildPlan(); break;

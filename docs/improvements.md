@@ -2,7 +2,7 @@
 
 Private to Clément. Claude adds a line when a trigger happens. Clément reviews once a week; nothing here is changed or built without his approval. Lines are never deleted: they move from **Open** to **Done**.
 
-**Last review:** 2026-12-03 (ranking below). Approved that day: B11, doc fixes, the e2e runner, a read-only code review, then fixes for D1, S1, P7, P8, and later D2, D3, D5 and the P-series (see Done), and logging the other findings (see Open).
+**Last review:** 2026-12-03 (ranking below). 2026-12-04: batch of 3 approved with "all" (sub-sites, personal mail, Write gate); items still waiting: groups that combine a place and a function without brackets (need example names), Lite form re-capture, page database size cap (needs a real run).
 
 ## Next steps, ranked (review of 2026-12-03)
 
@@ -23,9 +23,6 @@ Ordered by area. "Needs OK" means it changes what you see or click, so it waits 
 
 | Date | Trigger | What the user had to do | Proposed fix | Needs OK |
 |---|---|---|---|---|
-| 2026-12-03 | Real customer files | 86 departments, 79 appear under one site only, header says "Site (Level 1)": nothing is offered | Offer department as sub-site when 80%+ of values sit under one site (a choice, never default). Test. *Marked "not built, by decision" in `docs/inference-rules.md`* | Yes |
-| 2026-12-03 | Real customer files | 2 in 3 emails are personal (gmail, hotmail...) and nothing tells the COM | One scan line with the count, no change to the plan. Test. *Marked "not built, by decision" in `docs/inference-rules.md`* | No |
-| 2026-12-03 | Guide check | A role mailbox used by one person only (info@, admin@, hse@, team@) is treated as a person | One file-check line listing such addresses, nothing changed. Test | No |
 | 2026-12-04 | Clément, screenshot of the site tree | Several short siblings under one parent each got a same-name child to reach level 5 | One mid parent named like the parent, siblings moved under it, people's paths follow. Built, tested (Test page) | Done |
 | 2026-12-04 | Clément | Groups that repeat a site (name of a site, members already on it) were still made | Left out by default with one optional "Make them groups anyway" button. Built, tested. Open: groups that combine a place and a function ("NSW Warehouse") need example names to split safely | Partly |
 
@@ -34,11 +31,6 @@ Ordered by area. "Needs OK" means it changes what you see or click, so it waits 
 | Date | Trigger | What the user had to do | Proposed fix | Needs OK |
 |---|---|---|---|---|
 | 2026-12-02 | Scale test, 15000 users | The plan is 6 MB (about 70 documents of 90000 characters). The total size cap of the page database is not documented | Find the cap with a real run; if it is hit, the page already says "use the terminal route" | No |
-| 2026-12-02 | Code review (B4, not built) | The in-page Write button needs no fresh dry run first (the bridge route does) | Require a clean dry run for the current plan before Write is enabled. Costs one click (Check) on the in-page route only | Yes |
-| 2026-12-04 | Sync request (Test artifact) | Claude listed the `handoff` collection and `handoff/secret` came back inline, token included; rotation requested | Never `list`/`query` `handoff` inline: read only `handoff/request` by `get`, and `handoff/secret` only with `out_dir`. Add this line to the runbook step 1 | No |
-| 2026-12-04 | Sync review (comments on the live page) | The Trainee/Apprenant role got VIEW_USERS and VIEW_DOCUMENTS; the user said it should be "Training - Access". `PERMS` holds only 8 permission types, none for training, and the user also said "a lot of missing permissions" | Find the real API names (Periscope permission model or the API docs), add them to `PERMS`, give the learner role Training access only, then check every role against the full list. Test. Unverified until the API names are confirmed | Yes |
-| 2026-12-04 | Comment on the Test page | Group descriptions all ended with the same "Used for shared access, assignments and reporting" sentence; the user said that is the purpose of groups in general, not of each one | Done: default is now "People in the X function." (see Done) | No |
-| 2026-12-02 | Code review (untested) | No test covers `parseExports`, `verifyExports`, `importAccountFiles`, `uploadPlan` key collisions ("A B" vs "A > B"), `planSiteRestructure` with duplicate target paths | Add offline tests, then fix what they show | No |
 
 ### Code review of 2026-12-03 (a read-only agent; findings not all re-checked by hand)
 
@@ -52,6 +44,10 @@ All findings from this review are fixed (see Done); the table stays for the next
 
 | Date | Trigger | Problem | Result |
 |---|---|---|---|
+| 2026-12-03 | Real customer files: departments under one site only | (see Done) | DONE 2026-12-04 (approved: "all"): a file-check line offers each department as a sub-site when 80% or more of at least 3 departments sit under one site, over at least 2 sites. Off by default, the group is kept. Test: `page-batch4.e2e.cjs` | |
+| 2026-12-03 | Real customer files: personal emails | (see Done) | DONE 2026-12-04 (approved: "all"): a file-check line with the count when 25% or more (and at least 2) are on a personal mail service. Nothing in the plan changes. Test: `page-batch4.e2e.cjs` | |
+| 2026-12-02 | Code review B4: Write without a fresh dry run | (see Done) | DONE 2026-12-04 (approved: "all"): Write stays off until the validation (step 1) has run clean for the plan on screen; a plan change turns it off again. Costs one click on the in-page route. Test: `page-batch4.e2e.cjs` | |
+| (closed) | Rows already built earlier, moved from Open | | Role mailbox line, runbook step 0, role names, learner permissions, group descriptions and the untested tests are in the Done rows above | |
 | 2026-12-04 | Clément asked to review role creation against his PDFs | Role cards and Copy spec gave API names that are not on the web-app form; description cut at 200; seat shown as Collaborator | DONE 2026-12-04 (approved: "go for the role fix"): the form's own vocabulary (seat + Section > Name boxes) per profile, limited to what the seat offers; Platform management and Data Management never ticked outside the administrator; description up to 1000; "Basic seat"; Claude is asked for boxes. Test: `page-roleprofiles.e2e.cjs`. Open: re-capture the Lite form (Lone Worker rows hidden), check the box mapping per profile |
 | 2026-12-04 | Batch review | A test passed without doing its job: `page-timers.e2e.cjs` kept the sample file from an earlier step, so "real file load" was true before the upload | DONE 2026-12-04: the test empties the sheets first, checks the file name and rows, and uses a stand-in spreadsheet reader (no network) |
 | 2026-12-04 | Sync review (comments on the live page) | A learner role (Trainee/Apprenant) got VIEW_USERS and VIEW_DOCUMENTS | DONE 2026-12-04: no scoped permissions; the profile text says training access comes with the Lite seat. The API names of the Training permissions stay unverified (README). Test: `page-roleprofiles.e2e.cjs` |

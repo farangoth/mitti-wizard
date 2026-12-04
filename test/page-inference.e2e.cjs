@@ -40,7 +40,7 @@ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'infer-')); fs.writeFileSync(path
  const P='SUBSCRIPTION_SEAT_TYPE_PREMIUM', C='SUBSCRIPTION_SEAT_TYPE_COLLABORATOR', L='SUBSCRIPTION_SEAT_TYPE_LITE';
  ok(JSON.stringify(seats)===JSON.stringify([P,P,P,C,null,C,null,null,null,L,C,C,C,null,null,null]),'seat words: whole words only, a negated paid word is never paid: '+JSON.stringify(seats));
  // 7. an incomplete account read switches the Write button off (a partial read makes existing items look new)
- const gateHtml=await p.evaluate(()=>{ S.api.token='t'; S.confirm=true; S.busy=''; S.psBySeat={PREMIUM:'ps1',LITE:'ps1',COLLABORATOR:'ps1'}; S.psEmailless='ps1'; S.account={sites:[],groups:[],users:[],permissionSets:[],truncated:[]}; const full=apiRoute();
+ const gateHtml=await p.evaluate(()=>{ S.api.token='t'; S.confirm=true; S.busy=''; S.psBySeat={PREMIUM:'ps1',LITE:'ps1',COLLABORATOR:'ps1'}; S.psEmailless='ps1'; S.account={sites:[],groups:[],users:[],permissionSets:[],truncated:[]}; S.preflight={validated:0,errors:[]}; S.preflightSig=planSig(); const full=apiRoute();
    S.account.truncated=['sites']; const cut=apiRoute(); S.account.truncated=[]; S.account.usersError=403; const noUsers=apiRoute(); return {full,cut,noUsers}; });
  const wDisabled=(h)=>/data-act="upload" disabled/.test(h);
  ok(typeof gateHtml.full==='string'&&/Write to the account/.test(gateHtml.full)&&!/read is incomplete/.test(gateHtml.full)&&!wDisabled(gateHtml.full),'a complete read leaves Write available');
@@ -58,7 +58,7 @@ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'infer-')); fs.writeFileSync(path
  const wr=await p.evaluate(async()=>{
    const out={}; const oldAcct={sites:[{id:'s1'}],groups:[{id:'g1'}],users:[{id:'u1'}],permissionSets:[],truncated:[]};
    let wrote=0; window.mittiUpload=async()=>{ wrote++; return {mode:'write',created:{sites:0,groups:0,users:0},updated:{users:0},roleAssignments:0,errors:[]}; };
-   const attempt=async(fresh)=>{ S.account=oldAcct; S.api.token='t'; S.confirm=true; S.confirmSig=planSig(); window.mittiReadAccount=async()=>fresh; wrote=0; await runUpload(); return {wrote,err:(S.uploadReport.errors||[]).map(x=>x.message).join(' ')}; };
+   const attempt=async(fresh)=>{ S.account=oldAcct; S.api.token='t'; S.confirm=true; S.confirmSig=planSig(); S.preflight={validated:0,errors:[]}; S.preflightSig=planSig(); window.mittiReadAccount=async()=>fresh; wrote=0; await runUpload(); return {wrote,err:(S.uploadReport.errors||[]).map(x=>x.message).join(' ')}; };
    out.same=await attempt({...oldAcct});
    out.newSite=await attempt({...oldAcct,sites:[{id:'s1'},{id:'s2'}]});
    out.cut=await attempt({...oldAcct,truncated:['users']});

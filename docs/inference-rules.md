@@ -30,11 +30,12 @@ What the wizard decides by itself from a customer file, and where it stops and a
 | A Status column with values such as left, inactive, suspended, terminated | Those people are left out. A toggle includes them. A column of only "active" stays ignored | `page-wave3` 5 |
 | A column named like date of birth, national ID, salary, passport, health, background check | User field hidden on the profile; the COM can show it | `page-wave3` 6, `runner` |
 | A group named like a place, a country, a continent, or a site plus other words | Flagged as a choice (keep as group or make a site). Never a blocker | `page-wave3` 7, 9, `page-fixes` |
+| 80% or more of at least 3 departments sit under one site only (over at least 2 sites) | One file-check line offers each department as a sub-site under its site. Off by default, the group is kept | `page-batch4` |
+| 25% or more of the emails (at least 2) are on a personal mail service (gmail, hotmail...) | One file-check line with the count. Nothing changes | `page-batch4` |
 
 ## Known limits
 
 - **Level order needs rows where both columns are filled.** In the remapping export, Region and Country are never filled on the same row, so the data cannot order them. The wizard cannot tell whether such columns are two alternative levels or stacked levels, and the same site written twice in two columns (old name, new name) looks like two levels. Today it only warns when a name is used at two levels.
 - **Only the first 8 site columns** of a sheet are reordered from the data.
 - **Seat names in an export** (`lite`, `full`, `guest`) are read as before. What `guest` should map to is not verified.
-- **Not built, by decision:** offering a department as a sub-site when nearly all its values sit under one site, and counting personal email addresses (both are in `docs/improvements.md`, Open).
 - Out of scope for the wizard: credentials, SSO, seat billing, language codes, handover tracking.
