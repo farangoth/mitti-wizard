@@ -19,7 +19,7 @@ Artifact: `https://claude.ai/artifact/8Df7YU1FwHSmwpBfvJJKng`. Work from the rep
 7. Reply in the comment thread with counts and anything odd. Never put the token, or more than 4 characters of it, in a reply.
 8. A token has an `expiresAt` (30 minutes after it was saved). Never use one that has expired.
 
-## 0. A session has just opened for this artifact: pick up queued requests
+## Start of a session: pick up queued requests
 
 The page keeps working when no Claude session is listening: it saves the token and the request in `handoff` and waits.
 If the page is still open it sends its comment as soon as a session appears, so most of the time you are woken by that comment.
@@ -46,6 +46,7 @@ Trigger: a comment "Mitti token check <reqId>: WHOAMI".
 
 Trigger: a comment "Mitti sync request <reqId>: READ the existing account".
 
+0. Never `list` or `query` the `handoff` collection, and never read `handoff/secret` inline: both return the token in the chat. Read `handoff/request` by `get`, and `handoff/secret` only by `get` with `out_dir` (step 2).
 1. `get` `handoff/request` and confirm `kind` is `read` and `reqId` matches the comment. If not, stop and say so.
 2. `get` `handoff/secret` with `out_dir: <scratch>/secret` (writes `<scratch>/secret/handoff/secret.json`). Do not print it. Check that its `hint` matches the 4 characters in the comment and that `expiresAt` has not passed.
 3. Snapshot, read-only:
@@ -74,7 +75,7 @@ Trigger: a comment "Mitti plan check <reqId>: DRY RUN".
 Trigger: a comment "Mitti apply APPROVED with the page button".
 
 1. `get` `handoff/approve`, `handoff/plan-result`, `handoff/plan-meta` with `out_dir`.
-2. `node bridge.mjs check-approval --approve <approve.json> --result <plan-result.json> --plan-meta <plan-meta.json>`.
+2. `node bridge.mjs check-approval --approve <approve.json> --result <plan-result.json> --plan-meta <plan-meta.json> --plan <scratch>/mitti-plan.json`. `--plan` is the exact file you will give to the runner: the check compares its sha256 with the approved plan. It also refuses an approval or a dry-run result older than 60 minutes (`--max-age-min N` to change): then run the dry run again.
    If it does not print `APPROVED ACK_SEATS=N`, **stop**: write nothing, and reply with the reason it printed.
 3. Run with the same plan file and flags as the dry run (including the same `--stages`), plus `--confirm` and, only when N is greater than 0, `--ack-seats N`:
    `node bridge.mjs with-token --secret <scratch>/secret/handoff/secret.json [--emailless <scratch>/secret/handoff/secret-emailless.json] -- node runner.mjs --plan <scratch>/mitti-plan.json --confirm [--ack-seats N] --state <scratch>/state-apply.json --out <scratch>/report-apply.json --manual-csv <scratch>/manual.csv`
@@ -84,7 +85,14 @@ Trigger: a comment "Mitti apply APPROVED with the page button".
 
 ## Cleaning up
 
-- The page deletes `handoff/secret` and `handoff/secret-emailless` (the default password for people without email, typed by the COM) when it opens and after an account read. Both expire after 30 minutes, and **Forget the token** removes both.
-- The page deletes `handoff/secret` when it opens and after an account read. The user can also press **Forget the token**.
+- The page deletes `handoff/secret` and `handoff/secret-emailless` (the default password for people without email, typed by the COM) when it opens and after an account read. Both expire after 30 minutes. The user can also press **Forget the token**, which removes both.
 - My temporary copy of the token (`<scratch>/secret/...`) is a file I created. **Removing it is a deletion, and the user's standing rule is that I never delete anything without asking**, so ask once per session whether I may remove my own temporary token copy. Until then, leave it in the scratchpad and say where it is.
 - Snapshots and plans hold names and emails. The user clears them with **Forget the snapshot** and **Clear the saved plan and results**.
+
+## Test artifact (Feedback mode)
+
+A second private artifact (`https://claude.ai/artifact/VgM9GF8esuEmeaNY6aoLee`) holds the same page with Feedback mode on. Same procedure as above, with these differences:
+
+1. Use the `ArtifactData` of **that** artifact: its `handoff` and `feedback` collections are separate from the live one.
+2. Before any use of a token there, `get` `feedback/config` and read `testOrg`. Run section 0 (whoami) first. If the organisation name does not equal `testOrg` exactly (ignoring case and punctuation), do not read, check or apply anything: reply that it is not the test organisation, and ask the user to forget the token. This test page writes only to the user's own test organisation.
+3. "Check feedback" from the user: `list` the `feedback` collection (skip `config`, `meta`), `get` the documents with `out_dir`, then `node feedback-report.mjs --dir <scratch>/feedback --out docs/inference-feedback.md`. Show the ranked table, propose rule changes, change nothing without approval.

@@ -233,19 +233,33 @@ test('resume: after a polling timeout the job id is in the state and a rerun res
   await m.close();
 });
 
-test('resume: a changed plan does not reuse an old job (new content, new job)', async () => {
+test('D3: a started job is resumed even when the plan content changed since (never a second job, the first id is not lost)', async () => {
   const m = await fresh({ jobStall: true });
   const dir = mkdtempSync(join(tmpdir(), 'bulk-'));
   const r1 = await run(m.url, plan({ users: mkUsers(6) }), ['--confirm', '--bulk-threshold', '0', '--job-timeout-min', '0.004'], dir);
   const old = r1.state.jobs.write.id;
   m.opts.jobStall = false;
-  // same plan hash is required for the state file, so simulate "the todo changed" by letting one user already exist in the account
+  // the rerun re-reads the account: one user now exists, so the batch content differs from the first run
   m.seedUser('u00000@acme.example');
   const r2 = await run(m.url, plan({ users: mkUsers(6) }), ['--confirm', '--bulk-threshold', '0'], dir);
-  assert.equal(r2.code, 0, r2.out + r2.err);
-  assert.ok(!new RegExp('resuming bulk job ' + old).test(r2.out));
-  assert.equal(m.db.jobStarts.filter((s) => !s.validate_only).length, 2);
+  assert.match(r2.out, new RegExp('resuming bulk job ' + old), r2.out);
+  assert.equal(m.db.jobStarts.filter((s) => !s.validate_only).length, 1, 'no second job was submitted while the first existed');
+  assert.deepEqual(r2.state.jobs, {}, 'the finished job record is cleared');
   await m.close();
+});
+
+test('D4: an upload to a job that was interrupted before the job started is not continued (a fresh job is used)', async () => {
+  const m = await fresh({ jobStall: true });
+  const dir = mkdtempSync(join(tmpdir(), 'bulk-'));
+  const r1 = await run(m.url, plan({ users: mkUsers(6) }), ['--confirm', '--bulk-threshold', '0', '--job-timeout-min', '0.004'], dir);
+  const stateFile = join(dir, 'state.json'); const st = JSON.parse(readFileSync(stateFile, 'utf8'));
+  const old = st.jobs.write.id; st.jobs.write.started = false; st.jobs.write.added = 0; st.jobs.write.sending = 0; // as if the run died during the upload call
+  writeFileSync(stateFile, JSON.stringify(st));
+  m.opts.jobStall = false;
+  const r2 = await run(m.url, plan({ users: mkUsers(6) }), ['--confirm', '--bulk-threshold', '0'], dir);
+  assert.equal(r2.code, 0, r2.out + r2.err);
+  assert.match(r2.out, /earlier upload to bulk job .* was interrupted/); assert.ok(!new RegExp('resuming bulk job ' + old).test(r2.out));
+  assert.equal(Object.keys(r2.state.usersDone).length, 6); await m.close();
 });
 
 test('429 on a job start call: waited out with x-ratelimit-reset and retried; the job still completes', async () => {

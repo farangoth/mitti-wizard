@@ -32,7 +32,7 @@ const STUB=`(()=>{ const store=new Map(); const subs=new Map(); const comments=[
  // 8/9. demo legends and role numbers
  await p.evaluate(()=>{ S.plan.roles=[{id:'r1',name:'Admin',description:'Runs the account',permissions:[],src:'file'}]; S.step=5; S.demo=true; render(); });
  const dm=await p.evaluate(()=>document.querySelector('.demo').innerText);
- ok(/2 sites on 2 levels/.test(dm),'demo Sites legend: count and levels'); ok(/Admin\s*2 people/.test(dm.replace(/\n/g,' '))&&/1 × Lite seat/.test(dm)&&/1 × Full seat/.test(dm),'demo Roles: people and seats attached to each role');
+ ok(/2 sites on 2 levels/.test(dm),'demo Sites legend: count and levels'); ok(/Admin\s*(New|Exists[^0-9]*)?\s*2 people/.test(dm.replace(/\n/g,' '))&&/1 × Lite seat/.test(dm)&&/1 × Full seat/.test(dm),'demo Roles: people and seats attached to each role');
  ok(!/Access flows down the tree/.test(dm),'no long narrative');
  // 11. Infer waits for input
  await p.evaluate(()=>{ S.demo=false; S.sheets=[{file:'f.csv',name:'Users',headers:['Email','Site'],rows:[['a@x.test','Leeds'],['b@x.test','Hull']]}]; S.mapping=profileSheets(); buildPlan(); S.cleanOk=true; S.inferred=false; S.step=3; render(); });

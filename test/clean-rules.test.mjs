@@ -23,6 +23,11 @@ test('A5: initials and extra translations are proposals; different words never m
 test('A5: an initials match can be a coincidence ("HR" / "Hot Rolling"), so it stays below the automatic threshold (0.85)', () => {
   assert.ok(sim('HR', 'Hot Rolling') < 0.85);
 });
+test('A3b: real personal domains of UK, FR, US, AU, DE, PT and ES are never called typos', () => {
+  const real = ['a@hotmail.co.uk','b@yahoo.co.uk','c@btinternet.com','d@sfr.fr','e@laposte.net','f@comcast.net','g@bigpond.com','h@t-online.de','i@gmx.net','j@sapo.pt','k@hotmail.es','l@telefonica.net','m@googlemail.com'];
+  assert.deepEqual(emailChecks(real).items, {});
+  assert.equal(emailChecks(['y@gmial.com']).items['y@gmial.com'].propose, 'y@gmail.com', 'a real typo is still shown');
+});
 test('A3: a rare typo of the company domain is fixed, a bigger one is only proposed, free-provider typos are proposed', () => {
   const ok = Array.from({ length: 30 }, (_, i) => 'p' + i + '@acme.com');
   const r = emailChecks([...ok, 'x@acme.cmo', 'y@gmial.com', 'z@acme.com']);

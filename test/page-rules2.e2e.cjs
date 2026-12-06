@@ -47,10 +47,20 @@ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'rules2-')); fs.writeFileSync(pat
  ok(after.users===before,'people stay on their own site (not moved to the new one)');
  ok(!after.dup,'the added same-name site does not trigger the "name under several parents" warning');
  await p.evaluate(()=>{ undo(); }); ok(await p.evaluate(()=>levelIssues().newAbove.some(v=>v.name==='South')),'Undo brings the plan back');
+ // several short siblings under one parent: ONE mid parent named like the parent, not a copy below each
+ await p.evaluate(()=>{ S.sheets=[{file:'f.xlsx',name:'Export',headers:['Email','First name','Last name','Country','Region','Area','Site'],rows:[['a@x.com','A','One','Acme','Oz','Gaj','Office'],['b@x.com','B','Two','Acme','Oz','NSW Sites',''],['c@x.com','C','Three','Acme','Oz','VIC Sites',''],['d@x.com','D','Four','Acme','Oz','WA Sites','']]}]; S.account=null; S.ctx.sel=null; S.groupSource='both'; S.mapping=profileSheets(); buildPlan(); });
+ const mpd=await p.evaluate(()=>{ const b=levelIssues().newAbove.map(v=>v.name); const users=JSON.stringify(S.plan.users.map(u=>u.sites)); fillBottom(); const reg=S.plan.sites[0].children[0]; return {b,tree:JSON.stringify(reg.children.map(c=>[c.name,c.children.map(x=>x.name)])),rest:levelIssues().newAbove.length,users:JSON.stringify(S.plan.users.map(u=>u.sites)),before:users}; });
+ ok(mpd.rest===0&&/\["Oz",\["NSW Sites","VIC Sites","WA Sites"\]\]/.test(mpd.tree),'three short siblings go under one mid parent named like their parent: '+mpd.tree);
+ ok(mpd.users!==mpd.before&&/Oz > Oz > NSW Sites/.test(mpd.users),'people stay on the same site: their path goes through the mid parent: '+mpd.users);
+ // a group with the name of a site and only people already on that site is not made
+ const sg=await p.evaluate(()=>{ S.keepSameGroups=false; S.sheets=[{file:'f.xlsx',name:'Export',headers:['Email','First name','Last name','Site','Team'],rows:[['a@x.com','A','One','NSW Office','NSW Office'],['b@x.com','B','Two','NSW Office','NSW Office'],['c@x.com','C','Three','VIC Office','Cooks'],['d@x.com','D','Four','NSW Office','Cooks']]}]; S.account=null; S.ctx.sel=null; S.groupSource='both'; S.mapping=profileSheets(); buildPlan();
+   const a={groups:S.plan.groups.map(g=>g.name),scan:S.scan.map(f=>f.id)}; S.keepSameGroups=true; buildPlan(); a.after=S.plan.groups.map(g=>g.name); S.keepSameGroups=false; return a; });
+ ok(!sg.groups.includes('NSW Office')&&sg.groups.includes('Cooks')&&sg.scan.includes('samegroups'),'a group named like a site, with only people on that site, is not made; real teams stay: '+JSON.stringify(sg));
+ ok(sg.after.includes('NSW Office'),'the optional button brings the group back: '+JSON.stringify(sg.after));
  // A10: places become sites, "Leeds - Cooks" becomes the team Cooks, a person already below a site is not widened
  await p.evaluate(()=>{ S.sheets=[{file:'f.xlsx',name:'Export',headers:['Email','First name','Last name','Site','Group'],rows:[
    ['a@x.com','A','One','UK > Leeds','Leeds - Cooks'],['b@x.com','B','Two','Hull','Leeds - Cooks'],['c@x.com','C','Three','Hull','France'],['d@x.com','D','Four','Hull','Hull']]}]; S.account=null; S.ctx.sel=null; S.mapping=profileSheets(); buildPlan(); });
- ok(await p.evaluate(()=>S.issues.filter(i=>i.type==='sitegroup').length>=3),'France, Hull and "Leeds - Cooks" are flagged');
+ ok(await p.evaluate(()=>S.issues.filter(i=>i.type==='sitegroup').length>=2&&!S.plan.groups.some(g=>g.name==='Hull')),'France and "Leeds - Cooks" are flagged; the group Hull (same name as its site, only people on it) is not made');
  await p.evaluate(()=>fixSiteGroups());
  const fx=await p.evaluate(()=>({groups:S.plan.groups.map(g=>g.name),sites:S.plan.sites.map(n=>n.name),b:S.plan.users.find(u=>u.email==='b@x.com'),c:S.plan.users.find(u=>u.email==='c@x.com'),d:S.plan.users.find(u=>u.email==='d@x.com')}));
  ok(fx.groups.join()==='Cooks','only the team group Cooks is left: '+JSON.stringify(fx.groups));
@@ -125,7 +135,7 @@ const DIR=fs.mkdtempSync(path.join(os.tmpdir(),'rules2-')); fs.writeFileSync(pat
  await p.evaluate(()=>{ S.ctx.sel=null; render(); });
  ok(await p.evaluate(()=>document.getElementById('reqcard').classList.contains('ask')),'clearing the request puts it back to waiting');
  // groups above the limit: job titles are not turned into 750 groups unless asked
- const big=await p.evaluate(()=>{ const H=['Email','First name','Last name','Site','Department','Job title']; const rows=[]; for(let i=0;i<300;i++) rows.push(['p'+i+'@x.com','F'+i,'L'+i,'Leeds','Dept '+(i%5),'Title '+(i%100)+' Operator']);
+ const big=await p.evaluate(()=>{ const H=['Email','First name','Last name','Site','Department','Job title']; const rows=[]; for(let i=0;i<300;i++) rows.push(['p'+i+'@x.com','F'+i,'L'+i,'Leeds','Dept '+(i%5),'Title '+(i%100)+' Specialist']);
    S.sheets=[{file:'f.xlsx',name:'Export',headers:H,rows}]; S.account=null; S.ctx.sel=null; S.groupSource='both'; S.manyGroups={}; S.mapping=profileSheets(); buildPlan();
    const a={groups:S.plan.groups.length,names:S.plan.groups.map(g=>g.name).sort().join(),scan:S.scan.map(x=>x.id),jobsKept:S.plan.users[0].jobs.length,userGroups:S.plan.users[0].groups.length};
    S.manyGroups={titles:true}; buildPlan(); a.after=S.plan.groups.length; S.manyGroups={}; return a; });

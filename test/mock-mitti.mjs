@@ -208,7 +208,7 @@ export function startMock(opts = {}) {
       }
       if (path === '/users/v1/users/list') {
         const off = Number(body.page_token || 0), n = body.page_size || 50;
-        return send(200, { users: db.users.slice(off, off + n).map((u) => ({ user_id: u.id, org_id: 'org-test', username: u.username, email: u.email, seat_type: u.seat, status: 'USER_ACTIVE_STATUS_ACTIVE' })), next_page_token: off + n < db.users.length ? String(off + n) : '' });
+        return send(200, { users: db.users.slice(off, off + n).map((u) => ({ user_id: u.id, org_id: 'org-test', username: u.username, email: u.email, seat_type: u.seat, status: u.status || 'USER_ACTIVE_STATUS_ACTIVE' })), next_page_token: off + n < db.users.length ? String(off + n) : '' });
       }
       if (path === '/permissions/v1/permission_sets') {
         return send(200, { permission_sets: permsets.map((p) => ({ permission_set: { identifier: { id: p.id, name: p.name, allowed_seat_types: p.seats, supports_email_less: p.emailless }, default_for_seat_types: p.def } })) });
@@ -223,6 +223,7 @@ export function startMock(opts = {}) {
         if (!body.validate_only) write();
         if (body.users.length > 10) return send(400, { message: 'max 10 users' });
         const { items, premiumNew } = processUsers(body.users, !!body.validate_only);
+        if (o.dropLastResult && !body.validate_only) items.pop(); // opts.dropLastResult: a response with one result fewer than users sent
         const required = Math.max(0, premiumNew - o.freeSeats);
         if (o.seatInfoMode) return send(200, { users: items });
         return send(200, { users: items, seat_usage: { used: [], required: required ? [{ key: 'SUBSCRIPTION_SEAT_TYPE_PREMIUM', value: required }] : [] } });

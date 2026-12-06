@@ -7,6 +7,7 @@ Turns a customer's user file (Excel or CSV) into a clean structure of **sites, g
 | `docs/mitti-onboarding-wizard.html` | The wizard: a single-page app published as a Claude artifact. Reads the file, cleans it, proposes the structure, explains the plan. It never calls Mitti itself. |
 | `runner.mjs` | Applies a `mitti-plan.json` to an account. One file, Node 18+, no dependencies. Read-only unless `--confirm`. |
 | `bridge.mjs` | Glue between the wizard page and the runner (documents saved in the page database, approval check, token injection). |
+| `build-test.mjs`, `feedback-report.mjs` | The TEST page (same file, Feedback mode on, published as a separate private artifact) and the script that counts the verdicts it saves. |
 | `docs/runbook.md` | The procedure Claude follows when the page asks it to read the account, check a plan or apply it. |
 | `docs/archive/handoff-2026-11-30.md` | Original design brief for the runner (archived; this README and the runbook are current). |
 | `test/` | Offline tests (mock Mitti server) and browser tests (Playwright). |
@@ -16,7 +17,8 @@ Turns a customer's user file (Excel or CSV) into a clean structure of **sites, g
 
 ```bash
 npm test                 # offline: runner, wizard engine, bridge, headers, matcher, cleaning rules (mock server, no network)
-npm run test:e2e         # browser suites (needs Playwright)
+npm run test:e2e         # browser suites (Playwright, one runner: all suites, or a name filter)
+npm run test:e2e -- inference   # only suites whose file name contains "inference"
 
 # terminal route: read-only dry run, then the real run
 MITTI_TOKEN=... node runner.mjs --plan mitti-plan.json
@@ -36,6 +38,16 @@ MITTI_TOKEN=... node runner.mjs --plan mitti-plan.json --confirm [--ack-seats N]
 7. **Upload**: dry run, then the page's **Apply** button is the confirmation.
 
 Claude's side chat proposes changes in a pane with Apply and Reject buttons; nothing changes before Apply.
+
+## Test artifact and Feedback mode
+
+A second, private artifact (`https://claude.ai/artifact/VgM9GF8esuEmeaNY6aoLee`) holds the same page with `FEEDBACK_MODE` on. Changes go there first; the live artifact is republished with the mode off only after you approve.
+
+- `node build-test.mjs <out.html>` makes the test page from `docs/mitti-onboarding-wizard.html` (flag on, title "Onboarding Wizard TEST"). The live file is never edited for this.
+- The test page shows a red disclaimer bar at the top. Hand-off is locked to the organisation name typed in that bar: a token for any other organisation fails, and the "this is the right account" override does not apply.
+- Every finding of the file check gets a ✓ / ✗ and an optional note. Pressing an override button of the file check is recorded as "changed" with no extra click; leaving a step records the untouched findings as "kept". Documents go to the page database, collection `feedback`, one per label and rule (`feedback/<label>__<rule>`), plus `feedback/meta`. No customer text is stored unless "include values" is ticked.
+- Claude reads them: `ArtifactData` list/get with `out_dir` into a scratch folder, then `node feedback-report.mjs --dir <folder> --out docs/inference-feedback.md`. Rule changes are proposed from that table and built only after approval, with a test.
+- Not recorded yet: the individual "merge" tick boxes of the possible matches, and edits on the Structure tabs.
 
 ## Token bridge (default route)
 
@@ -126,7 +138,6 @@ Mitti's ladder is country, state, region, area, location (level 1 to 5); an acco
 | Upsert response | `operation` is an object (`{ action, status }`). |
 | Seats | Billing shows as a per-user INFO `REASON_SEAT_LIMIT_REACHED`. The runner counts these and requires `--ack-seats`. |
 | Email-less users | Need a password with 3 of 4 character classes (`MITTI_EMAILLESS_PASSWORD`). Validation accepted; the write was not run. |
-
 | Organisation name | `GET /share/connections` returns the organisation (`type: organisation`). |
 | Rename a site | `PUT /structures/v1/structures/{id}` with `name`, `description`, `fields` (full replacement). |
 | Move a site | `POST /structures/v1/structures/{id}/move` with `new_parent_id`. Descendants move with it. |
@@ -141,13 +152,37 @@ Mitti's ladder is country, state, region, area, location (level 1 to 5); an acco
 - Level names: `GET /directory/v1/organization/labels` reads them; no write endpoint is documented, so renames go on the hand-off list.
 - Roles: `POST /permissions/v1/roles` (`name` 1-36, `description` 1-200, `permissions`, `structure_type_ids`); it returned 403 in the test organisation where scoped roles are off.
 - Deleting sites: only the legacy `DELETE /directory/v1/folders`, which cascades and cannot be undone. The runner never calls it; old branches are emptied and listed for you to archive or delete in Mitti.
-- Bulk user jobs (`/users/v1/users/upsert/jobs`): used for long lists, see "Long lists". Written from the docs and the mock only.
+- Bulk user jobs: used for long lists, see "Long lists" (what is unverified is under "Not verified").
+- Role permissions (developer docs, Roles, read 2026-12-03): a role grants only these 8 permissions: `PERMISSION_TYPE_CREATE_USERS`, `MANAGE_USER_MEMBERSHIP`, `EDIT_USERS`, `VIEW_USERS`, `CHANGE_USER_STATUS`, `VIEW_DOCUMENTS`, `LINK_DOCUMENTS`, `MANAGE_DOCUMENTS`. A role is scoped to structure types, applies on the structure and everything below it, and has no list endpoint, so roles made in the web app cannot be read back. Features such as training or template creation are not role permissions: they are permission sets, which the API lists (`POST /permissions/v1/permission_sets`) and assigns but does not create.
+- Training permissions (Mitti help centre, "What are roles in Mitti?" and "From EdApp role-based access to Mitti seat types and permission sets", read 2026-12-04): the web app has the entries "Training: Access", "Training: Manage teams", "Training: Create courses (restricted)", "Training: Manage content (all)" and "Training: Administration". They are global role (permission set) entries that depend on the seat: a learner is a lite seat with "Training: Access" only. They are not among the 8 permissions the scoped-role API accepts, and their API names are not documented (see "Not verified").
+
+## Role profiles
+
+The wizard proposes up to six profiles, only when the calls, use cases, notes, job titles or the file's own seats justify them. Core features are Issue, Action, Asset, Inspection, Template and Schedule.
+
+| Profile | What it gives | Seat | Boxes to tick on the web-app form (Create global role) | Applied |
+|---|---|---|---|---|
+| Admin | Full access | Full | All: the default Administrator set exists in every account | Proposed, never assigned for you |
+| Function leads | Core features, management, plus analytics by site | Full | Templates > Create; Actions > Settings; Issues > Settings, Access; Assets > Manage, Maintenance, Access; Schedules > Manage; Heads Up > Create; Analytics > Create dashboards (site-based), View; Training > Manage teams | Role (manual assignment) |
+| Standard | Core features access plus individual analytics | Full | Issues > Access; Assets > Access; Schedules > Create; Heads Up > Create; Analytics > Create dashboards (individual-based), View; Training > Access | With the seat |
+| Course design | Training management plus custom analytics | Full | Training > Create courses (restricted), Manage content (all), Manage teams; Analytics > Create dashboards (individual-based), View | Role (manual assignment) |
+| Trainee (customer's word, e.g. Apprentices) | Training access only | Lite | Training > Access | With the seat |
+| Guest | Issue reporting | Basic (Collaborator in the API) | Issues > Access; Assets > Access | With the seat |
+
+Roles are made by hand on the web-app form "Create global role": a title, a description of up to 1000 characters, a seat type (Full, Lite or Basic) and boxes by section. The wizard lists the boxes as `Section > Name`, shows the seat they need, and its Copy spec reads like the form. A box is kept only if the seat offers it, and Platform management and Data Management are never ticked outside the administrator role. The boxes above are a reading of the form to check against what the customer needs, not something the API confirms.
+
+Names follow the language of the file and the customer's own job-title words. The role description carries the profile text so the web-app admin can build it; profiles that come with the seat set `bySeat` and never go on the manual list. Which profiles map to which permission sets is not verified against a live account.
 
 ## Not verified
 
+- Role boxes: the catalogue comes from three captures of the form (Full, Lite and Basic seat). On the Lite capture a bar hides the rows between Lone Worker > Manage and Contractors, so the other Lone Worker boxes on a Lite seat are unknown. Actions has only a Settings box on the form, so how a Basic seat person is assigned actions is not shown. The Documents section was seen with one box (Administrator).
+
+- API names of the Training permissions (the web-app labels are in the role permissions list above). The Periscope permission model could not be read (permission denied for this connector, 2026-12-04). Until they are known, the wizard cannot give a learner "Training: Access" through a scoped role; the learner role should come from the lite seat's permission set.
+
+- `CREATE_SITES` and `EDIT_SITES`: an earlier hand-off listed them as role permissions; the current developer docs do not. The wizard no longer sends them. Check against the API if a site-manager role is wanted.
+
 - User fields hidden on the profile: the runner sends `settings.show_on_profile: false` for a sensitive column (date of birth, ID, salary, ...). The mock accepts it; the real API has not been checked. Run one field in the test organisation and read it back before relying on it.
-
-- Bulk jobs, everything except the shapes in the docs: executing a validated job (validate then execute on the same job) is not used; whether the job results carry the user ids (assumed from the shared response type with the synchronous upsert, needed for role assignment and fields); the largest `limit` accepted when paging results (500 is used, with a fallback to the default); how the job reports per-user seat purchases; how long a 15,000-user job takes at Mitti. Mock only, not run against the real API.
-Role assignment (`/structures/v1/roles/{id}/members`), email-less user write, upsert job endpoints, and a live rejection of a move that breaks a level rule (tested on the mock only).
-
-Salesforce `OpportunityContactRole` read (Role, IsPrimary, Contact.Name) used for the admin hint in the context step: standard object, best effort, not run against a live org.
+- Bulk jobs (`/users/v1/users/upsert/jobs`), everything except the shapes in the docs: executing a validated job (validate then execute on the same job) is not used; whether the job results carry the user ids (assumed from the shared response type with the synchronous upsert, needed for role assignment and fields); the largest `limit` accepted when paging results (500 is used, with a fallback to the default); how the job reports per-user seat purchases; how long a 15,000-user job takes at Mitti. Mock only.
+- Role assignment (`/structures/v1/roles/{id}/members`), the email-less user write, and a live rejection of a move that breaks a level rule: tested on the mock only.
+- Verified 2026-12-04 against the live connectors (one read each): Salesforce `soqlQuery` takes `{q}` and returns `{records:[...]}`; the onboarding request query on `CSM_Requests__c` runs with the fields the page reads (Name, Team__r.Name, Account_Name__c, Owner.Name, Owner_Name__c, Status__c). Glean `search` accepts `query`, `num_results`, `sort_by_recency`, `_user_goal` and `app` (gmail, gong, confluence are valid values) and returns markdown text, which the page keeps as text. Glean `read_document` takes `urls` and `_user_goal`. Not run: the Gmail and Gong searches with real customer terms, and `read_document` on a Gong call.
+- Salesforce `OpportunityContactRole` read (Role, IsPrimary, Contact.Name) used for the admin hint in the context step: standard object, best effort, not run against a live org.

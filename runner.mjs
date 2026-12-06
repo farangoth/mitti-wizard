@@ -302,6 +302,7 @@ function build(acct) {
     const b = badName(r.name);
     if (b) prob(`Role name "${r.name}" ${b}.`);
     if (String(r.name || '').length > 36) prob(`Role name "${r.name}" is over 36 characters.`);
+    if (r.roleId && !/^[A-Za-z0-9_-]{1,100}$/.test(String(r.roleId))) prob(`Role "${r.name}" has a roleId with characters an ID never has (it goes into a URL).`);
     if (String(r.description || '').length > 200) prob(`Role "${r.name}" description is over 200 characters.`);
     roles.set(normKey(r.name), r);
   }
@@ -338,6 +339,8 @@ function build(acct) {
     const found = byName.get(uk);
     row.state = found ? 'exists' : 'new';
     row.id = found?.id || '';
+    if (found && /INACTIVE|SUSPEND|DEACTIV|DISABLE/i.test(String(found.status || ''))) warnings.push(`User "${username}" is ${String(found.status).replace(/^USER_ACTIVE_STATUS_/, '').toLowerCase()} in the account: additions are applied but the person stays that way.`);
+    row.apiUsername = found?.username || ''; // the account's own username: an existing user is addressed by it, never by the plan's spelling or email
     if (row.emailless || !username.includes('@')) { row.noEmail = true; warnings.push(`User "${username}" has no email: gets the default password from MITTI_EMAILLESS_PASSWORD (shared by all email-less users).`); }
     if (!found) {
       if ((row.emailless || !username.includes('@')) && STAGES.has('users') && EMAILLESS_PW && [/[A-Z]/, /[a-z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((re) => re.test(EMAILLESS_PW)).length < 3 && !pwWarned++) prob('MITTI_EMAILLESS_PASSWORD is too weak: it needs at least 3 of uppercase, lowercase, number, symbol (the API rejects it otherwise).');
@@ -393,6 +396,8 @@ function handleResults(batch, items, validateOnly, seat, received = items.length
   const out = [];
   batch.forEach((u, i) => {
     const it = items[i] || {};
+    const missing = !items[i]; // no result for this user: never a silent success (a rerun would skip them for good)
+    if (missing) addErr(`user ${u.label}`, 200, 'no result returned for this user', 'REASON_NO_RESULT');
     const errs = (it.errors || []).filter((e) => /ERROR|FATAL/.test(e.level || ''));
     if (validateOnly) for (const e of it.errors || []) if (e.reason === 'REASON_SEAT_LIMIT_REACHED') seatFlags.push({ user: u.label, seat: e.value_hint || u.body.seat_type || '', level: e.level || '', message: e.message || '' });
     const real = [];
@@ -406,7 +411,7 @@ function handleResults(batch, items, validateOnly, seat, received = items.length
       const got = it.user[k]?.add?.length ?? 0;
       if (u.expect[k] && got < u.expect[k]) report.warnings.push(`user ${u.label}: sent ${u.expect[k]} ${k} but the response lists ${got}. They may not have been applied (or the user was already a member). Check in the web app.`);
     }
-    out.push({ label: u.label, id: it.user?.id || '', op: typeof it.operation === 'object' ? it.operation?.action || '' : it.operation || '', ok: !real.length }); // real API: operation is { action: 'ACTION_...', status }
+    out.push({ label: u.label, id: it.user?.id || '', op: typeof it.operation === 'object' ? it.operation?.action || '' : it.operation || '', ok: !real.length && !missing }); // real API: operation is { action: 'ACTION_...', status }
   });
   return { out, seat };
 }
@@ -429,15 +434,21 @@ async function upsertJob(batch, validateOnly) {
   const where = `users ${batch[0].label}..${batch[batch.length - 1].label}`;
   const fp = createHash('sha256').update(JSON.stringify(batch.map((u) => u.body))).digest('hex').slice(0, 16); // same content => resume; changed content => new job
   let rec = state.jobs[kind];
-  if (!rec || rec.fp !== fp) rec = state.jobs[kind] = { fp, id: '', added: 0, started: false };
+  // A job that was started may still be running at Mitti: resume it whatever the batch looks like now (a rerun re-reads the account, so the content can differ),
+  // never submit a second one and lose the first id. People missing from its results get "no result" and are picked up by the next run.
+  // A job that was never started holds only uploaded users and is harmless: a changed batch starts a new one.
+  if (rec && rec.id && !rec.started && rec.sending >= 0) { log(`  an earlier upload to bulk job ${rec.id} was interrupted and the job was never started: starting a fresh job (the old one is harmless)`); rec = state.jobs[kind] = { fp, id: '', added: 0, started: false, sending: -1 }; }
+  else if (rec && rec.id && rec.started && rec.fp !== fp) log(`  resuming bulk job ${rec.id} (already started; the plan content changed since, people it did not cover are picked up by the next run)`);
+  else if (!rec || rec.fp !== fp) rec = state.jobs[kind] = { fp, id: '', added: 0, started: false, sending: -1 };
   else if (rec.id) log(`  resuming bulk job ${rec.id} (${rec.started ? 'already started' : rec.added + ' users added so far'}) instead of submitting again`);
   // 1) add the users, 2000 per call; the job_id comes back from the first call
-  for (let from = rec.added; from < batch.length; from += BULK_CHUNK) {
+  for (let from = rec.started ? batch.length : rec.added; from < batch.length; from += BULK_CHUNK) {
     const part = batch.slice(from, from + BULK_CHUNK);
     await pace('jobinit', 180);
+    rec.sending = from; saveState(); // if the run dies during this call, the rerun cannot tell whether the chunk arrived: it starts a fresh job (an unstarted job is harmless)
     const r = await api('POST', '/users/v1/users/upsert/jobs', { ...(rec.id ? { job_id: rec.id } : {}), users: part.map((u) => ({ user: u.body })) });
     if (r.status !== 200 || !r.json?.job_id) { addErr(where, r.status, 'bulk job: adding users failed: ' + apiMsg(r)); return null; }
-    rec.id = r.json.job_id; rec.added = from + part.length; saveState();
+    rec.id = r.json.job_id; rec.added = from + part.length; rec.sending = -1; saveState();
     log(`  job ${rec.id}: ${rec.added}/${batch.length} users added`);
   }
   // 2) start it. email_settings defaults to SENDING welcome emails when omitted, so it is always sent explicitly.
@@ -584,7 +595,7 @@ async function main() {
     }
   }
   /* optional stage "removeold": people the file puts on other sites lose their old DIRECT site memberships (never ones related to a planned site; inherited access is untouched) */
-  const removal = { bySite: new Map(), people: 0, memberships: 0, examples: [] };
+  const removal = { bySite: new Map(), userOf: new Map(), people: 0, memberships: 0, examples: [] };
   if (STAGES.has('removeold')) {
     const members = new Map();
     for (const st of acct.sites.filter((x) => x.members > 0)) {
@@ -607,7 +618,7 @@ async function main() {
       const wantAnc = new Set(u.siteKeys.flatMap((k) => keyChain(k)));
       const related = (sid) => wantIds.has(sid) || wantAnc.has(sid) || chain(sid).some((a) => wantIds.has(a));
       const drop = [...cur].filter((sid) => !related(sid)); if (!drop.length) continue;
-      removal.people++; removal.memberships += drop.length;
+      removal.people++; removal.memberships += drop.length; removal.userOf.set(id, u.username.toLowerCase());
       for (const sid of drop) (removal.bySite.get(sid) || removal.bySite.set(sid, []).get(sid)).push(id);
       if (removal.examples.length < 5) removal.examples.push(`${u.username}: ${drop.map((sid) => acct.sites.find((x) => x.id === sid)?.path.join(' > ')).join('; ')}`);
     }
@@ -654,10 +665,10 @@ async function main() {
   const roleDefs = b.roles;
   for (const u of b.users) for (const rn of u.roles) {
     const def = roleDefs.get(normKey(rn));
-    if (!def?.roleId) manual.push([rn, u.username, u.siteKeys.map((k) => b.sites.find((s) => s.key === k).path.join(' > ')).join('; ')]);
+    if (!def?.roleId && !def?.bySeat) manual.push([rn, u.username, u.siteKeys.map((k) => b.sites.find((s) => s.key === k).path.join(' > ')).join('; ')]);
   }
   if (manual.length) {
-    const csvc = (v) => (/[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v);
+    const csvc = (v) => { v = String(v ?? ''); if (/^[=+\-@\t\r]/.test(v)) v = "'" + v; return /[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }; // a leading = + - @ would run as a formula in Excel
     writeFileSync(args['manual-csv'], ['role,username,sites', ...manual.map((r) => r.map(csvc).join(','))].join('\n') + '\n');
     log(`  ${manual.length} role assignment(s) have no roleId: written to ${args['manual-csv']} for manual work in the web app.`);
   }
@@ -733,6 +744,7 @@ async function main() {
     const id = r.json?.structure?.id;
     if (r.status !== 200 || !id) { addErr(`site ${s.path.join(' > ')}`, r.status, apiMsg(r)); continue; }
     siteId[s.key] = id; state.siteIds[s.key] = id; report.created.sites++;
+    if (report.created.sites % 25 === 0) saveState(); // a crash keeps most of the ids, so a rerun does not create them again
   }
   state.stages.sites = 'done'; saveState();
   log(`  sites created: ${report.created.sites}`);
@@ -742,6 +754,7 @@ async function main() {
     const id = r.json?.structure?.id;
     if (r.status !== 200 || !id) { addErr(`group ${g.name}`, r.status, apiMsg(r)); continue; }
     groupId[g.key] = id; state.groupIds[g.key] = id; report.created.groups++;
+    if (report.created.groups % 25 === 0) saveState();
   }
   state.stages.groups = 'done'; saveState();
   log(`  groups created: ${report.created.groups}`);
@@ -769,12 +782,12 @@ async function main() {
     if (state.usersDone[u.username.toLowerCase()]) continue;
     // a site whose ancestor is also assigned is redundant (the API rejects it)
     const ks = new Set(u.siteKeys);
-    const sIds = u.siteKeys.filter((k) => { for (let p = siteByKey.get(k)?.parentKey; p; p = siteByKey.get(p)?.parentKey) if (ks.has(p)) return false; return true; }).map((k) => siteId[k]);
+    const sIds = [...new Set(u.siteKeys)].filter((k) => { for (let p = siteByKey.get(k)?.parentKey; p; p = siteByKey.get(p)?.parentKey) if (ks.has(p)) return false; return true; }).map((k) => siteId[k]);
     const gIds = [...new Set(u.groupKeys)].map((k) => groupId[k]);
     if (sIds.some((x) => !x) || gIds.some((x) => !x)) { addErr(`user ${u.username}`, 0, 'a site or group reference could not be resolved to an ID (its creation failed). User skipped.'); continue; }
     let body;
     if (u.state === 'new') body = clean({ username: u.username, first_name: u.first, last_name: u.last, seat_type: u.seat, permission_set: { id: u.ps.id }, status: 'USER_ACTIVE_STATUS_ACTIVE', timezone: u.timezone, password: u.noEmail ? EMAILLESS_PW : '' });
-    else { if (!sIds.length && !gIds.length) continue; body = { username: u.username }; }
+    else { if (!sIds.length && !gIds.length) continue; body = { username: u.apiUsername || u.username }; }
     // Verified against the real API: the request field is `add` (NOT `add_references`, which is silently ignored).
     if (gIds.length) body.groups = { add: gIds.map((id) => ({ id })) };
     if (sIds.length) body.sites = { add: sIds.map((id) => ({ id })) };
@@ -852,7 +865,7 @@ async function main() {
     for (const it of items) { const r = rounds.find((x) => !x.ids.has(it.pair.user_id)); if (r) { r.ids.add(it.pair.user_id); r.items.push(it); } else rounds.push({ ids: new Set([it.pair.user_id]), items: [it] }); }
     for (const rd of rounds) for (const part of chunk(rd.items, 100)) {
       await paceOther();
-      const r = await api('POST', `/structures/v1/roles/${rid}/members`, { user_structure_pairs: part.map((p) => p.pair) });
+      const r = await api('POST', `/structures/v1/roles/${encodeURIComponent(rid)}/members`, { user_structure_pairs: part.map((p) => p.pair) });
       if (r.status !== 200) { addErr(`role ${rid}`, r.status, apiMsg(r)); continue; }
       const errs = r.json?.errors || [];
       for (const e of errs) addErr(`role assignment ${e.user_name || e.user_id}`, 200, e.reason || e.message || JSON.stringify(e));
@@ -863,7 +876,11 @@ async function main() {
   state.stages.roles = 'done'; saveState();
   report.removed = 0;
   if (STAGES.has('removeold')) {
-    for (const [sid, ids] of removal.bySite) {
+    // Only for people whose new write succeeded: a person whose write failed or was skipped keeps their old sites, so nobody ends up with no access.
+    const written = (id) => !!state.usersDone[removal.userOf.get(id)];
+    let kept = 0;
+    for (const [sid, all] of removal.bySite) {
+      const ids = all.filter(written); kept += all.length - ids.length;
       for (let i = 0; i < ids.length; i += 100) {
         const chunk = ids.slice(i, i + 100);
         const r = await api('POST', `/structures/v1/structures/${sid}/members/remove`, { user_ids: chunk });
@@ -873,6 +890,7 @@ async function main() {
       }
     }
     log(`  old site memberships removed: ${report.removed}`);
+    if (kept) log(`  old memberships kept for ${kept} membership(s): the new write for that person did not succeed`);
   }
 
   log(`  users created: ${report.created.users}, updated: ${report.updated.users}, role assignments: ${report.roleAssignments}`);
@@ -889,4 +907,8 @@ function printErrors() {
   for (const [k, w] of Object.entries(g)) log(`  ${k}: ${w.length} (${w.slice(0, 5).join(', ')}${w.length > 5 ? ', ...' : ''})`);
 }
 
-main().then((c) => process.exit(c), (e) => { console.error(redact(e.stack || e.message)); process.exit(1); });
+main().then((c) => process.exit(c), (e) => {
+  console.error(redact(e.stack || e.message));
+  try { report.errors.push({ where: 'run', status: 0, message: redact(String(e.message || e)).slice(0, 300) }); writeFileSync(args.out, redact(JSON.stringify(report, null, 1))); console.error(`Partial report written to ${args.out}`); } catch { /* the failure happened before the report existed */ }
+  process.exit(1);
+});

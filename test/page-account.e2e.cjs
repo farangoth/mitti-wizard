@@ -29,6 +29,20 @@ const STUB=`(()=>{ const s=async()=>({text:''}); s.json=async()=>({}); window.cl
    tree.scrollTop=90; const btn=btns[3]; const topBefore=btn.getBoundingClientRect().top; const st=tree.scrollTop; btn.click(); await new Promise(r=>setTimeout(r,250));
    const t2=document.querySelector('.htree'); const btn2=[...document.querySelectorAll('[data-act="mtoggle"]')].find(x=>x.dataset.k===btn.dataset.k); return {st,st2:t2.scrollTop,d:btn2?Math.abs(btn2.getBoundingClientRect().top-topBefore):999}; });
  ok(r.st>0&&r.d<3,'expanding a site keeps the clicked site where it was on screen (the tree scrolls to compensate): '+JSON.stringify(r));
+ // reset the account: two clicks, page state only, the file and plan stay
+ await p.evaluate(()=>{ S.step=1; S.account={source:'bridge',orgId:'o',orgName:'Acme',typeIds:{site:'t',group:'g'},rootLabels:['region'],levelNames:{},sites:[],groups:[],users:[],permissionSets:[]}; S.api.connected=true; S.api.token='x'; window.__n=S.sheets.length; render(); });
+ ok(await p.evaluate(()=>!!document.querySelector('[data-act=resetacct]')),'Start again button is shown once an account is read');
+ await p.click('[data-act=resetacct]'); ok(await p.evaluate(()=>!!S.account&&/Click again to forget/.test(document.body.innerText)),'first click only asks to confirm');
+ await p.click('[data-act=resetacct]');
+ ok(await p.evaluate(()=>!S.account&&!S.api.connected&&S.api.token===''&&S.mode==='new'&&S.sheets.length===window.__n&&window.__n>0),'second click forgets the account and token, keeps the file');
+ ok(await p.evaluate(()=>!document.querySelector('[data-act=resetacct]')),'button is gone once there is no account');
+ // group descriptions say who is in the group, without the repeated "Used for..." sentence
+ ok(await p.evaluate(()=>S.plan&&S.plan.groups.length>0&&S.plan.groups.every(g=>!/Used for/.test(g.description||''))),'default group descriptions have no "Used for..." sentence');
+ // the Clean step is greyed out until a file is uploaded
+ await p.evaluate(()=>{ S.sheets=[]; S.plan=null; S.step=1; render(); });
+ ok(await p.evaluate(()=>{ const b=document.querySelectorAll('nav.steps button')[3]; return b.disabled&&b.classList.contains('locked')&&/Upload a file first/.test(b.title); }),'Clean is greyed out with no file');
+ await p.evaluate(()=>{ S.sheets=[{name:'s',rows:[{a:1}]}]; render(); });
+ ok(await p.evaluate(()=>!document.querySelectorAll('nav.steps button')[3].disabled),'Clean opens once a file is read');
  ok(errs.length===0,'no page errors '+errs.join(' | '));
  await b.close(); console.log(fails?fails+' FAILED':'ALL PASSED'); process.exit(fails?1:0);
 })();
